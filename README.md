@@ -95,6 +95,18 @@ Nodicarta Core 2.0.0 keeps decisions, evidence and shared originals on an always
 
 Make a decision in one chat. In another client, start a new chat and ask what changed and why. Check the saved revision under **Project → Memory checks**.
 
+### Install the Nodicarta Skill for your agent
+
+Use the same directory URL in any client that supports GitHub imports for [Agent Skills](https://agentskills.io/specification). The skill contains no credentials and requires a configured Nodicarta MCP connection.
+
+```
+https://github.com/Yafeiml/nodikarta/tree/main/skills/nodicarta
+```
+
+- Run `npx skills add Yafeiml/nodikarta --skill nodicarta` from your project directory.
+- In Octop, paste the directory URL above under **Personalization / Skills → Import skill → From URL** and leave overwrite off.
+- Give each agent its own project MCP connector and keep its token in the client's credential settings. Invoke the Skill in a new chat with `$nodicarta` in Codex CLI or `/nodicarta` in Octop.
+
 - [Core deployment guide, external PostgreSQL and backups](deploy/public/README.md)
 - [Direct MCP setup and common questions](docs/operations/CORE_REMOTE_MCP.md) · [Core source](src/ProjectHub.Core/)
 - [MIT License](LICENSE) · [Third-party notices](THIRD-PARTY-NOTICES.md)

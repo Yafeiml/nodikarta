@@ -95,6 +95,18 @@
 
 在一个聊天里作出决定，再到另一个智能体新开聊天，询问改了什么、为什么。到「项目 → 记忆检查」核对保存回执及版本。
 
+### 为智能体安装脉络 Skill
+
+支持从 GitHub 导入 [Agent Skills](https://agentskills.io/specification) 的客户端可使用同一个目录链接。技能包不含凭据，需要单独配置脉络 MCP 连接器。
+
+```
+https://github.com/Yafeiml/nodikarta/tree/main/skills/nodicarta
+```
+
+- 在项目目录运行 `npx skills add Yafeiml/nodikarta --skill nodicarta`。
+- Octop 在「个性化 / 技能 → 导入技能 → 从 URL 导入」粘贴上面的目录链接，保持不覆盖。
+- 为每个智能体绑定自己的项目 MCP 连接器，令牌留在客户端凭据设置中。在新会话用 Codex CLI 的 `$nodicarta` 或 Octop 的 `/nodicarta` 显式调用。
+
 - [Core 部署指南、外部 PostgreSQL 与备份](deploy/public/README.zh-CN.md)
 - [MCP 直连教程和常见问题](docs/operations/CORE_REMOTE_MCP.zh-CN.md) · [Core 源码](src/ProjectHub.Core/)
 - [MIT 许可证](LICENSE) · [第三方声明](THIRD-PARTY-NOTICES.md)
