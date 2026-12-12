@@ -9,8 +9,10 @@ Open a project and use its own scoped connector. The client starts this small st
 Use Node.js 22+ and npm. Windows also needs PowerShell 7 (`pwsh.exe`) for Windows user credential protection. Run this in PowerShell 7 or a POSIX shell.
 
 ```sh
-npm install -g https://github.com/Yafeiml/nodikarta/releases/download/v2.1.0/nodicarta-2.1.0.tgz && nodicarta setup
+npm install -g --ignore-scripts --allow-remote=root https://github.com/Yafeiml/nodikarta/releases/download/v2.1.1/nodicarta-2.1.1.tgz && nodicarta setup
 ```
+
+The install command permits the direct release URL for this invocation only and skips install scripts. If local policy blocks URLs, download the archive and its SHA-256 file from the release, check the digest and run `npm install -g --ignore-scripts ./nodicarta-2.1.1.tgz && nodicarta setup`.
 
 Setup installs the bundled Skill under `~/.agents/skills/nodicarta` and prints a credential-free MCP configuration. Merge the server entry into your client's **private user settings** once. If it uses a different format, copy the printed command and arguments into a stdio server named `nodicarta`. The equivalent executable is `nodicarta mcp`. Keep the command independent of project files. Remove redundant global remote connectors for these same projects. Do not set a fixed working directory.
 

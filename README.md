@@ -81,12 +81,12 @@ Today, you can self-host Nodicarta to run multiple projects across your own devi
 
 ## Getting Started
 
-Nodicarta Core 2.1.0 keeps decisions, evidence and shared originals on an always-on host. Each agent gets its own project permission and can use project knowledge without a source checkout.
+Nodicarta Core 2.1.1 keeps decisions, evidence and shared originals on an always-on host. Each agent gets its own project permission and can use project knowledge without a source checkout.
 
 **1. Install Core and its database.** On a Linux x86-64 machine with Docker Engine, the Docker Compose plugin and curl installed, run this command. It starts Core and PostgreSQL, generates the database credentials and connects Core to its database.
 
 ```sh
-(installer=$(mktemp) && trap 'rm -f "$installer"' EXIT && curl -fsSL https://raw.githubusercontent.com/Yafeiml/nodikarta/v2.1.0/deploy/public/install.sh -o "$installer" && sh "$installer")
+(installer=$(mktemp) && trap 'rm -f "$installer"' EXIT && curl -fsSL https://raw.githubusercontent.com/Yafeiml/nodikarta/v2.1.1/deploy/public/install.sh -o "$installer" && sh "$installer")
 ```
 
 **2. Open your Core web page.** When installation finishes, the terminal prints the web address and a one-time setup code. Open that address, enter the code and create your administrator account. Sign in and choose **Projects → Create project**.
@@ -98,7 +98,7 @@ Nodicarta Core 2.1.0 keeps decisions, evidence and shared originals on an always
 **Several project folders on one computer.** With Node.js 22 or later, install the [lightweight launcher](launcher/README.md) in PowerShell 7 or a Unix shell.
 
 ```sh
-npm install -g https://github.com/Yafeiml/nodikarta/releases/download/v2.1.0/nodicarta-2.1.0.tgz && nodicarta setup
+npm install -g --ignore-scripts --allow-remote=root https://github.com/Yafeiml/nodikarta/releases/download/v2.1.1/nodicarta-2.1.1.tgz && nodicarta setup
 ```
 
 Setup includes the Skill by default. Add the printed stdio configuration for `nodicarta mcp` to your client once. Replace the example URL with your Core HTTPS address, then enter the project token at the hidden prompt. HTTP is allowed only on loopback for local testing.

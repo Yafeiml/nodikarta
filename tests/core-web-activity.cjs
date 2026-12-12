@@ -48,7 +48,7 @@ async function issue(page, label, project, mode) {
     const workspace=page.locator('#workspace-launcher');
     assert.equal(await workspace.locator('#launcher-login').inputValue(),'nodicarta login '+base+'/mcp');
     assert.equal(await workspace.locator('#launcher-bind').inputValue(),'nodicarta bind '+project);
-    assert.match(await workspace.locator('#launcher-install').inputValue(),/nodicarta-2\.1\.0\.tgz && nodicarta setup$/);
+    assert.match(await workspace.locator('#launcher-install').inputValue(),/^npm install -g --ignore-scripts --allow-remote=root https:\/\/github\.com\/Yafeiml\/nodikarta\/releases\/download\/v2\.1\.1\/nodicarta-2\.1\.1\.tgz && nodicarta setup$/);
     assert.ok(!(await workspace.innerHTML()).includes(token));
     await workspace.locator('[data-close]').click();
     assert.ok(await issued.isVisible());

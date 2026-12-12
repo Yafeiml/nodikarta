@@ -9,8 +9,10 @@
 需要 Node.js 22 及以上版本和 npm。Windows 还需要 PowerShell 7（`pwsh.exe`）保护凭据。在 PowerShell 7 或兼容的 Unix 终端执行：
 
 ```sh
-npm install -g https://github.com/Yafeiml/nodikarta/releases/download/v2.1.0/nodicarta-2.1.0.tgz && nodicarta setup
+npm install -g --ignore-scripts --allow-remote=root https://github.com/Yafeiml/nodikarta/releases/download/v2.1.1/nodicarta-2.1.1.tgz && nodicarta setup
 ```
+
+命令只在本次安装中允许直接下载指定安装包，并跳过安装脚本。如果本机策略禁止从 URL 安装，请从发行页下载安装包和对应的 SHA-256 文件，核对哈希后运行 `npm install -g --ignore-scripts ./nodicarta-2.1.1.tgz && nodicarta setup`。
 
 默认把随包 Skill 安装到 `~/.agents/skills/nodicarta`，并输出不含凭据的 MCP 配置。将输出合并到客户端的**用户私有配置**一次。客户端格式不同时，按输出的程序和参数添加名称为 `nodicarta` 的 stdio 服务，等效命令为 `nodicarta mcp`。不要固定启动目录，也不要保留重复指向这些项目的全局直连入口。
 

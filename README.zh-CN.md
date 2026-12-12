@@ -81,12 +81,12 @@
 
 ## 开始使用
 
-脉络 Core 2.1.0 在一台持续在线的主机上保存项目决定、依据和共享原件。每个智能体单独授权，接手的一端无需持有项目源码。
+脉络 Core 2.1.1 在一台持续在线的主机上保存项目决定、依据和共享原件。每个智能体单独授权，接手的一端无需持有项目源码。
 
 **1. 安装 Core 和数据库。** 准备一台已装好 Docker Engine、Docker Compose 插件和 curl 的 Linux x86-64 主机，运行下面这一条命令。安装器会启动 Core 和 PostgreSQL，自动生成数据库密码并为 Core 配好连接。
 
 ```sh
-(installer=$(mktemp) && trap 'rm -f "$installer"' EXIT && curl -fsSL https://raw.githubusercontent.com/Yafeiml/nodikarta/v2.1.0/deploy/public/install.sh -o "$installer" && sh "$installer")
+(installer=$(mktemp) && trap 'rm -f "$installer"' EXIT && curl -fsSL https://raw.githubusercontent.com/Yafeiml/nodikarta/v2.1.1/deploy/public/install.sh -o "$installer" && sh "$installer")
 ```
 
 **2. 打开 Core 网页。** 安装完成后，终端会显示网页地址和一次性安装码。在浏览器打开这个地址，输入安装码，创建管理员账号。登录后，点「项目 → 创建项目」。
@@ -98,7 +98,7 @@
 **一台电脑上有多个项目目录。** 准备 Node.js 22 或更高版本，在 PowerShell 7 或 Unix 终端安装[轻量启动器](launcher/README.zh-CN.md)。
 
 ```sh
-npm install -g https://github.com/Yafeiml/nodikarta/releases/download/v2.1.0/nodicarta-2.1.0.tgz && nodicarta setup
+npm install -g --ignore-scripts --allow-remote=root https://github.com/Yafeiml/nodikarta/releases/download/v2.1.1/nodicarta-2.1.1.tgz && nodicarta setup
 ```
 
 启动器默认安装通用 Skill。将终端输出的 `nodicarta mcp` 标准输入输出（stdio）配置加入客户端一次。将下面的示例网址换成你的 Core HTTPS 地址，按提示输入项目令牌，输入时不会显示内容。仅本机回环地址允许用 HTTP 测试。

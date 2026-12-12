@@ -193,7 +193,7 @@
             <label for="launcher-install">@T("1. 安装启动器和 Skill", "1. Install the launcher and Skill")</label>
             <button type="button" class="text-button" data-copy="#launcher-install">@T("复制命令", "Copy command")</button>
         </div>
-        <textarea id="launcher-install" class="connector-secret" rows="3" readonly>npm install -g https://github.com/Yafeiml/nodikarta/releases/download/v@(RemoteMemory.CoreVersion)/nodicarta-@(RemoteMemory.CoreVersion).tgz &amp;&amp; nodicarta setup</textarea>
+        <textarea id="launcher-install" class="connector-secret" rows="5" readonly>npm install -g --ignore-scripts --allow-remote=root https://github.com/Yafeiml/nodikarta/releases/download/v@(RemoteMemory.CoreVersion)/nodicarta-@(RemoteMemory.CoreVersion).tgz &amp;&amp; nodicarta setup</textarea>
         <small>@T("将输出的 stdio 配置合并到客户端一次。升级时重新运行命令即可同步受管 Skill，已编辑的文件会保留。", "Merge the printed stdio configuration into the client once. Repeat after an upgrade to sync the managed Skill. Local edits are preserved.")</small>
         <div class="connector-field">
             <label for="launcher-login">@T("2. 登录项目", "2. Sign in to the project")</label>

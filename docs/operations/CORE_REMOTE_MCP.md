@@ -4,7 +4,7 @@
 
 Choose the connection that fits how the agent works. Both methods use a separate Core connector for each project grant. An agent can pick up the work without a copy of the project source.
 
-- **One project or a hosted agent.** [Connect directly](#connect-two-agents) with Streamable HTTP and the `Authorization` header. This works with Core 2.0.0 and 2.1.0. Changing folders does not change a direct connection's project.
+- **One project or a hosted agent.** [Connect directly](#connect-two-agents) with Streamable HTTP and the `Authorization` header. This works with Core 2.0.0 and 2.1.1. Changing folders does not change a direct connection's project.
 - **Several local project folders.** [Bind folders with the launcher](#bind-local-project-folders). Your client starts one stdio command for all projects. Avoid enabling direct project connections globally alongside it. They would still be available outside the bound folders.
 
 If you're upgrading, [back up the database, sign-in keys and deployment configuration](../../deploy/public/README.md#backup-upgrade-and-restore) first. Restoring an older release requires its matching database backup.
@@ -15,7 +15,7 @@ If you're upgrading, [back up the database, sign-in keys and deployment configur
 2. On the agent's computer, use PowerShell 7 or a Unix shell with Node.js 22 or later. Install the [lightweight launcher](../../launcher/README.md) and its bundled Skill.
 
    ```sh
-   npm install -g https://github.com/Yafeiml/nodikarta/releases/download/v2.1.0/nodicarta-2.1.0.tgz && nodicarta setup
+   npm install -g --ignore-scripts --allow-remote=root https://github.com/Yafeiml/nodikarta/releases/download/v2.1.1/nodicarta-2.1.1.tgz && nodicarta setup
    ```
 
 3. Add the printed stdio configuration for `nodicarta mcp` to the client once. Run `nodicarta login https://your-core.example` with your Core HTTPS address. HTTP is allowed only on loopback for local testing. Paste only the token at the hidden prompt. Repeat login for each additional project grant. Keep tokens out of shell commands, project files and chat.
@@ -28,11 +28,11 @@ The launcher uses the single workspace root reported by the client, or the proce
 
 1. Create or open a project. Under **Connectors → Add connector**, grant read/write access to the agent that records decisions. Create a separate read-only connector for the agent that looks them up. Each token grants access to one project and can be revoked independently.
 2. Select **Generate configuration**. Check that the agent's host can reach the displayed URL. Use HTTPS for remote connections and keep the `/mcp` path. If the host is incorrect, set `NODICARTA_PUBLIC_URL` in the Compose deployment's `.env` to the HTTPS origin, then run `sudo docker compose up -d --no-build core`. This variable maps to `ProjectHub__PublicUrl` in the container.
-3. Add a Streamable HTTP server in the client and enter its URL. For a custom header, use `Authorization` as the name and `Bearer <token>` as the value. If the client provides a dedicated bearer token field, enter just the token. In Core 2.1.0, you can also [ask an agent to set up the connection or copy a configuration](#connect-an-mcp-client).
+3. Add a Streamable HTTP server in the client and enter its URL. For a custom header, use `Authorization` as the name and `Bearer <token>` as the value. If the client provides a dedicated bearer token field, enter just the token. In Core 2.1.1, you can also [ask an agent to set up the connection or copy a configuration](#connect-an-mcp-client).
 4. Add the token-free project instructions to the workspace or agent rules. Enable the connector for its intended agent, preserve existing settings and limit each project to its own connectors. Restart the client if needed. In a fresh conversation, call `list_projects` and check that `projectId` and `accessMode` match the grant. Stop if either differs.
 5. The token appears only on creation. Core stores a digest. Save the token in your client's secret settings before closing the dialog. If it is lost or exposed, revoke the connector and create another. Existing knowledge, originals and activity history remain available. Both proposals and direct commits of confirmed decisions require read/write access.
 
-## Setup and handoff checks in Core 2.1.0
+## Setup and handoff checks in Core 2.1.1
 
 ### Connect an MCP client
 
@@ -72,13 +72,13 @@ Under **Activity log → Check source excerpts**, `1/2` means one of two excerpt
 
 The [Nodicarta Skill](../../skills/nodicarta/SKILL.md) helps agents check evidence, pick up work and save confirmed changes. Set up a separate MCP connector for each agent first. Installing the Skill preserves the connector's project and access level. If the same skill is already installed, keep it intact and compare versions before updating.
 
-If you ran `nodicarta setup`, the launcher installs the Skill by default. Skip a second installation. To install separately in Core 2.1.0, go to **Connectors → Official Skill**. Use **Copy setup prompt** in this dialog to ask an agent to install the Skill. This prompt only installs the Skill. For a direct MCP connection, use the prompt in the connector dialog. You can also install the Skill manually.
+If you ran `nodicarta setup`, the launcher installs the Skill by default. Skip a second installation. To install separately in Core 2.1.1, go to **Connectors → Official Skill**. Use **Copy setup prompt** in this dialog to ask an agent to install the Skill. This prompt only installs the Skill. For a direct MCP connection, use the prompt in the connector dialog. You can also install the Skill manually.
 
 - **Directory URL**. If the client supports URL import, paste `https://github.com/Yafeiml/nodikarta/tree/main/skills/nodicarta`.
 - **Local ZIP**. Download `nodicarta-skill.zip` from **Official Skill** and use your client's local import option. If you package the Skill yourself, use `nodicarta/` as the archive's top-level directory.
 - **Source or command line**. Copy the entire `skills/nodicarta/` directory into the client's project skill directory, keeping `SKILL.md` and `references/`. Alternatively, run `npx skills add Yafeiml/nodikarta --skill nodicarta` from the project directory and select a compatible client and project scope. [skills CLI reference](https://github.com/vercel-labs/skills/blob/main/docs/commands.md)
 
-For a direct connection in 2.1.0, open **Official Skill** from the connector's details and add its short instructions to the agent's project rules. Use the full project instructions with 2.0.0 or when working without the Skill. If you use the launcher, refer to the stdio server by the name configured in your client. Automatic loading depends on the host and task. Try these prompts in a new conversation and check Core's activity log for the resulting calls.
+For a direct connection in 2.1.1, open **Official Skill** from the connector's details and add its short instructions to the agent's project rules. Use the full project instructions with 2.0.0 or when working without the Skill. If you use the launcher, refer to the stdio server by the name configured in your client. Automatic loading depends on the host and task. Try these prompts in a new conversation and check Core's activity log for the resulting calls.
 
 | Task | Example prompt |
 | --- | --- |
