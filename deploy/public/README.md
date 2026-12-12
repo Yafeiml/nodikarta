@@ -4,7 +4,7 @@
 
 ## First installation
 
-On an always-on Linux x86-64 host with Docker Engine, the Docker Compose plugin and curl installed, run the following command. The installer requests sudo access when you run it as a regular user.
+On an always-on Linux x86-64 host with Docker Engine, the Docker Compose plugin and curl installed, run the following command to install Core 2.0.0. Minimal distributions also need iproute2 and util-linux. The installer requests sudo access when you run it as a regular user.
 
 ```sh
 (installer=$(mktemp) && trap 'rm -f "$installer"' EXIT && curl -fsSL https://raw.githubusercontent.com/Yafeiml/nodikarta/main/deploy/public/install.sh -o "$installer" && sh "$installer")
@@ -14,7 +14,7 @@ The installer starts Core and PostgreSQL 18 under `/home/docker/nodicarta`. It c
 
 1. Open the **web address** printed in the terminal. The installer uses port 8080 by default. If it finds one trusted LAN address, you can open that address from a device on the same network. If it prints `127.0.0.1`, open the page on the installation host.
 2. Enter the **one-time setup code** printed alongside the address and choose your administrator name and password. The code lasts 30 minutes. Once the administrator exists, subsequent runs show the address for sign-in.
-3. Sign in, choose **Projects → Create project**, then **Devices → Add device**. Grant access to the project and generate a pairing code. On your Edge device, enter the Core address reachable from that device and the new pairing code. Select the authorized project and bind its local folder. [Download Edge](https://github.com/Yafeiml/nodikarta/releases/latest)
+3. Choose **Projects → Create project**, then **Connectors → Add connector**. Choose a project and permission for each agent separately. Follow the [connection guide](../../docs/operations/CORE_REMOTE_MCP.md) to copy the configuration and project instructions into Codex, Octop or another remote MCP host.
 
 Project records and attachments live in `data/postgres/`, and web authentication keys live in `data/keys/`. Run the maintenance commands below from `/home/docker/nodicarta`. If the setup code expires before you create the administrator, run `sudo docker compose restart core` and read the new code with `sudo docker compose logs --tail=50 core`.
 
@@ -38,7 +38,7 @@ For a new Core backed by a PostgreSQL server you already operate, copy the conte
 
 ## Backup, upgrade and restore
 
-For the bundled database, create a restricted backup destination outside the deployment directory and run:
+For the bundled database, these commands create a restricted backup destination outside the deployment directory and run the backup.
 
 ```sh
 sudo install -d -m 0700 /home/docker/nodicarta-backups
@@ -47,7 +47,7 @@ sudo sh backup.sh /home/docker/nodicarta-backups
 
 The script stops a running Core while taking a PostgreSQL custom-format dump and archiving its private configuration, keys and bundled Compose files, then starts Core again. It creates a new timestamped backup directory with checksums and leaves earlier backups intact. Protect backup contents like passwords and keep an off-host copy. With external PostgreSQL, stop Core, capture an independent `pg_dump -Fc` of its dedicated database plus the matching `.env`, Compose files and `data/keys/`, then start Core. Include any custom overrides or TLS certificate files in your backup.
 
-Test a bundled backup in **a separate new deployment directory** using a unique Compose project and an unused loopback port. Copy the public deployment files there. Replace the two paths below with the new deployment directory and the backup directory printed by the script. Run as root:
+Test a bundled backup in **a separate new deployment directory** using a unique Compose project and an unused loopback port. Copy the public deployment files there. Replace the two paths below with the new deployment directory and the backup directory printed by the script. Run these commands as root.
 
 ```sh
 cd /path/to/new-deployment
@@ -65,11 +65,19 @@ docker compose -p nodicarta-restore exec -T db pg_restore --exit-on-error --no-o
 docker compose -p nodicarta-restore up -d --no-build
 ```
 
-On the restore host, open `http://127.0.0.1:18080/`. Sign in and verify a project, its permissions and an original attachment.
+On the restore host, open `http://127.0.0.1:18080/`. Sign in and verify a project, its revision history and an original attachment. Check the permissions for any connectors that existed at backup time.
 
-Before upgrading, complete the backup and restore drill, record the current image digest, then change `NODICARTA_CORE_IMAGE` in `.env` to the new release or digest. Run `sudo docker compose pull core` and `sudo docker compose up -d --no-build core`. Check `sudo docker compose ps`, sign in and check the same project from a paired Edge. If a migration requires a rollback, use the previous Core image with the matching restored database and keys, retaining the newer database for reconciliation.
+**Upgrading to 2.0.0**. Complete the backup and restore drill and record the current image digest. Existing installations retain their configured image. In the deployment's `.env`, set `NODICARTA_CORE_IMAGE` to `ghcr.io/yafeiml/nodikarta-core:2.0.0`, then run these commands.
 
-To reset the administrator password interactively in the running instance:
+```sh
+sudo docker compose pull core
+sudo docker compose up -d --no-build core
+sudo docker compose ps
+```
+
+Sign in and check projects and revision history. If this is your first use of remote MCP, create a connector for an existing project. Ask a read-only agent for a known decision and verify the source in **Project → Activity log**. If a migration requires a rollback, use the previous Core image with the matching restored database and keys, retaining the newer database for reconciliation.
+
+Run this command to reset the administrator password interactively.
 
 ```sh
 sudo docker compose exec core dotnet ProjectHub.Core.dll reset-password

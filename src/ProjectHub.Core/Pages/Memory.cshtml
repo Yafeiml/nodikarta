@@ -1,0 +1,173 @@
+@page "/memory"
+@model MemoryModel
+@{
+    ViewData["Title"] = T("记忆检查", "Memory checks");
+    var id = Model.Project.Id;
+    string Outcome(string value) => value switch {
+        "saved" => T("已保存","Saved"), "pending" => T("待检查","Pending"),
+        "unchanged" => T("无新增","No changes"), "blocked" => T("已阻止","Blocked"),
+        "failed" => T("失败","Failed"), "proposed" => T("待复核","For review"),
+        "rejected" => T("已拒绝","Rejected"), _ => value
+    };
+}
+<div class="workspace memory-checks">
+    <nav class="crumb"><a asp-page="/Projects">@T("项目","Projects")</a> /
+        <a asp-page="/Project" asp-route-id="@id">@Model.Project.Name</a> / @ViewData["Title"]</nav>
+    <header class="page-head">
+        <h1>@ViewData["Title"]</h1>
+        <a asp-page="/Connectors" asp-route-projectId="@id" class="secondary">@T("连接器","Connectors")</a>
+    </header>
+    @if (Model.Error is not null) { <p class="notice error" role="alert">@Model.Error</p> }
+    @if (Model.Proposals.Count > 0 || Model.ReviewPage > 1)
+    {
+        <section class="panel memory-proposals" aria-labelledby="review-title">
+            <div class="panel-head"><h2 id="review-title">@T("待复核的项目记忆", "Proposed project memories")</h2></div>
+            @foreach (var entry in Model.Proposals.Take(10))
+            {
+                var candidate = entry.Candidate;
+                var key = $"proposal-{entry.ConnectorId}-{candidate.RequestId}";
+                var baseline = candidate.ItemId.HasValue ? candidate.BaseVersion : candidate.Validity?.SupersedesVersion;
+                var conflict = entry.Error == "version_conflict" || entry.Current is { } current &&
+                    (current.GetProperty("version").GetInt64() != baseline ||
+                     current.GetProperty("validity").GetProperty("status").GetString() == "superseded");
+                <div class="detail-row">
+                    <div class="grow">
+                        <strong class="entity-name">@candidate.Title</strong>
+                        <div class="proposal-summary">@candidate.Body</div>
+                        <small>@entry.Source · @(entry.JobId.HasValue ? T("后台提取", "Background extraction") : T("连接器提议", "Connector proposal"))</small>
+                    </div>
+                    @if (entry.Revoked) { <span class="status bad">@T("已撤销授权", "Access revoked")</span> }
+                    else if (conflict) { <span class="status bad">@T("版本冲突", "Version conflict")</span> }
+                    <button class="secondary" type="button" data-open="@key">@T("复核", "Review")</button>
+                </div>
+                <dialog id="@key" class="memory-review" aria-labelledby="title-@key">
+                    <div class="dialog-head">
+                        <h2 id="title-@key" class="entity-name">@candidate.Title</h2>
+                        <button class="close" type="button" data-close aria-label="@T("关闭","Close")">×</button>
+                    </div>
+                    @if (entry.Revoked) {
+                        <p class="notice error">@T("来源连接器已撤销，无法批准。", "The originating connector was revoked. Approval is blocked.")</p>
+                    }
+                    @if (conflict) {
+                        <p class="notice error">@T("原版本已变化。请先核对最新依据，再按新版本重新提议。",
+                            "The source version changed. Check the latest evidence and submit a new proposal against that revision.")</p>
+                    }
+                    else if (entry.Error is not null) { <p class="notice error">@AdminUi.Reason(entry.Error)</p> }
+                    @if (entry.Current is { } head)
+                    {
+                        <h3>
+                            <a asp-page="/Project" asp-route-id="@id" asp-route-objectId="@head.GetProperty("itemId").GetGuid()"
+                               asp-route-version="@head.GetProperty("version").GetInt64()" target="_blank" rel="noopener">
+                                @head.GetProperty("title").GetString() · v@(head.GetProperty("version").GetInt64())
+                            </a>
+                        </h3>
+                        <p class="proposal-text">@head.GetProperty("body").GetString()</p>
+                        <p class="muted proposal-text">@T("依据", "Evidence") · @head.GetProperty("evidence").GetString()</p>
+                        @if (head.GetProperty("validity").TryGetProperty("currentDecision", out var currentDecision)) {
+                            <p>@T("现行决定", "Current decision") ·
+                                <a asp-page="/Project" asp-route-id="@id" asp-route-objectId="@currentDecision.GetProperty("itemId").GetGuid()"
+                                   asp-route-version="@currentDecision.GetProperty("version").GetInt64()" target="_blank" rel="noopener">
+                                    @currentDecision.GetProperty("title").GetString() · v@(currentDecision.GetProperty("version").GetInt64())
+                                </a>
+                            </p>
+                        }
+                    }
+                    @if (entry.SourceSummary is { } sourceSummary) {
+                        <h3>@T("来源摘要", "Source summary")</h3>
+                        <p class="proposal-text">@sourceSummary</p>
+                    }
+                    <h3>@T("提议内容", "Proposed change") @if (baseline.HasValue) { <small>@T("基于", "Based on") v@(baseline)</small> }</h3>
+                    <p class="proposal-text">@candidate.Body</p>
+                    <dl class="facts">
+                        <dt>@T("依据", "Evidence")</dt><dd class="proposal-text">@candidate.Evidence</dd>
+                        @if (candidate.Handoff is { } handoff)
+                        {
+                            @if (handoff.NextStep != null) { <dt>@T("下一步","Next step")</dt><dd>@handoff.NextStep</dd> }
+                            @if (handoff.PendingApproval != null) { <dt>@T("待确认","Pending approval")</dt><dd>@handoff.PendingApproval</dd> }
+                            @if (handoff.State != "open") { <dt>@T("交接","Handoff")</dt><dd>@(handoff.State == "resolved" ? T("已完成","Resolved") : T("已撤回","Withdrawn"))</dd> }
+                        }
+                        @if (candidate.Validity?.Kind is { } kind) {
+                            <dt>@T("类型","Type")</dt>
+                            <dd>@(kind switch { "decision"=>T("决定","Decision"), "fact"=>T("历史事实","Fact"), "observation"=>T("实测","Observation"), _=>kind })</dd>
+                        }
+                        @if (candidate.Validity?.Scope is { } scope) { <dt>@T("适用范围","Scope")</dt><dd>@scope</dd> }
+                        @if (candidate.Validity?.Subject is { } subject) { <dt>@T("实测对象","Subject")</dt><dd>@subject · @candidate.Validity.ObservedAt</dd> }
+                        @if (candidate.Validity?.SupersedesItemId is not null) { <dt>@T("确认后","On approval")</dt><dd>@T("取代上述决定","Supersedes the decision above")</dd> }
+                        @if (candidate.Aliases is { } aliases) {
+                            <dt>@T("别名","Aliases")</dt><dd>@(aliases.Length == 0 ? T("清空别名","Clear aliases") : string.Join(" · ", aliases))</dd>
+                        }
+                        @if (candidate.AssetRefs is { } refs)
+                        {
+                            <dt>@T("附件","Attachments")</dt>
+                            <dd>
+                                @if (refs.Length == 0) { @T("清空引用", "Clear references") }
+                                @foreach (var file in refs)
+                                {
+                                    <div><a asp-page="/Project" asp-route-id="@id" asp-route-tab="assets" asp-route-objectId="@file.AssetId"
+                                            asp-route-version="@file.Version" target="_blank" rel="noopener">@AdminUi.Role(file.Role) · @AdminUi.Short(file.AssetId) v@(file.Version)</a> @file.Locator</div>
+                                }
+                            </dd>
+                        }
+                        <dt>@T("来源","Source")</dt><dd>@entry.Source · @AdminUi.Short(entry.ConnectorId)</dd>
+                        <dt>@T("请求 ID","Request ID")</dt><dd><code>@candidate.RequestId</code></dd>
+                    </dl>
+                    <form method="post" class="dialog-actions" asp-page-handler="Review">
+                        <input type="hidden" name="projectId" value="@id">
+                        <input type="hidden" name="connectorId" value="@entry.ConnectorId">
+                        <input type="hidden" name="requestId" value="@candidate.RequestId">
+                        <input type="hidden" name="reviewPage" value="@Model.ReviewPage">
+                        <button class="secondary" type="button" data-close>@T("取消","Cancel")</button>
+                        <button class="secondary danger" type="submit" name="decision" value="reject">@T("拒绝","Reject")</button>
+                        @if (!entry.Revoked && !conflict){
+                            <button class="primary" type="submit" name="decision" value="approve">@T("确认保存","Approve and save")</button>
+                        }
+                    </form>
+                </dialog>
+            }
+            @if (Model.ReviewPage > 1 || Model.Proposals.Count > 10)
+            {
+                <nav class="panel-foot">
+                    @if (Model.ReviewPage > 1) { <a asp-route-projectId="@id" asp-route-reviewPage="@(Model.ReviewPage - 1)">@T("上一页","Previous")</a> }
+                    @if (Model.Proposals.Count > 10) { <a asp-route-projectId="@id" asp-route-reviewPage="@(Model.ReviewPage + 1)">@T("下一页","Next")</a> }
+                </nav>
+            }
+        </section>
+    }
+    @await Html.PartialAsync("_MemoryMaintenance", Model.Project)
+    <section class="panel">
+        <div class="panel-head"><h2>@T("检查与写入回执","Checks and receipts")</h2>
+            <small>@T("仅显示 Core 收到的检查与写入。未上报的会话覆盖情况未知。","Coverage is unknown for conversations that never reported a check or write.")</small>
+        </div>
+        @if (Model.Checks.Count == 0) {
+            <p class="empty">@T("暂未收到检查或写入。","No checks or writes received.")</p>
+        } else {
+            <div class="table-scroll">
+                <table>
+                    <thead><tr><th>@T("主题与请求 ID","Subject and request ID")</th><th>@T("来源","Source")</th>
+                        <th>@T("结果","Outcome")</th><th>@T("更新时间","Updated")</th></tr></thead>
+                    <tbody>
+                    @foreach (var entry in Model.Checks.Take(30)) {
+                        <tr>
+                            <td><strong class="entity-name">@entry.Title</strong><small><code>@entry.Id</code></small></td>
+                            <td>@entry.Source</td>
+                            <td><span class="status @(entry.Outcome == "saved" ? "good" : "quiet")">@Outcome(entry.Outcome)</span>
+                                @if (entry.ItemId is Guid itemId) {
+                                    <a asp-page="/Project" asp-route-id="@id" asp-route-objectId="@itemId" asp-route-version="@entry.Version">v@(entry.Version)</a>
+                                }
+                                @if (entry.Error is not null) { <small>@AdminUi.Reason(entry.Error)</small> }
+                            </td>
+                            <td><partial name="_Time" model="entry.Updated"/></td>
+                        </tr>
+                    }
+                    </tbody>
+                </table>
+            </div>
+            @if (Model.Number > 1 || Model.Checks.Count > 30) {
+                <nav class="panel-foot">
+                    @if (Model.Number > 1) { <a asp-route-projectId="@id" asp-route-number="@(Model.Number - 1)">@T("上一页","Previous")</a> }
+                    @if (Model.Checks.Count > 30) { <a asp-route-projectId="@id" asp-route-number="@(Model.Number + 1)">@T("下一页","Next")</a> }
+                </nav>
+            }
+        }
+    </section>
+</div>

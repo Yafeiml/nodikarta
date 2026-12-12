@@ -1,7 +1,7 @@
 <h1 align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="src/ProjectHub.Core/wwwroot/brand-mark.svg">
-    <img src="src/ProjectHub.Edge.Desktop/Assets/edge.svg" width="40" height="40" align="top" alt="">
+    <img src="docs/design/brand/nodicarta-light.svg" width="40" height="40" align="top" alt="">
   </picture>
   Nodicarta
 </h1>
@@ -37,27 +37,27 @@ There is no shortage of open-source projects about "AI memory," yet most are des
 
 Running development, promotion, support, and testing across multiple hosts around an evolving product brings a fundamentally different set of problems:
 
-- **You don't need old chat fragments—you need every machine aligned on what is true right now**  
+- **You don't need old chat fragments—you need every machine aligned on what is true right now**<br>
   A living project changes every day. Dumping raw conversation history into a search index mixes discarded ideas from last month, tentative guesses, and rules that just took effect today; the faster development moves, the easier it becomes for outward-facing agents to speak with confidence from outdated notes. Nodicarta distinguishes **active decisions, historical facts, verified observations, and open questions**—when a new decision supersedes an old one, other devices read what governs today while keeping the full trail of how the project got there.
 
-- **Cross-machine work depends on images and approved originals, not just text**  
+- **Cross-machine work depends on images and approved originals, not just text**<br>
   Promotion agents need current brand marks, posters, and product visuals; operations and support need approved guides and reference files. Plain-text memory leaves files behind, and cannot tell the difference between "a file sitting in a folder" and "the exact version approved for this release." Nodicarta binds decisions, supporting evidence, and versioned originals together, so an authorized host without source code can trace why a file was chosen and download the exact original it needs.
 
-- **Participants live beyond the codebase, yet each host needs clear boundaries**  
-  A support or marketing agent running on an always-on server neither needs your source repository nor should ever have permission to alter project memory or peek into other projects. Nodicarta isolates everything by project: a computer without source code—even starting from an empty folder with read-only access—gets the context it needs, while untrusted prompts from external users cannot tamper with the project itself.
+- **Give each agent the access its role requires**<br>
+  Every connector belongs to one project. A support agent can read decisions and evidence without a copy of the source code. A read-only connector keeps it from changing the project's records. An author with a separate read/write connector can save a confirmed change or submit a proposal for review.
 
 ---
 
 ## How It Feels in Practice
 
-- **Development moves forward; every other host stays in step**  
+- **Each team can check what changed**<br>
   Finish an iteration, revise a product boundary, or sign off on a new visual asset on your dev machine, and let your agent commit the conclusion, its evidence, and the original file to Nodicarta. When your promotion agent drafts copy or your support agent answers users on a remote server, they work directly from the updated reality—knowing clearly what has been verified and can be promised publicly, and what is still under evaluation.
 
-- **Shut down, travel, or switch machines without breaking stride**  
-  Power off your main workstation for the night while support and promotion keep running against the same project memory on an always-on host. Open your laptop on the road, start a fresh chat in a project folder, and your agent picks up right where your desktop left off—latest progress, past trade-offs, and open items intact—without re-explaining the backstory.
+- **Shut down, travel, or switch machines without breaking stride**<br>
+  Power off your main workstation for the night while support and promotion keep running against the same project memory on an always-on host. On the road, start a new chat with an authorized assistant and ask what remains open. It can look up the latest decisions, past trade-offs and pending approvals.
 
-- **Real user voices flow straight back from the front line—not from scraping code-repo issues**  
-  Many developers wire AI to watch GitHub Issues and auto-fix bugs, yet everyday users never open tickets in a source repository—their real friction, confusion, and requests surface in **live chats with online support agents** and **replies or inquiries around promotion**. Nodicarta lets frontline support and marketing agents send genuine user feedback—in the user's own words—straight back into the project as they serve people, routing it to the right development endpoint for bounded analysis; once investigated and resolved, the updated conclusion flows right back out so support gives the very next user an accurate answer.
+- **Carry customer feedback back to development**<br>
+  If several customers ask why a feature is missing, a trusted team member can use a read/write connector to propose a summary with identifying details removed. The project owner can review it alongside the current decision. Once engineering verifies a change, support can look up the new evidence and check what the team has approved for customers.
 
 ---
 
@@ -81,7 +81,7 @@ Today, you can self-host Nodicarta to run multiple projects across your own devi
 
 ## Getting Started
 
-Core keeps your project memory, shared files and device permissions on an always-on host. Edge connects a local project folder to the AI client you use on each device, including Codex, Claude, Antigravity, Cursor and OpenCode.
+Nodicarta Core 2.0.0 keeps decisions, evidence and shared originals on an always-on host. [Codex and Octop connect directly](docs/operations/CORE_REMOTE_MCP.md) over MCP. Each agent gets its own project permission and can access project knowledge without a source checkout.
 
 **1. Install Core and its database.** On a Linux x86-64 machine with Docker Engine, the Docker Compose plugin and curl installed, run this command. It starts Core and PostgreSQL, generates the database credentials and connects Core to its database.
 
@@ -91,10 +91,10 @@ Core keeps your project memory, shared files and device permissions on an always
 
 **2. Open your Core web page.** When installation finishes, the terminal prints the web address and a one-time setup code. Open that address, enter the code and create your administrator account. Sign in and choose **Projects → Create project**.
 
-**3. Connect your first device.** In Core, choose **Devices → Add device**, grant access to the project and generate a pairing code. Install Edge on the device where you use your AI client. Enter the Core address and the pairing code in Edge, then bind your project folder. [Download Edge](https://github.com/Yafeiml/nodikarta/releases/latest) · [Edge desktop guide](docs/operations/WINDOWS_EDGE_DESKTOP.en.md)
+**3. Connect your agents.** Under **Connectors → Add connector**, select the project and permissions. Copy the generated configuration and the project instructions for each agent. Give the author read/write access and start readers with read-only access.
 
-Record the first decision in a new project, or ask your assistant in an existing project folder, “Initialize this project's materials, and show me a preview first.”
+Make a decision in one chat. In another client, start a new chat and ask what changed and why. Check the saved revision under **Project → Memory checks**.
 
 - [Core deployment guide, external PostgreSQL and backups](deploy/public/README.md)
-- **Go deeper**: [Bundled Skills](skills/) · [Core source](src/ProjectHub.Core/) · [Edge desktop source](src/ProjectHub.Edge.Desktop/) · [Edge MCP & CLI source](src/ProjectHub.Edge/)
-- **License**: [MIT License](LICENSE)
+- [Direct MCP setup and common questions](docs/operations/CORE_REMOTE_MCP.md) · [Core source](src/ProjectHub.Core/)
+- [MIT License](LICENSE) · [Third-party notices](THIRD-PARTY-NOTICES.md)

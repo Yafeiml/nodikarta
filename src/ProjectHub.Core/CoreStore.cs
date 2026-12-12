@@ -21,6 +21,19 @@ public sealed partial class CoreStore(NpgsqlDataSource db, IHttpContextAccessor?
     private static bool IsValidName(string? value, int maxLength) =>
         value is not null && value.Trim().Length is > 0 && value.Trim().Length <= maxLength && !value.Any(char.IsControl);
 
+    private static byte[] TokenDigest(string token) => SHA256.HashData(Encoding.UTF8.GetBytes(token));
+
+    private static async Task RequireOwnerSessionAsync(NpgsqlConnection conn, NpgsqlTransaction tx, Guid ownerId, long sessionVersion)
+    {
+        await using var cmd = new NpgsqlCommand("""
+            SELECT id FROM projecthub.owner_account WHERE id = $1 AND session_version = $2 FOR SHARE
+            """, conn, tx);
+        cmd.Parameters.AddWithValue(ownerId);
+        cmd.Parameters.AddWithValue(sessionVersion);
+        if (await cmd.ExecuteScalarAsync() is null)
+            throw new UnauthorizedAccessException("管理会话已失效。");
+    }
+
     public async Task InitializeAsync()
     {
         await using var conn = await db.OpenConnectionAsync();
@@ -34,7 +47,7 @@ public sealed partial class CoreStore(NpgsqlDataSource db, IHttpContextAccessor?
         await prepare.ExecuteNonQueryAsync();
         await using var read = new NpgsqlCommand("SELECT coalesce(max(version), 0) FROM projecthub.schema_version", conn, tx);
         var version = (int)(await read.ExecuteScalarAsync())!;
-        if (version > 10)
+        if (version > 12)
             throw new InvalidOperationException("数据库版本高于当前 Core 支持的版本。");
         if (version == 0)
         {
@@ -74,20 +87,13 @@ public sealed partial class CoreStore(NpgsqlDataSource db, IHttpContextAccessor?
         }
         if (version < 2)
         {
-            await using var migrate = new NpgsqlCommand(DeviceSchemaSql + WorkspaceSchemaSql +
-                "INSERT INTO projecthub.schema_version(version) VALUES (2);", conn, tx);
+            await using var migrate = new NpgsqlCommand("ALTER TABLE projecthub.audit_log ADD COLUMN device_id uuid;", conn, tx);
             await migrate.ExecuteNonQueryAsync();
         }
         if (version < 3)
         {
             await using var migrate = new NpgsqlCommand(CollaborationSchemaSql +
                 "INSERT INTO projecthub.schema_version(version) VALUES (3);", conn, tx);
-            await migrate.ExecuteNonQueryAsync();
-        }
-        if (version < 4)
-        {
-            await using var migrate = new NpgsqlCommand(ObservationSchemaSql +
-                "INSERT INTO projecthub.schema_version(version) VALUES (4);", conn, tx);
             await migrate.ExecuteNonQueryAsync();
         }
         if (version < 5)
@@ -108,12 +114,6 @@ public sealed partial class CoreStore(NpgsqlDataSource db, IHttpContextAccessor?
                 "INSERT INTO projecthub.schema_version(version) VALUES (7);", conn, tx);
             await migrate.ExecuteNonQueryAsync();
         }
-        if (version < 8)
-        {
-            await using var migrate = new NpgsqlCommand(DeviceUpdateSchemaSql +
-                "INSERT INTO projecthub.schema_version(version) VALUES (8);", conn, tx);
-            await migrate.ExecuteNonQueryAsync();
-        }
         if (version < 9)
         {
             await using var migrate = new NpgsqlCommand(ActivitySchemaSql +
@@ -132,6 +132,36 @@ public sealed partial class CoreStore(NpgsqlDataSource db, IHttpContextAccessor?
                 """, conn, tx);
             await migrate.ExecuteNonQueryAsync();
         }
+        if (version < 11)
+        {
+            await using var migrate = new NpgsqlCommand(ConnectorSchema + KnowledgeSearchSchema +
+                ConnectorKnowledgeSchema + MemoryCheckSchema +
+                "INSERT INTO projecthub.schema_version(version) VALUES (11);", conn, tx);
+            await migrate.ExecuteNonQueryAsync();
+        }
+        if (version < 12)
+        {
+            await using var migrate = new NpgsqlCommand(HandoffSchema + ProposalSchema + SemanticSchema + ReviewJobSchema +
+                "INSERT INTO projecthub.schema_version(version) VALUES (12);", conn, tx);
+            await migrate.ExecuteNonQueryAsync();
+        }
+        // Preserve attribution for older imports without requiring any client tables on a fresh install.
+        await using var sources = new NpgsqlCommand("""
+            DO $sources$
+            BEGIN
+                IF to_regclass('projecthub.historical_sources') IS NULL THEN
+                    CREATE TABLE projecthub.historical_sources (
+                        id uuid PRIMARY KEY, owner_id uuid NOT NULL, label text NOT NULL, replaces_device_id uuid UNIQUE
+                    );
+                    IF to_regclass('projecthub.devices') IS NOT NULL THEN
+                        INSERT INTO projecthub.historical_sources(id,owner_id,label,replaces_device_id)
+                        SELECT id,owner_id,label,(to_jsonb(d)->>'replaces_device_id')::uuid FROM projecthub.devices d;
+                    END IF;
+                END IF;
+            END
+            $sources$;
+            """, conn, tx);
+        await sources.ExecuteNonQueryAsync();
         await tx.CommitAsync();
     }
 

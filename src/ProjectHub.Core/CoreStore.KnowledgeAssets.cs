@@ -67,7 +67,7 @@ public sealed partial class CoreStore
     {
         await using var conn = await db.OpenConnectionAsync();
         await using var tx = await conn.BeginTransactionAsync();
-        await RequireWorkspaceAccessAsync(conn, tx, scope.Token, scope.ProjectId, scope.BindingId, false);
+        await RequireReaderAsync(conn, tx, scope);
         if (version <= 0) throw InvalidInput();
         await using var exists = Query(conn, tx, """
             SELECT 1 FROM projecthub.asset_versions WHERE project_id=$1 AND asset_id=$2 AND version=$3

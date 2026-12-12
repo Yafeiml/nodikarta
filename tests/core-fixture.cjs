@@ -1,7 +1,6 @@
 const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
 const { stripVTControlCharacters } = require('node:util');
-const pty = require('@lydell/node-pty');
 const {fixtureCaptcha} = require('./login-challenge-fixture.cjs');
 
 const windows = process.platform === 'win32';
@@ -82,14 +81,8 @@ async function openProjectCreation(page) {
     return page.locator('form').filter({has: page.locator('#name')});
 }
 
-async function openDeviceAddition(page) {
-    await page.goto('/devices');
-    const button = page.locator('[data-open="add-device"]');
-    if (await button.count()) await button.click();
-    return page.locator('form').filter({has: page.locator('#device-label')});
-}
-
 function resetPassword(container, password, confirmation = password) {
+    const pty = require('@lydell/node-pty');
     return new Promise((resolve, reject) => {
         const terminal = pty.spawn(engine, [...prefix, 'exec', '-it', container, 'dotnet', 'ProjectHub.Core.dll', 'reset-password'], { cols: 120, rows: 30 });
         const prompts = ['新密码（12–128 个字符）：', '确认新密码：'];
@@ -118,4 +111,4 @@ function resetPassword(container, password, confirmation = password) {
     });
 }
 
-module.exports = { windows, docker, visit, submit, setup, login, projectId, openProjectCreation, openDeviceAddition, resetPassword };
+module.exports = { windows, docker, visit, submit, setup, login, projectId, openProjectCreation, resetPassword };

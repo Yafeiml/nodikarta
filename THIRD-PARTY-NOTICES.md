@@ -1,17 +1,12 @@
 # Third-party notices
 
-Nodicarta's original source and Skills are distributed under the [MIT License](LICENSE). Dependencies retain their upstream terms. Product names identifying compatible AI clients belong to their respective owners.
-
-The [Edge distribution inventory](release/licenses/edge/INVENTORY.md) identifies bundled runtime packages, native libraries, the embedded Roboto Light font, the launcher and the installer. It links to the license texts and upstream notices included with Edge. [Exact Windows package versions](release/licenses/edge/package-versions.txt).
+Nodicarta's original source is distributed under the [MIT License](LICENSE). Dependencies retain their upstream terms. Product names identifying compatible AI tools belong to their respective owners.
 
 | Component | Where it is used | Upstream licensing information |
 | --- | --- | --- |
-| .NET and ASP.NET Core | Core and native Edge applications | [Runtime license and third-party notices](https://github.com/dotnet/runtime), also distributed with the runtime |
-| Npgsql | Core PostgreSQL driver | [PostgreSQL License](release/licenses/Npgsql-LICENSE.txt) |
-| Avalonia | Windows and Linux desktop interfaces | [Avalonia license](release/licenses/edge/Avalonia-LICENSE.txt) and [notices](release/licenses/edge/Avalonia-NOTICE.md) |
-| SkiaSharp and SVG rendering | Desktop graphics and previews | [SkiaSharp and HarfBuzzSharp notices](release/licenses/edge/SkiaSharp-HarfBuzzSharp-NOTICES.txt), [Svg.Skia license](release/licenses/edge/Svg-Skia-LICENSE.txt), [Svg.Custom license](release/licenses/edge/Svg-Custom-LICENSE.txt) |
-| Model Context Protocol C# SDK | Edge MCP server | [Upstream licensing transition and license texts](release/licenses/edge/MCP-LICENSE.txt) |
-| Microsoft.Data.Sqlite and SQLitePCLRaw | Edge local storage | [EF Core](https://github.com/dotnet/efcore), [SQLitePCL.raw](https://github.com/ericsink/SQLitePCL.raw) |
-| Tomlyn and YamlDotNet | Agent configuration formats | [Tomlyn](https://github.com/xoofx/Tomlyn), [YamlDotNet](https://github.com/aaubry/YamlDotNet) |
+| .NET and ASP.NET Core 10 | Web service and management console | [Runtime](https://github.com/dotnet/runtime) and [ASP.NET Core](https://github.com/dotnet/aspnetcore) |
+| Npgsql 10.0.3 | PostgreSQL driver | [PostgreSQL License](release/licenses/Npgsql-LICENSE.txt) |
+| [Model Context Protocol C# SDK 2.4.0](https://github.com/modelcontextprotocol/csharp-sdk/tree/4cbf42ef107763f0bc75c358af8cb2dfe47a769a) | Remote MCP tools and HTTP transport | [Licensing transition and license texts](release/licenses/MCP-LICENSE.txt) and [third-party notices](release/licenses/MCP-NOTICES.txt) |
+| [Microsoft.Extensions.AI.Abstractions 10.11.0](https://github.com/dotnet/extensions/tree/25f07afa51034e37b334210642d7dc5f191c142d) | MCP SDK dependency | [MIT License](release/licenses/dotnet-extensions-LICENSE.txt) and [third-party notices](release/licenses/dotnet-extensions-NOTICES.txt) |
 
 PostgreSQL runs as a separate database service and uses its [own license](https://www.postgresql.org/about/licence/). Runtime packages and operating-system components inside container base images retain their respective license and notice files.

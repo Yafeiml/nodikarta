@@ -1,0 +1,86 @@
+@model AdminProject
+@inject CoreStore Store
+@{
+    var owner = AdminSession.OwnerId(User);
+    var view = await Store.GetAdminOverviewAsync(owner, Model.Id);
+    var jobs = await Store.RecentReviewJobsAsync(owner, Model.Id);
+    var total = view.GetProperty("issueCount").GetInt32();
+    var count = view.GetProperty("openCount").GetInt32();
+    string Reason(string? reason) => reason switch {
+        "duplicate" => T("内容相同，核对依据", "Matching entries · check evidence"),
+        "scope_review" => T("同一范围有多条决定", "Multiple decisions in one scope"),
+        "missing_evidence" => T("缺少依据", "Missing evidence"),
+        "new_input" => T("引用的素材已有新版", "Newer input available"),
+        _ => T("待复核", "Review")
+    };
+    string JobState(string status) => status switch {
+        "queued" => T("等待处理", "Queued"), "running" => T("整理中", "Running"),
+        "unchanged" => T("无新增", "No changes"), "blocked" => T("授权或基线已变化", "Access or revision changed"),
+        "proposed" => T("待复核", "For review"), "rejected" => T("已拒绝", "Rejected"),
+        "saved" => T("已保存", "Saved"), _ => T("失败", "Failed")
+    };
+}
+<section class="panel">
+    <div class="panel-head">
+        <h2>@T("项目知识概览","Project memory")</h2>
+        <div class="meta">
+            <span>@T("后台整理","Model review") · @(Store.ReviewEnabled(Model.Id) ? T("已启用","On") : T("未启用","Off"))</span>
+            <span>@T("语义检索","Semantic search") · @(Store.SemanticEnabled(Model.Id) ? T("已启用","On") : T("未启用","Off"))</span>
+        </div>
+    </div>
+    @if (count > 0) {
+        <details open class="panel-foot">
+            <summary>@T("待办与待确认事项","Next steps and approvals") · @count</summary>
+            @foreach (var entry in view.GetProperty("open").EnumerateArray()) {
+                var handoff = entry.GetProperty("handoff");
+                <div class="detail-row"><div class="grow">
+                    <a asp-page="/Project" asp-route-id="@Model.Id" asp-route-objectId="@entry.GetProperty("itemId").GetGuid()"
+                       asp-route-version="@entry.GetProperty("version").GetInt64()">@entry.GetProperty("title").GetString()</a>
+                    @if (handoff.TryGetProperty("nextStep",out var step)) { <small>@T("下一步","Next step") · @step.GetString()</small> }
+                    @if (handoff.TryGetProperty("pendingApproval",out var pending)) { <small>@T("待确认","Pending approval") · @pending.GetString()</small> }
+                </div></div>
+            }
+            @if (count > 30) { <small>@T("仅显示最近 30 项","Showing the 30 most recent items")</small> }
+        </details>
+    }
+    @if (total > 0) {
+        <details open class="panel-foot">
+            <summary>@T("建议核查","Review suggested") · @total</summary>
+            @foreach (var entry in view.GetProperty("issues").EnumerateArray()) {
+                <div class="detail-row">
+                    <span class="status quiet">@Reason(entry.GetProperty("issue").GetString())</span>
+                    <a asp-page="/Project" asp-route-id="@Model.Id" asp-route-objectId="@entry.GetProperty("itemId").GetGuid()"
+                       asp-route-version="@entry.GetProperty("version").GetInt64()">@entry.GetProperty("title").GetString()</a>
+                </div>
+            }
+            @if(total > 30) { <small>@T("仅显示最近 30 项","Showing the 30 most recent issues")</small> }
+        </details>
+    }
+    <details class="panel-foot">
+        <summary>@T("按用途和范围查看","Browse by purpose and scope") · @view.GetProperty("total").GetInt32()</summary>
+        @foreach (var topic in view.GetProperty("topics").EnumerateArray()) {
+            var kind = topic.GetProperty("kind").GetString() switch {
+                "decision" => T("决定","Decisions"), "fact" => T("事实","Facts"),
+                "observation" => T("实测","Observations"), _ => T("未分类","Unclassified")
+            };
+            <div class="detail-row">
+                <div class="grow">@kind @if (topic.TryGetProperty("scope",out var scope)) { <span> · @scope.GetString()</span> }
+                    <small>@topic.GetProperty("count").GetInt32() @T("条","entries")</small>
+                </div>
+                <a asp-page="/Project" asp-route-id="@Model.Id" asp-route-objectId="@topic.GetProperty("itemId").GetGuid()">@topic.GetProperty("title").GetString()</a>
+            </div>
+        }
+    </details>
+    @if(jobs.Count > 0) {
+        <details class="panel-foot">
+            <summary>@T("最近的后台整理","Recent background reviews")</summary>
+            @foreach (var job in jobs) {
+                <div class="detail-row">
+                    <div class="grow">@job.Source <small>@job.Id</small></div>
+                    <span>@JobState(job.Status) · @job.Attempts @T("次","attempt(s)")</span>
+                    <partial name="_Time" model="job.Time"/>
+                </div>
+            }
+        </details>
+    }
+</section>

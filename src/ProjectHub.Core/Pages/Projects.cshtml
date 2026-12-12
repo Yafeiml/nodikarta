@@ -9,14 +9,15 @@
         </div>
         @if (Model.Projects.Count != 0)
         {
-            <div class="table-scroll"><table class="projects"><thead><tr><th>@T("项目", "Projects")</th><th class="num">@T("知识条目", "Knowledge entries")</th><th class="num">@T("附件", "Attachments")</th><th class="num">@T("授权设备", "Authorized devices")</th><th>@T("最近资料变更", "Latest content change")</th></tr></thead><tbody>
+            <div class="table-scroll"><table class="projects"><thead><tr><th>@T("项目", "Projects")</th><th class="num">@T("知识条目", "Knowledge entries")</th><th class="num">@T("附件", "Attachments")</th><th class="num">@T("连接器", "Connectors")</th>
+                <th>@T("最近资料变更", "Latest content change")</th></tr></thead><tbody>
             @foreach (var p in Model.Projects)
             {
                 <tr data-project-id="@p.Id">
                     <td><a class="entity-name" asp-page="/Project" asp-route-id="@p.Id">@p.Name</a><small><code>@AdminUi.Short(p.Id)</code></small></td>
                     <td class="num" data-count="knowledge"><a asp-page="/Project" asp-route-id="@p.Id" asp-route-tab="knowledge">@p.KnowledgeCount</a></td>
                     <td class="num" data-count="assets"><a asp-page="/Project" asp-route-id="@p.Id" asp-route-tab="assets">@p.AssetCount</a></td>
-                    <td class="num" data-count="devices"><a asp-page="/Project" asp-route-id="@p.Id" asp-route-tab="grants">@p.DeviceCount</a></td>
+                    <td class="num" data-count="connectors"><a asp-page="/Connectors" asp-route-projectId="@p.Id">@p.ConnectorCount</a></td>
                     <td>@if (p.Changed is DateTimeOffset changed)
                         {<a class="change-title" asp-page="/Project" asp-route-id="@p.Id" asp-route-tab="@p.ChangeTab" asp-route-objectId="@p.ChangeId" asp-route-version="@p.ChangeVersion">@p.ChangeTitle</a><small><partial name="_Time" model="changed"/></small>}
                         else { <span class="muted">@T("尚无资料", "No content yet")</span> }</td>
@@ -27,7 +28,7 @@
         else if (Model.Search.Length > 0 || Model.Number > 1)
         {<p class="empty">@T("未找到符合条件的项目。", "No matching projects.") <a asp-page="/Projects">@T("清除筛选", "Clear filters")</a></p>}
         else
-        {<div class="empty"><h3>@T("还没有项目", "No projects yet")</h3><p>@T("创建项目后，可以为设备授权并接收知识和附件。", "Create a project to grant devices access and receive knowledge and attachments.")</p><button type="button" class="secondary" data-open="create-project">@T("创建第一个项目", "Create the first project")</button></div>}
+        {<div class="empty"><h3>@T("还没有项目", "No projects yet")</h3><p>@T("创建项目后，添加连接器让 AI 读写项目知识。", "Create a project, then add a connector to give AI access to its knowledge.")</p><button type="button" class="secondary" data-open="create-project">@T("创建第一个项目", "Create the first project")</button></div>}
         @if (Model.Number > 1 || Model.More)
         {
             <nav class="pager" aria-label="@T("项目列表翻页", "Project pagination")">@if (Model.Number > 1){<a asp-route-q="@Model.Search" asp-route-number="@(Model.Number-1)">@T("上一页", "Previous")</a>}<span>@T($"第 {Model.Number} 页", $"Page {Model.Number}")</span>@if (Model.More){<a asp-route-q="@Model.Search" asp-route-number="@(Model.Number+1)">@T("下一页", "Next")</a>}</nav>

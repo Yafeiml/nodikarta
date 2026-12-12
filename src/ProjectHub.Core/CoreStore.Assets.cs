@@ -15,7 +15,7 @@ public sealed partial class CoreStore
             project_id uuid NOT NULL REFERENCES projecthub.projects(id),
             asset_id uuid NOT NULL,
             version integer NOT NULL CHECK(version > 0),
-            device_id uuid NOT NULL REFERENCES projecthub.devices(id),
+            device_id uuid,
             name text NOT NULL,
             purpose text NOT NULL,
             tags text[] NOT NULL,
@@ -35,18 +35,11 @@ public sealed partial class CoreStore
             FROM projecthub.asset_versions v;
         """;
 
-    internal async Task RequireAssetUploadAsync(ProjectAccess scope)
-    {
-        await using var conn = await db.OpenConnectionAsync();
-        await using var tx = await conn.BeginTransactionAsync();
-        await RequireWorkspaceAccessAsync(conn, tx, scope.Token, scope.ProjectId, scope.BindingId, true);
-    }
-
     internal async Task<object> ListAssetsAsync(ProjectAccess scope, string? query, Guid? after, int limit)
     {
         await using var conn = await db.OpenConnectionAsync();
         await using var tx = await conn.BeginTransactionAsync();
-        await RequireWorkspaceAccessAsync(conn, tx, scope.Token, scope.ProjectId, scope.BindingId, false);
+        await RequireReaderAsync(conn, tx, scope);
         if (query is { Length: > 512 } || query?.Any(char.IsControl) is true || limit is < 1 or > 100)
             throw InvalidInput();
         await using var cmd = Query(conn, tx, """
@@ -77,7 +70,7 @@ public sealed partial class CoreStore
     {
         await using var conn = await db.OpenConnectionAsync();
         await using var tx = await conn.BeginTransactionAsync();
-        await RequireWorkspaceAccessAsync(conn, tx, scope.Token, scope.ProjectId, scope.BindingId, false);
+        await RequireReaderAsync(conn, tx, scope);
         if (version is <= 0) throw InvalidInput();
         await using var cmd = Query(conn, tx, """
             SELECT record FROM projecthub.asset_records WHERE project_id=$1 AND asset_id=$2
@@ -93,7 +86,7 @@ public sealed partial class CoreStore
     {
         await using var conn = await db.OpenConnectionAsync();
         await using var tx = await conn.BeginTransactionAsync();
-        await RequireWorkspaceAccessAsync(conn, tx, scope.Token, scope.ProjectId, scope.BindingId, false);
+        await RequireReaderAsync(conn, tx, scope);
         if (version <= 0) throw InvalidInput();
         await using var cmd = Query(conn, tx, """
             SELECT content,content_type,file_name FROM projecthub.asset_versions
@@ -105,10 +98,10 @@ public sealed partial class CoreStore
         return (await reader.GetFieldValueAsync<byte[]>(0), reader.GetString(1), reader.GetString(2));
     }
 
-    internal Task<StoredReply> PublishAssetAsync(ProjectAccess scope, AssetInput input)
+    internal Task<JsonElement> PublishAssetAsync(ProjectAccess scope, AssetInput input)
     {
         if (input.Content is { Length: > MaxAssetBytes })
-            throw new DeviceApiError(413, "asset_too_large", "单份素材最多 8 MiB。");
+            throw new MemoryApiError(413, "asset_too_large", "单份素材最多 8 MiB。");
         if (input.Content is not { Length: > 0 } || !IsValidName(input.Name, 160) || !ValidText(input.Purpose, 1024)
             || !IsValidName(input.FileName, 200) || input.FileName != input.FileName.Trim()
             || input.FileName.IndexOfAny(['/', '\\', ':', '*', '?', '"', '<', '>', '|']) >= 0
@@ -121,19 +114,19 @@ public sealed partial class CoreStore
         var tags = input.Tags?.Select(t => t.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToArray() ?? [];
         var type = AssetContentType(input.FileName, input.Content);
         var sha256 = Convert.ToHexStringLower(SHA256.HashData(input.Content));
-        return WriteCollaborationAsync(scope, "asset.publish", input.RequestId,
+        return StoreAssetAsync(scope, input.RequestId,
             new { input.AssetId, input.BaseVersion, input.FileName, name, purpose, tags, sha256 },
-            async (conn, tx, device) =>
+            async (conn, tx, connector) =>
             {
                 var id = input.AssetId ?? Guid.NewGuid();
                 await using var insert = Query(conn, tx, """
-                    INSERT INTO projecthub.asset_versions(project_id,asset_id,version,device_id,name,purpose,
+                    INSERT INTO projecthub.asset_versions(project_id,asset_id,version,connector_id,name,purpose,
                             tags,file_name,content_type,content,sha256)
-                        SELECT $1,$2,$3+1,$4,$5,$6,$7,$8,$9,$10,$11
+                        SELECT $1,$2,$3+1,$4::uuid,$5,$6,$7,$8,$9,$10,$11
                         WHERE $3=0 OR EXISTS (SELECT 1 FROM projecthub.asset_versions
                             WHERE project_id=$1 AND asset_id=$2 AND version=$3)
                         ON CONFLICT(project_id,asset_id,version) DO NOTHING
-                    """, scope.ProjectId, id, input.BaseVersion, device, name, purpose, tags, input.FileName,
+                    """, scope.ProjectId, id, input.BaseVersion, connector, name, purpose, tags, input.FileName,
                     type, input.Content, sha256);
                 if (await insert.ExecuteNonQueryAsync() != 1) throw VersionConflict();
                 await using var saved = Query(conn, tx, """
@@ -169,6 +162,6 @@ public sealed partial class CoreStore
                 catch (XmlException) { }
                 break;
         }
-        throw new DeviceApiError(400, "invalid_asset_format", "请提供扩展名与内容相符的 PNG、JPEG、WebP、SVG 或 PDF 文件。");
+        throw new MemoryApiError(400, "invalid_asset_format", "请提供扩展名与内容相符的 PNG、JPEG、WebP、SVG 或 PDF 文件。");
     }
 }

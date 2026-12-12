@@ -1,0 +1,181 @@
+@page "/connectors"
+@model ConnectorsModel
+@{
+    ViewData["Title"] = T("连接器", "Connectors");
+    var project = Model.Projects.FirstOrDefault(p => p.ProjectId == Model.ProjectId);
+}
+<div class="workspace connectors">
+    @if (project is not null)
+    {
+        <nav class="crumb" aria-label="@T("面包屑", "Breadcrumb")">
+            <a asp-page="/Project" asp-route-id="@project.ProjectId">@project.Name</a> / @T("连接器", "Connectors")
+        </nav>
+    }
+    <header class="page-head">
+        <h1>@T("连接器", "Connectors")</h1>
+        @if (Model.Projects.Count > 0)
+        {
+            <button type="button" class="primary" data-open="create-connector"><span aria-hidden="true">＋</span> @T("添加连接器", "Add connector")</button>
+        }
+    </header>
+    <section class="panel">
+        <div class="panel-head">
+            <h2>@T("远程 MCP", "Remote MCP")</h2>
+            <div class="meta">
+                <code id="connector-url">@Model.Endpoint</code>
+                <button type="button" class="text-button" data-copy="#connector-url">@T("复制地址", "Copy URL")</button>
+            </div>
+        </div>
+        @if (Model.Projects.Count == 0)
+        {
+            <div class="empty">
+                <p>@T("创建项目后即可为 AI 客户端添加连接器。", "Create a project to connect an AI client.")</p>
+                <a class="secondary" asp-page="/Projects">@T("前往项目", "Go to projects")</a>
+            </div>
+        }
+        else if (Model.Connectors.Count == 0)
+        {
+            <div class="empty">
+                <h3>@T("还没有连接器", "No connectors yet")</h3>
+                <p>@T("为每个客户端单独生成令牌，选择它可以访问的项目和权限。",
+                    "Create a separate token for each client and choose its project and permissions.")</p>
+            </div>
+        }
+        else
+        {
+            <div class="table-scroll">
+                <table class="connector-list">
+                    <thead><tr>
+                        <th>@T("连接器", "Connector")</th><th>@T("项目", "Project")</th>
+                        <th>@T("权限", "Access")</th><th>@T("状态", "Status")</th>
+                        <th>@T("最近使用", "Last used")</th><th class="actions">@T("操作", "Actions")</th>
+                    </tr></thead>
+                    <tbody>
+                    @foreach (var c in Model.Connectors)
+                    {
+                        <tr id="connector-@c.Id" data-connector-id="@c.Id">
+                            <td><strong class="entity-name">@c.Name</strong><small><code>@AdminUi.Short(c.Id)</code></small></td>
+                            <td><a asp-page="/Project" asp-route-id="@c.ProjectId" class="entity-name">@c.ProjectName</a></td>
+                            <td>@(c.AccessMode == "readWrite" ? T("读写", "Read and write") : T("只读", "Read only"))</td>
+                            <td>
+                                @if (c.RevokedAt is DateTimeOffset revoked)
+                                {
+                                    <span class="status quiet">@T("已撤销", "Revoked")</span>
+                                    <small><partial name="_Time" model="revoked"/></small>
+                                }
+                                else
+                                {
+                                    <span class="status good">@T("有效", "Active")</span>
+                                    <small>@T("创建于", "Created") <partial name="_Time" model="c.CreatedAt"/></small>
+                                }
+                            </td>
+                            <td>
+                                @if (c.LastUsedAt is DateTimeOffset last) { <partial name="_Time" model="last"/> }
+                                else { <span class="muted">@T("暂无记录", "No records")</span> }
+                            </td>
+                            <td class="actions">
+                                @if (c.RevokedAt is null)
+                                {
+                                    <button type="button" class="text-button danger" data-open="revoke-@c.Id">@T("撤销", "Revoke")</button>
+                                }
+                                <a class="button-link" asp-page="/Project" asp-route-id="@c.ProjectId" asp-route-tab="activity" asp-route-device="@("connector:" + c.Id)">@T("活动记录", "Activity log")</a>
+                            </td>
+                        </tr>
+                    }
+                    </tbody>
+                </table>
+            </div>
+        }
+        @if (project is not null)
+        {
+            <div class="panel-foot"><a asp-page="/Connectors">@T("查看全部连接器", "View all connectors")</a></div>
+        }
+    </section>
+
+    <dialog id="create-connector" aria-labelledby="create-title" data-auto-open="@(Model.Error is not null ? "true" : null)">
+        <div class="dialog-head">
+            <h2 id="create-title">@T("添加连接器", "Add connector")</h2>
+            <button type="button" class="close" data-close aria-label="@T("关闭", "Close")">×</button>
+        </div>
+        <form method="post" class="stack" asp-page-handler="Create">
+            <input type="hidden" name="requestId" value="@Model.RequestId">
+            <label class="field">@T("连接器名称", "Connector name")
+                <input name="name" value="@Model.Name" maxlength="120" required autofocus placeholder="@T("例如 Octop 运营助手", "e.g. Octop marketing assistant")">
+            </label>
+            <label class="field">@T("授权项目", "Project")
+                <select name="projectId" required>
+                    <option value="">@T("选择项目", "Select a project")</option>
+                    @foreach (var p in Model.Projects)
+                    {
+                        <option value="@p.ProjectId" selected="@(p.ProjectId == Model.ProjectId || Model.Projects.Count == 1)">@p.Name</option>
+                    }
+                </select>
+            </label>
+            <label class="field">@T("项目权限", "Project access")
+                <select name="accessMode" required>
+                    <option value="readOnly">@T("只读", "Read only")</option>
+                    <option value="readWrite" selected="@(Model.AccessMode == "readWrite")">@T("读写", "Read and write")</option>
+                </select>
+            </label>
+            @if (Model.Error is not null) { <p class="form-error" role="alert">@Model.Error</p> }
+            <div class="dialog-actions">
+                <button type="button" class="secondary" data-close>@T("取消", "Cancel")</button>
+                <button type="submit" class="primary">@T("生成连接配置", "Generate configuration")</button>
+            </div>
+        </form>
+    </dialog>
+
+    @if (Model.Token is not null)
+    {
+        <dialog id="connector-config" open data-auto-open="true" aria-labelledby="config-title"
+                data-return="@Url.Page("/Connectors", new { projectId = Model.ProjectId })">
+            <div class="dialog-head">
+                <h2 id="config-title">@Model.Name</h2>
+                <button type="button" class="close" data-close aria-label="@T("关闭", "Close")">×</button>
+            </div>
+            <p class="muted">@T("令牌仅显示一次，关闭前请复制所需配置。", "Copy your configuration now. The token is shown only once.")</p>
+            <div class="connector-field">
+                <label for="connector-token">@T("访问令牌", "Access token")</label>
+                <button type="button" class="text-button" data-copy="#connector-token">@T("复制令牌", "Copy token")</button>
+            </div>
+            <input id="connector-token" class="connector-secret" type="password" value="@Model.Token" autocomplete="off" readonly>
+            <div class="connector-field">
+                <label for="octop-config">Octop · JSON</label>
+                <button type="button" class="text-button" data-copy="#octop-config">@T("复制 Octop 配置", "Copy Octop config")</button>
+            </div>
+            <textarea id="octop-config" class="connector-secret" rows="5" spellcheck="false" autocomplete="off" readonly>@Model.OctopConfig</textarea>
+            <small>@T("配置内含令牌。合并到 Octop 的自定义连接器，完成首次引导，再为目标智能体启用此连接器并加入下方指引。", "Includes the token. Merge into Octop custom connectors, complete onboarding, then enable this connector and add the instructions below for the intended agent.")</small>
+            <div class="connector-field">
+                <label for="codex-config">Codex · TOML</label>
+                <button type="button" class="text-button" data-copy="#codex-config">@T("复制 Codex 配置", "Copy Codex config")</button>
+            </div>
+            <textarea id="codex-config" class="connector-secret" rows="3" spellcheck="false" autocomplete="off" readonly>@Model.CodexConfig</textarea>
+            <small>@T("将令牌保存到环境变量", "Set the token in") <code>@Model.TokenVariable</code>@T("，再把配置加入 config.toml。", ", then add the configuration to config.toml.")</small>
+            <div class="connector-field">
+                <label for="project-instructions">@T("项目指引", "Project instructions")</label>
+                <button type="button" class="text-button" data-copy="#project-instructions">@T("复制指引", "Copy instructions")</button>
+            </div>
+            <textarea id="project-instructions" rows="3" readonly>@Model.ProjectInstructions</textarea>
+            <small>@T("将指引加入本项目的 AGENTS.md 或机器人的项目规则，帮助新会话主动使用连接器。", "Add to the project's AGENTS.md or the bot's project rules to guide new chats.")</small>
+            <div class="dialog-actions">
+                <a class="secondary" asp-page="/Connectors" asp-route-projectId="@Model.ProjectId">@T("完成", "Done")</a>
+            </div>
+        </dialog>
+    }
+    @foreach (var c in Model.Connectors.Where(c => c.RevokedAt is null))
+    {
+        <dialog id="revoke-@c.Id" aria-labelledby="revoke-title-@c.Id">
+            <div class="dialog-head">
+                <h2 id="revoke-title-@c.Id">@T("撤销连接器？", "Revoke connector?")</h2>
+                <button type="button" class="close" data-close aria-label="@T("关闭", "Close")">×</button>
+            </div>
+            <p>@string.Format(T("「{0}」的令牌将立即失效。「{1}」中的知识和活动记录将保留。",
+                "The token for “{0}” will stop working immediately. Knowledge and activity in “{1}” will be kept."), c.Name, c.ProjectName)</p>
+            <form method="post" asp-page-handler="Revoke" asp-route-projectId="@Model.ProjectId" class="dialog-actions">
+                <input type="hidden" name="connectorId" value="@c.Id">
+                <button type="button" class="secondary" data-close autofocus>@T("取消", "Cancel")</button>
+                <button type="submit" class="solid danger">@T("撤销连接器", "Revoke connector")</button>
+            </form>
+        </dialog>
+    }
+</div>

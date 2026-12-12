@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Release version, for example 1.0.0
+        description: Release version, for example 2.0.0
         required: true
       archive_sha256:
         description: SHA-256 of the locally tested Linux amd64 image archive

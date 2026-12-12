@@ -38,10 +38,21 @@ public sealed partial class CoreStore
     private static async Task<(KnowledgeValidity? Validity, Guid? Predecessor, long? PredecessorVersion)> PrepareKnowledgeValidityAsync(
         NpgsqlConnection conn, NpgsqlTransaction tx, Guid project, Guid item, KnowledgeInput input)
     {
+        // An omitted handoff inherits the previous revision. Closing an item must be explicit and evidenced.
+        if (input.Handoff is { } handoff &&
+            (handoff.State is not ("open" or "resolved" or "withdrawn") ||
+             (handoff.State == "open") != (handoff.NextStep != null || handoff.PendingApproval != null) ||
+             handoff.NextStep != null && !ValidText(handoff.NextStep, 512) ||
+             handoff.PendingApproval != null && !ValidText(handoff.PendingApproval, 512)))
+            throw new MemoryApiError(400, "invalid_argument",
+                "For an open handoff supply nextStep or pendingApproval. For resolved or withdrawn omit both.");
         var submitted = input.Validity;
         var predecessor = submitted?.SupersedesItemId;
         var predecessorVersion = submitted?.SupersedesVersion;
-        if (predecessor.HasValue != predecessorVersion.HasValue || predecessor == Guid.Empty || predecessor == item || predecessorVersion is <= 0)
+        if (predecessor == item)
+            throw new MemoryApiError(400, "invalid_argument",
+                "For a revision use itemId and baseVersion only. Omit validity to keep an existing decision's scope. Use supersedesItemId only for a different entry.");
+        if (predecessor.HasValue != predecessorVersion.HasValue || predecessor == Guid.Empty || predecessorVersion is <= 0)
             throw InvalidInput();
 
         // Both heads must stay stable while a replacement is validated, including concurrent edits and competing successors.
@@ -66,8 +77,8 @@ public sealed partial class CoreStore
                     """, project, item, input.BaseVersion, input.Title.Trim(), input.Body, input.Evidence, input.RelatedTaskId,
                     input.AssetRefs is null ? null : JsonSerializer.Serialize(input.AssetRefs, JsonSerializerOptions.Web));
                 if (await unchanged.ExecuteScalarAsync() is not true)
-                    throw new DeviceApiError(400, "observation_confirmation_required",
-                        "修订设备观察的结论或依据需要显式确认。请核对现场证据，填写 validity.kind=observation、subject、带时区的 observedAt 和 evidence。");
+                    throw new MemoryApiError(400, "observation_confirmation_required",
+                        "修订实测结论或依据需要显式确认。请核对现场证据，填写 validity.kind=observation、subject、带时区的 observedAt 和 evidence。");
             }
             return (head?.Validity, null, null);
         }
@@ -81,7 +92,8 @@ public sealed partial class CoreStore
             (info.Kind == "observation" && info.Subject is null) || (info.Kind != "observation" && (info.ObservedAt is not null || info.Subject is not null)))
             throw InvalidInput();
         if (head?.Validity is {} previous && (previous.Kind != info.Kind || previous.Scope != info.Scope || previous.Subject != info.Subject))
-            throw InvalidInput();
+            throw new MemoryApiError(400, "invalid_argument",
+                "Do not change an entry's kind, scope or subject. For a revision of a decision, omit validity to inherit the exact scope.");
         if (info.Kind == "observation")
         {
             var observed = ObservationTime(info.ObservedAt);

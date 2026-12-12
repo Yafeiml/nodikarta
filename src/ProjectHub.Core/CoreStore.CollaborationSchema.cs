@@ -3,52 +3,18 @@ namespace ProjectHub.Core;
 public sealed partial class CoreStore
 {
     private const string CollaborationSchemaSql = """
-        CREATE TABLE projecthub.endpoints (
-            id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-            project_id uuid NOT NULL REFERENCES projecthub.projects(id),
-            device_id uuid NOT NULL REFERENCES projecthub.devices(id),
-            binding_id uuid NOT NULL,
-            name varchar(120) NOT NULL,
-            UNIQUE (binding_id, name)
-        );
-        CREATE TABLE projecthub.feedback (
-            id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-            project_id uuid NOT NULL REFERENCES projecthub.projects(id),
-            device_id uuid NOT NULL REFERENCES projecthub.devices(id),
-            content text NOT NULL,
-            created_at timestamptz NOT NULL DEFAULT clock_timestamp()
-        );
-        CREATE INDEX feedback_project ON projecthub.feedback(project_id,created_at);
-        CREATE TABLE projecthub.analysis_tasks (
-            id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-            feedback_id uuid NOT NULL UNIQUE REFERENCES projecthub.feedback(id),
-            endpoint_id uuid NOT NULL REFERENCES projecthub.endpoints(id),
-            status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','claimed','completed')),
-            result text,
-            CHECK ((status = 'completed') = (result IS NOT NULL))
-        );
-        CREATE INDEX analysis_target ON projecthub.analysis_tasks(endpoint_id);
         CREATE TABLE projecthub.knowledge_versions (
             commit_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
             item_id uuid NOT NULL,
             version bigint NOT NULL CHECK (version > 0),
             project_id uuid NOT NULL REFERENCES projecthub.projects(id),
-            device_id uuid NOT NULL REFERENCES projecthub.devices(id),
+            device_id uuid,
             title varchar(160) NOT NULL,
             body text NOT NULL,
             evidence text NOT NULL,
-            related_task_id uuid REFERENCES projecthub.analysis_tasks(id),
+            related_task_id uuid,
             created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
             UNIQUE (project_id,item_id,version)
-        );
-        CREATE TABLE projecthub.collaboration_requests (
-            device_id uuid NOT NULL REFERENCES projecthub.devices(id),
-            project_id uuid NOT NULL REFERENCES projecthub.projects(id),
-            operation text NOT NULL,
-            request_id uuid NOT NULL,
-            fingerprint bytea NOT NULL,
-            reply jsonb,
-            PRIMARY KEY(device_id,project_id,operation,request_id)
         );
         CREATE VIEW projecthub.knowledge_records AS
             SELECT k.*,
@@ -56,24 +22,6 @@ public sealed partial class CoreStore
                     'title',k.title,'body',k.body,'evidence',k.evidence,'createdAt',k.created_at,
                     'deviceId',k.device_id,'relatedTaskId',k.related_task_id) AS record
             FROM projecthub.knowledge_versions k;
-        """;
-
-    private const string ObservationSchemaSql = """
-        ALTER TABLE projecthub.feedback ADD COLUMN observation jsonb;
-        UPDATE projecthub.collaboration_requests SET reply=reply || '{"observation":null}'::jsonb
-        WHERE operation IN ('feedback.submit','task.claim','task.result') AND reply IS NOT NULL;
-        CREATE OR REPLACE VIEW projecthub.task_records AS
-            SELECT f.project_id,e.device_id,e.binding_id,t.id,
-                jsonb_build_object('taskId',t.id,'feedbackId',f.id,'targetEndpointId',e.id,
-                    'content',f.content,'status',t.status,'result',t.result,'observation',f.observation) AS record
-            FROM projecthub.analysis_tasks t JOIN projecthub.feedback f ON f.id=t.feedback_id
-            JOIN projecthub.endpoints e ON e.id=t.endpoint_id AND e.project_id=f.project_id;
-        CREATE OR REPLACE VIEW projecthub.feedback_records AS
-            SELECT f.project_id,f.created_at,f.id,
-                jsonb_build_object('feedbackId',f.id,'content',f.content,'targetEndpointId',t.endpoint_id,
-                    'taskId',t.id,'status',coalesce(t.status,'open'),'result',t.result,'createdAt',f.created_at,
-                    'deviceId',f.device_id,'observation',f.observation) AS record
-            FROM projecthub.feedback f LEFT JOIN projecthub.analysis_tasks t ON t.feedback_id=f.id;
         """;
 
     private const string KnowledgeAssetSchemaSql = """
@@ -107,8 +55,39 @@ public sealed partial class CoreStore
                         WHERE r.project_id=k.project_id AND r.item_id=k.item_id AND r.knowledge_version=k.version
                     ),'[]'::jsonb)) AS record
             FROM projecthub.knowledge_versions k;
-        UPDATE projecthub.collaboration_requests SET reply=reply || '{"assetRefs":[]}'::jsonb
-            WHERE operation='knowledge.commit' AND reply IS NOT NULL;
+        """;
+
+    // Keep the original contents-view column order. The validity view depends on it and
+    // knowledge_versions has gained additional fields since the earlier SELECT k.*.
+    private const string ConnectorKnowledgeSchema = """
+        ALTER TABLE projecthub.asset_versions
+            ALTER COLUMN device_id DROP NOT NULL,
+            ADD COLUMN connector_id uuid,
+            ADD FOREIGN KEY (project_id,connector_id) REFERENCES projecthub.connectors(project_id,id),
+            ADD CHECK (num_nonnulls(device_id,connector_id)=1);
+        ALTER TABLE projecthub.knowledge_versions
+            ALTER COLUMN device_id DROP NOT NULL,
+            ADD COLUMN connector_id uuid,
+            ADD FOREIGN KEY (project_id,connector_id) REFERENCES projecthub.connectors(project_id,id),
+            ADD CHECK (num_nonnulls(device_id,connector_id)=1);
+        """;
+
+    private const string HandoffSchema = """
+        ALTER TABLE projecthub.knowledge_versions ADD COLUMN handoff jsonb;
+        CREATE OR REPLACE VIEW projecthub.knowledge_record_contents AS
+            SELECT k.commit_id,k.item_id,k.version,k.project_id,k.device_id,k.title,
+                k.body,k.evidence,k.related_task_id,k.created_at,
+                jsonb_build_object('commitId',k.commit_id,'itemId',k.item_id,'version',k.version,
+                    'title',k.title,'body',k.body,'evidence',k.evidence,'createdAt',k.created_at,
+                    'relatedTaskId',k.related_task_id,'assetRefs',coalesce((
+                        SELECT jsonb_agg(jsonb_strip_nulls(jsonb_build_object('role',r.role,'assetId',r.asset_id,
+                            'version',r.asset_version,'locator',r.locator)) ORDER BY r.position)
+                        FROM projecthub.knowledge_asset_refs r
+                        WHERE r.project_id=k.project_id AND r.item_id=k.item_id AND r.knowledge_version=k.version
+                    ),'[]'::jsonb))
+                || jsonb_strip_nulls(jsonb_build_object('deviceId',k.device_id,'connectorId',k.connector_id,
+                    'handoff',k.handoff,'aliases',CASE WHEN cardinality(k.search_aliases)>0 THEN k.search_aliases END)) AS record
+            FROM projecthub.knowledge_versions k;
         """;
 
     private const string KnowledgeValiditySchemaSql = """

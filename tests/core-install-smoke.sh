@@ -41,6 +41,13 @@ phase='database port inspection'
 
 phase='fetch administrator setup form'
 curl --noproxy '*' -fsS -c "$work/cookies" "$url/setup" -o "$work/form"
+phase='project connector endpoint'
+status=$(curl --noproxy '*' -sS -X POST -D "$work/mcp-headers" -o /dev/null -w '%{http_code}' "$url/mcp")
+[ "$status" = 401 ]
+grep -iq '^www-authenticate: Bearer' "$work/mcp-headers"
+status=$(curl --noproxy '*' -sS -o /dev/null -w '%{http_code}' "$url/connectors")
+[ "$status" = 302 ]
+phase='administrator setup'
 csrf=$(sed -nE 's/.*name="__RequestVerificationToken"[^>]*value="([^"]+)".*/\1/p' "$work/form" | head -n 1)
 [ -n "$csrf" ]
 password=$(od -An -v -N24 -tx1 /dev/urandom | tr -d ' \n')
@@ -61,4 +68,4 @@ run_install
 sha256sum --check --status "$work/config.sha256"
 status=$(curl --noproxy '*' -sS -o /dev/null -w '%{http_code} %{redirect_url}' "$url/")
 [ "$status" = "302 $url/login" ]
-printf '%s\n' 'PASS: first installation, admin setup, private PostgreSQL, database restart and repeat installation.'
+printf '%s\n' 'PASS first installation, protected MCP, admin setup, private PostgreSQL, database restart and repeat installation.'

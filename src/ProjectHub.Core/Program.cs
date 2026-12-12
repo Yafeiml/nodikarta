@@ -35,7 +35,12 @@ if (!string.IsNullOrWhiteSpace(publicAddress) &&
      address.UserInfo.Length > 0 || address.Query.Length > 0 || address.Fragment.Length > 0 || address.AbsolutePath != "/"))
     throw new InvalidOperationException("ProjectHub__PublicUrl 应为 HTTPS 根地址；启用 ProjectHub__LocalHttp 后也可使用 HTTP 根地址。");
 
+store.ConfigureSemanticSearch(builder.Configuration);
+store.ConfigureMemoryReview(builder.Configuration);
 builder.Services.AddSingleton(store);
+builder.Services.AddHostedService<SemanticIndexMaintenance>();
+builder.Services.AddHostedService<MemoryReviewWorker>();
+builder.Services.AddRemoteMemory();
 builder.Services.AddHostedService<ActivityMaintenance>();
 var keyDirectory = builder.Configuration["ProjectHub:KeyDirectory"];
 var protection = builder.Services.AddDataProtection().SetApplicationName("ProjectHub.Core");
@@ -87,18 +92,19 @@ builder.Services.AddRateLimiter(options =>
     options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(context =>
     {
         var request = context.Request;
-        var pairing = request.Path.StartsWithSegments("/v1/device-pairings") ||
-            request.Path.StartsWithSegments("/v1/tokens/refresh");
         var client = context.Connection.RemoteIpAddress?.ToString() ?? "local";
+        if (request.Path.StartsWithSegments("/mcp"))
+            return RateLimitPartition.GetFixedWindowLimiter("mcp:" + client,
+                _ => new FixedWindowRateLimiterOptions { PermitLimit = 360, Window = TimeSpan.FromMinutes(1) });
         if (HttpMethods.IsGet(request.Method) && request.Path.StartsWithSegments("/login"))
             return RateLimitPartition.GetFixedWindowLimiter("challenge:" + client,
                 _ => new FixedWindowRateLimiterOptions { PermitLimit = 90, Window = TimeSpan.FromMinutes(1) });
-        if (!HttpMethods.IsPost(request.Method) || !(pairing ||
+        if (!HttpMethods.IsPost(request.Method) || !(
             request.Path.StartsWithSegments("/login") || request.Path.StartsWithSegments("/setup") ||
             request.Path.StartsWithSegments("/account/password")))
             return RateLimitPartition.GetNoLimiter("other");
-        return RateLimitPartition.GetFixedWindowLimiter((pairing ? "device:" : "admin:") + client,
-            _ => new FixedWindowRateLimiterOptions { PermitLimit = pairing ? 60 : 15, Window = TimeSpan.FromMinutes(1) });
+        return RateLimitPartition.GetFixedWindowLimiter("admin:" + client,
+            _ => new FixedWindowRateLimiterOptions { PermitLimit = 15, Window = TimeSpan.FromMinutes(1) });
     });
 });
 
@@ -113,8 +119,7 @@ if (installation is { } setup)
 }
 if (!string.IsNullOrWhiteSpace(proxy))
     app.UseForwardedHeaders();
-app.UseWhen(context => !context.Request.Path.StartsWithSegments("/v1"),
-    web => web.UseRequestLocalization(WebText.LanguageOptions()));
+app.UseRequestLocalization(WebText.LanguageOptions());
 app.UseExceptionHandler(handler => handler.Run(async context =>
 {
     context.Response.StatusCode = 503;
@@ -137,7 +142,8 @@ app.Use(async (context, next) =>
 });
 app.UseStaticFiles();
 app.UseRouting();
-app.UseWhen(context => context.Request.Path.StartsWithSegments("/v1") || context.Request.Path.StartsWithSegments("/projects"),
+app.UseWhen(context => context.Request.Path.StartsWithSegments("/projects")
+    || context.Request.Path.StartsWithSegments("/mcp"),
     branch => branch.Use((context, next) => store.ObserveRequestAsync(context, next)));
 app.UseRateLimiter();
 app.UseAuthentication();
@@ -149,7 +155,7 @@ app.MapGet("/", async (HttpContext context) =>
     context.Response.Redirect(path);
 });
 app.MapRazorPages();
-app.MapDeviceApi();
+app.MapRemoteMemory();
 await app.RunAsync();
 return 0;
 

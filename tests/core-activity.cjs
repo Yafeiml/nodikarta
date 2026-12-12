@@ -4,8 +4,7 @@ const { spawn, spawnSync } = require('node:child_process');
 const { randomBytes, randomUUID, createHash } = require('node:crypto');
 const { once } = require('node:events');
 const { createServer } = require('node:net');
-const { request: httpRequest } = require('node:http');
-const { resolve, join } = require('node:path');
+const { resolve, join, dirname } = require('node:path');
 const { tmpdir } = require('node:os');
 const { mkdtempSync, rmSync } = require('node:fs');
 const {fixtureCaptcha} = require('./login-challenge-fixture.cjs');
@@ -28,7 +27,7 @@ async function eventually(check, label, seconds=12) {
     }
     throw Error('Timed out: ' + label);
 }
-async function main() {
+async function main(webCheck) {
     assert.match(database, /^nodicarta_activity_qa_[a-f0-9]{10}$/);
     const folder = mkdtempSync(join(tmpdir(),'nodicarta-activity-qa-'));
     const dll = resolve(process.argv[2] || 'src/ProjectHub.Core/bin/Release/net10.0/ProjectHub.Core.dll');
@@ -42,10 +41,13 @@ async function main() {
         if (proc && proc.exitCode === null) proc.kill();
         if (closed) await closed;
     };
-    const start = async (trustedProxy='') => {
-        proc = spawn('dotnet',[dll],{cwd:folder,windowsHide:true,stdio:['ignore','pipe','pipe'],env:{...process.env,
+    // Optional second DLL argument exercises a real in-place schema 10 upgrade on this disposable database.
+    const previous = process.argv[3] && resolve(process.argv[3]);
+    const start = async (trustedProxy='', overrides={}, binary=dll) => {
+        proc = spawn('dotnet',[binary],{cwd:webCheck ? dirname(binary) : folder,windowsHide:true,stdio:['ignore','pipe','pipe'],env:{...process.env,
             ASPNETCORE_URLS:origin, ConnectionStrings__Core:`Host=127.0.0.1;Port=5432;Database=${database};Username=${database};Password=${password}`,
-            ProjectHub__LocalHttp:'true', ProjectHub__KeyDirectory:folder, ProjectHub__TrustedProxy:trustedProxy}});
+            ProjectHub__LocalHttp:'true', ProjectHub__KeyDirectory:folder, ProjectHub__TrustedProxy:trustedProxy,
+            ProjectHub__MemoryReview__Enabled:'false', ProjectHub__Embeddings__Enabled:'false', ...overrides}});
         closed = once(proc,'close');
         for(const stream of [proc.stdout,proc.stderr]) stream.on('data',chunk => {log += chunk.toString();});
         await eventually(async () => {
@@ -53,9 +55,6 @@ async function main() {
             return fetch(origin+'/login').then(r => r.status===200, () => false);
         },'Core startup');
     };
-    const send = (route,token,headers={},body) => fetch(origin+'/v1'+route,{method:body ? 'POST' : 'GET',
-        headers:{...(token ? {Authorization:'Bearer '+token}:{}), ...headers, ...(body ? {'Content-Type':'application/json'}:{})},
-        body:body ? JSON.stringify(body):undefined});
     const cookies = new Map();
     async function admin(path, options={}) {
         const cookie = Array.from(cookies, ([k,v])=>k+'='+v).join('; ');
@@ -83,141 +82,154 @@ async function main() {
         roleCreated = true;
         sql('postgres',`CREATE DATABASE ${database} OWNER ${database};`);
         dbCreated = true;
-        await start();
+        await start('',{},previous || dll);
         const setup=log.match(/:\s*([0-9A-F]{32})\b/);
         assert.ok(setup,'Missing bootstrap code in disposable service output');
         await submitForm('/setup',{code:setup[1],username:'fixture',password,confirmPassword:password});
         await submitForm('/login',{username:'fixture',password});
-        const owner=data("SELECT id FROM owner_account"), project=randomUUID(), other=randomUUID(), device=randomUUID(), binding=randomUUID();
-        const token=randomBytes(32).toString('hex'), digest=createHash('sha256').update(token).digest('hex');
-        data(`INSERT INTO projects(id,owner_id,name,request_id) VALUES('${project}','${owner}','One',gen_random_uuid()),('${other}','${owner}','Two',gen_random_uuid());
-            INSERT INTO devices(id,edge_id,owner_id,label,reported_label,instance_nonce,access_digest,access_expires_at)
-            VALUES('${device}',gen_random_uuid(),'${owner}','Fixture','Fixture','test',decode('${digest}','hex'),now()+interval '1 hour');
-            INSERT INTO device_grants(binding_id,device_id,project_id,access_mode) VALUES('${binding}','${device}','${project}','readWrite');`);
-        const base=`/projects/${project}/bindings/${binding}`, otherBase=`/projects/${other}/bindings/${binding}`;
-        const stamp = '2026-11-20T12:34:56.123Z';
-        const headers={'X-Nodicarta-Entry':'mcp','X-Nodicarta-Client':'Codex','X-Nodicarta-Client-Version':'1.4.3',
-            'X-Nodicarta-Origin-At':stamp,'X-Nodicarta-Replay':'1','X-Forwarded-For':'192.0.2.199'};
-        const body={requestId:randomUUID(),title:'Activity fixture',body:'Private body',evidence:'Private evidence'};
-        const first=await send(base+'/knowledge',token,headers,body);
-        assert.equal(first.status,201);
-        const item=(await first.json()).itemId;
-        assert.equal((await send(base+'/knowledge',token,{'X-Nodicarta-Client':'Other'},body)).status,200);
-        const wrote=data(`SELECT count(*),min(object_id::text),min(object_version),min(client_name),min(client_version),min(entry),
-            bool_and(origin_at='${stamp}'::timestamptz AND is_replay AND host(source_ip)='127.0.0.1')
-            FROM audit_log WHERE action='knowledge.commit' AND request_id='${body.requestId}'`);
-        assert.equal(wrote,`1|${item}|1|Codex|1.4.3|mcp|t`);
-        const marker='private_search_'+randomBytes(8).toString('hex');
-        const replies = await Promise.all(['Claude Code','Codex',null].map(client => send(base+'/knowledge?query='+marker,token,
-            client ? {'X-Nodicarta-Entry':'mcp','X-Nodicarta-Client':client}:{})));
-        for(const reply of replies) assert.equal(reply.status,200);
-        await eventually(()=>data(`SELECT count(*) FROM audit_log WHERE project_id='${project}' AND action='knowledge.search' AND match_count=0`)==='3','read telemetry');
-        assert.equal(data("SELECT string_agg(coalesce(client_name,'unknown'),',' ORDER BY client_name NULLS LAST) FROM audit_log WHERE action='knowledge.search'"),'Claude Code,Codex,unknown');
-        const spelling='Claude Code (CLI) & tools', reportedVersion='2.4 (Win/x64)';
-        assert.equal((await send(base+'/assets',token,{'X-Nodicarta-Client':spelling,'X-Nodicarta-Client-Version':reportedVersion,
-            'X-Nodicarta-Entry':'mcp (CLI)','X-Nodicarta-Origin-At':'2026-11-22','X-Nodicarta-Replay':'yes'})).status,200);
-        // Send separate wire fields: Fetch combines repeated headers into a single value before transmission.
-        async function rawAssetRead(extra) {
-            await new Promise((resolve,reject) => {
-                const req=httpRequest(origin+'/v1'+base+'/assets', {headers:{Authorization:'Bearer '+token,...extra}}, res=>{
-                    if(res.statusCode!==200) return reject(Error('Raw header fixture got '+res.statusCode));
-                    res.resume();
-                    res.on('end',resolve);
-                });
-                req.on('error',reject);
-                req.end();
-            });
+        if (webCheck) {
+            assert.ok(!previous, 'Supply only the current published Core DLL for UI checks');
+            return await webCheck({origin,cookies});
         }
-        await rawAssetRead({'X-Nodicarta-Client':['First','Second'],'X-Nodicarta-Client-Version':['One','Two']});
-        await rawAssetRead({'X-Nodicarta-Client':'a'.repeat(65),'X-Nodicarta-Client-Version':'b'.repeat(49)});
-        await rawAssetRead({'X-Nodicarta-Client':'Bad\tTab','X-Nodicarta-Client-Version':'Bad\tTab'});
-        await eventually(()=>data("SELECT count(*) FROM audit_log WHERE action='asset.search'")==='4','printable and invalid headers');
-        assert.equal(data("SELECT client_name||'|'||client_version FROM audit_log WHERE action='asset.search' AND client_name IS NOT NULL AND entry IS NULL AND origin_at IS NULL AND is_replay=false"),spelling+'|'+reportedVersion);
-        assert.equal(data("SELECT count(*) FROM audit_log WHERE action='asset.search' AND client_name IS NULL AND client_version IS NULL"),'3');
-        const filter='/projects/'+project+'?tab=activity&view=reads&client='+encodeURIComponent(spelling);
+        const owner=data("SELECT id FROM owner_account");
+        const project=randomUUID(), other=randomUUID();
+        const historical=randomUUID(), oldKnowledge=randomUUID(), oldAsset=randomUUID();
+        const svg=Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0"/></svg>');
+        data(`INSERT INTO projects(id,owner_id,name,request_id)
+            VALUES('${project}','${owner}','One',gen_random_uuid()),('${other}','${owner}','Two',gen_random_uuid());`);
+        if (previous) {
+            assert.equal(data('SELECT max(version) FROM schema_version'),'10');
+            // Seed immutable source records in the old schema. No client installation or pairing is needed.
+            data(`INSERT INTO devices(id,edge_id,owner_id,label,reported_label,instance_nonce)
+                VALUES('${historical}',gen_random_uuid(),'${owner}','Historical fixture','Historical fixture','migration');
+                INSERT INTO knowledge_versions(project_id,item_id,version,device_id,title,body,evidence)
+                VALUES('${project}','${oldKnowledge}',1,'${historical}','Legacy entry','Legacy text','Proof 34');
+                INSERT INTO asset_versions(project_id,asset_id,version,device_id,name,purpose,tags,file_name,content_type,content,sha256)
+                VALUES('${project}','${oldAsset}',1,'${historical}','Legacy original','Migration','{}','old.svg','image/svg+xml',
+                    decode('${svg.toString('hex')}','hex'),'${createHash('sha256').update(svg).digest('hex')}');
+                INSERT INTO knowledge_asset_refs(project_id,item_id,knowledge_version,position,role,asset_id,asset_version,locator)
+                VALUES('${project}','${oldKnowledge}',1,1,'used','${oldAsset}',1,'original');
+                INSERT INTO audit_log(actor_id,device_id,project_id,action,object_id,object_version)
+                VALUES('${historical}','${historical}','${project}','knowledge.commit','${oldKnowledge}',1);`);
+            const record = () => JSON.parse(data(`SELECT record FROM knowledge_records WHERE item_id='${oldKnowledge}'`));
+            const original = record();
+            await stop();
+            await start();
+            assert.ok(Number(data('SELECT max(version) FROM schema_version'))>=12);
+            const current = record();
+            for (const key of ['itemId','commitId','version','title','body','evidence','validity','assetRefs','createdAt'])
+                assert.deepEqual(current[key], original[key], key);
+        }
+        const home = await (await admin('/projects')).text();
+        assert.ok(home.includes('href="/connectors"') && !home.includes('href="/devices"'));
+        for (const path of ['/devices','/v1/projects','/v1/device-pairings'])
+            assert.equal((await admin(path)).status,404,'Retired route should not respond: '+path);
+        const {remote} = require('./core-connectors.cjs');
+        const connector = (name, mode) => {
+            const id=randomUUID();
+            const token='ncm_'+randomBytes(32).toString('hex').toUpperCase();
+            const digest=createHash('sha256').update(token).digest('hex');
+            data(`INSERT INTO connectors(id,project_id,name,access_mode,request_id,token_digest)
+                VALUES('${id}','${project}','${name}','${mode}',gen_random_uuid(),decode('${digest}','hex'))`);
+            return {id, token, as: headers=>remote(origin,token,headers)};
+        };
+        const writer=connector('Writer & tests','readWrite');
+        const reader=connector('Read-only','readOnly');
+        const codex=writer.as({'X-Nodicarta-Client':'Codex','X-Forwarded-For':'192.0.2.199'});
+        const octop=reader.as({'X-Nodicarta-Client':'Octop'});
+        const projectPage='/projects/'+project;
+        if (previous) {
+            const history=await octop.tool('get_knowledge_history',{itemId:oldKnowledge});
+            assert.equal(history.items[0].evidence,'Proof 34');
+            assert.equal(history.items[0].assetRefs[0].assetId,oldAsset);
+            const bytes=await octop.tool('download_asset',{assetId:oldAsset,version:1});
+            assert.deepEqual(Buffer.from(bytes.contentBase64,'base64'),svg);
+            for (const url of ['?tab=knowledge&objectId='+oldKnowledge,'?tab=assets&objectId='+oldAsset,'?tab=activity']) {
+                const response=await admin(projectPage+url);
+                assert.equal(response.status,200);
+                const page=await response.text();
+                assert.ok(page.includes('Historical fixture') && !page.includes('href="/devices'),url);
+            }
+            console.log('PASS migration preserves session, historical source, content, asset references and original bytes');
+        } else {
+            assert.equal(data("SELECT to_regclass('projecthub.devices') IS NULL AND to_regclass('projecthub.device_pairings') IS NULL"),'t');
+            console.log('PASS new installation exposes only project connectors');
+        }
+        const body={requestId:randomUUID(),title:'Activity fixture',body:'Private body',evidence:'Private evidence'};
+        const saved=await codex.tool('submit_knowledge_commit',body);
+        const item=saved.itemId;
+        const replay=await writer.as({'X-Nodicarta-Client':'Antigravity'}).tool('submit_knowledge_commit',body);
+        assert.equal(replay.commitId,saved.commitId);
+        assert.equal(data(`SELECT count(*),min(object_id::text),min(object_version),min(client_name),min(entry),
+            bool_and(host(source_ip)='127.0.0.1') FROM audit_log
+            WHERE action='knowledge.commit' AND request_id='${body.requestId}' AND connector_id='${writer.id}'`),
+            `1|${item}|1|Codex|mcp|t`);
+        const marker='private_search_'+randomBytes(8).toString('hex');
+        const probes=['Claude Code','Codex','Octop','Antigravity','a'.repeat(65),'Unexpected','Codex, Octop'];
+        await Promise.all(probes.map(client=>reader.as({'X-Nodicarta-Client':client})
+            .tool('search_project_knowledge',{query:marker})));
+        const searchWhere=`connector_id='${reader.id}' AND action='knowledge.search' AND match_count=0`;
+        await eventually(()=>Number(data('SELECT count(*) FROM audit_log WHERE '+searchWhere))===probes.length,'read telemetry');
+        assert.equal(data("SELECT string_agg(coalesce(client_name,'unknown'),',' ORDER BY client_name NULLS LAST) FROM audit_log WHERE "+searchWhere),
+            'Antigravity,Claude Code,Codex,Octop,unknown,unknown,unknown');
+        const filter=projectPage+'?tab=activity&client=Codex&action=knowledge.commit';
         const displayed=await admin(filter);
         assert.equal(displayed.status,200);
-        assert.ok((await displayed.text()).includes('Claude Code (CLI) &amp; tools'),'Display name should be escaped in HTML');
-        console.log('PASS exact printable client name/version, Razor display escaping, repeated/oversize/control headers omitted, strict origin/entry/replay');
-        assert.equal((await send(otherBase+'/knowledge?query='+marker,token,headers)).status,404);
-        assert.equal((await send(otherBase+'/knowledge',null,headers)).status,401);
-        data("UPDATE device_grants SET access_mode='readOnly'");
-        assert.equal((await send(base+'/knowledge',token,headers,{...body,requestId:randomUUID()})).status,403);
-        await eventually(()=>data("SELECT count(*) FROM audit_log WHERE result<>'success'")==='3','rejections');
+        assert.ok((await displayed.text()).includes('Writer &amp; tests'),'Connector label must be escaped in HTML');
+        console.log('PASS MCP client attribution, allowlist, Razor escaping and retry deduplication');
+
+        assert.equal((await remote(origin,'invalid').request('tools/list',{})).status,401);
+        await octop.tool('submit_knowledge_commit',{...body,requestId:randomUUID()},/forbidden/);
+        await eventually(()=>data(`SELECT count(*) FROM audit_log WHERE connector_id='${reader.id}' AND result='forbidden'
+            AND project_id='${project}'`)==='1','denied write');
         assert.equal(data(`SELECT count(*) FROM audit_log WHERE project_id='${other}'`),'0');
-        assert.equal(data(`SELECT count(*) FROM audit_log WHERE device_id='${device}' AND project_id IS NULL AND result='not_found'`),'1');
-        assert.equal(data("SELECT count(*) FROM audit_log WHERE actor_id IS NULL AND project_id IS NULL AND result='unauthenticated'"),'1');
-        assert.equal(data(`SELECT detail FROM audit_log WHERE project_id='${project}' AND result='forbidden'`),'readOnly');
-        assert.equal(data("SELECT COUNT(*) FROM devices WHERE last_contact_at IS NOT NULL"),'1');
-        assert(!log.includes(marker),'Raw search appeared in Core stdout');
+        assert.ok(!log.includes(marker) && !log.includes(writer.token) && !log.includes(reader.token));
         assert.equal(data(`SELECT count(*) FROM audit_log a WHERE to_jsonb(a)::text LIKE '%${marker}%'`),'0');
-        console.log('PASS source, retry deduplication, read attribution, rejection isolation, trusted IP boundary, search privacy');
+        console.log('PASS rejection isolation, trusted IP boundary and search privacy');
 
         data(`CREATE FUNCTION test_block_diagnostic() RETURNS trigger LANGUAGE plpgsql AS $f$
             BEGIN IF NEW.is_diagnostic THEN RAISE EXCEPTION 'intentional telemetry outage'; END IF; RETURN NEW; END $f$;
             CREATE TRIGGER test_diag BEFORE INSERT ON audit_log FOR EACH ROW EXECUTE FUNCTION test_block_diagnostic();`);
-        assert.equal((await send(base+'/knowledge/history?itemId='+item,token,headers)).status,200);
+        const history=()=>octop.tool('get_knowledge_history',{itemId:item});
+        const historyWhere=`action='knowledge.history' AND object_id='${item}' AND connector_id='${reader.id}'`;
+        assert.equal((await history()).items[0].commitId,saved.commitId);
         await eventually(()=>data("SELECT missed_count>0 AND first_missed_at<=last_missed_at FROM activity_coverage")==='t','coverage recovery',25);
-        assert.equal(data("SELECT count(*) FROM audit_log WHERE action='knowledge.history'"),'0');
+        assert.equal(data("SELECT count(*) FROM audit_log WHERE "+historyWhere),'0');
         data("DROP TRIGGER test_diag ON audit_log; DROP FUNCTION test_block_diagnostic();");
-        assert.equal((await send(base+'/knowledge/history?itemId='+item,token,headers)).status,200);
-        await eventually(()=>data(`SELECT count(*) FROM audit_log WHERE action='knowledge.history' AND object_id='${item}'`)==='1','recovery');
+        assert.equal((await history()).items[0].commitId,saved.commitId);
+        await eventually(()=>data("SELECT count(*) FROM audit_log WHERE "+historyWhere)==='1','recovery');
         console.log('PASS read remains available during diagnostic sink failure, gap persists, capture resumes');
 
         data("UPDATE audit_log SET occurred_at=now()-interval '31 days' WHERE action='knowledge.search'; UPDATE audit_log SET occurred_at=now()-interval '8 days' WHERE action='knowledge.commit' AND result='success';");
-        await stop(); await start('127.0.0.1');
+        await stop();
+        await start('127.0.0.1');
         await eventually(()=>data("SELECT count(*) FROM audit_log WHERE action='knowledge.search'")==='0','diagnostic expiry');
         assert.equal(data("SELECT count(*) FROM audit_log WHERE action='knowledge.commit' AND result='success' AND source_ip IS NULL AND client_name='Codex'"),'1');
-        assert.equal(data("SELECT count(*) FROM knowledge_versions"),'1');
-        assert.equal(data("SELECT count(*) FROM audit_log WHERE action='knowledge.history' AND source_ip IS NOT NULL"),'1');
-        assert.equal((await send(base+'/knowledge?query=fixture',token,headers)).status,200);
+        assert.equal((await codex.tool('get_memory_receipt',{requestId:body.requestId})).commitId,saved.commitId);
+        assert.equal(data("SELECT count(*) FROM audit_log WHERE source_ip IS NOT NULL AND "+historyWhere),'1');
+        await codex.tool('search_project_knowledge',{query:'fixture'});
         await eventually(()=>data("SELECT count(*) FROM audit_log WHERE action='knowledge.search' AND host(source_ip)='192.0.2.199'")==='1','configured trusted proxy');
-        console.log('PASS retention: expired reads removed, old IP cleared, knowledge and write receipt preserved');
+        console.log('PASS expired reads removed, old IP cleared and write receipt preserved');
 
-        const invitation=randomUUID(), code=randomBytes(16).toString('hex').toUpperCase();
-        const codeHash=createHash('sha256').update(code).digest('hex');
-        data(`INSERT INTO device_pairings(id,request_id,owner_id,label,code_digest,expires_at)
-            VALUES('${invitation}',gen_random_uuid(),'${owner}','Reuse label',decode('${codeHash}','hex'),now()+interval '10 minutes');
-            INSERT INTO pairing_grants(pairing_id,project_id,access_mode) VALUES('${invitation}','${project}','readWrite');`);
-        const activation=await send('/device-pairings/'+invitation+'/redeem',null,{}, {oneTimeCode:code,deviceLabel:'Reuse label',instanceNonce:'qa.first'});
-        assert.equal(activation.status,201);
-        const old=await activation.json();
-        assert.equal(data(`SELECT detail FROM audit_log WHERE action='grant.activated' AND project_id='${project}' AND device_id='${old.deviceId}'`),'readWrite');
-        const update=randomUUID(), secret=randomBytes(32).toString('hex').toUpperCase();
-        data(`INSERT INTO device_pairings(id,request_id,owner_id,label,code_digest,expires_at,target_device_id)
-            VALUES('${update}',gen_random_uuid(),'${owner}','Reuse label',decode('${codeHash}','hex'),now()+interval '10 minutes','${old.deviceId}');
-            INSERT INTO pairing_grants(pairing_id,project_id,access_mode,source_binding_id)
-            SELECT '${update}',project_id,access_mode,binding_id FROM device_grants WHERE device_id='${old.deviceId}';
-            UPDATE device_grants SET access_mode='readOnly' WHERE device_id='${old.deviceId}';`);
-        assert.equal((await send('/device-pairings/'+update+'/claim',null,{}, {oneTimeCode:code,deviceLabel:'Reuse label',instanceNonce:'qa.second',attemptSecret:secret})).status,200);
-        const activated=await send('/device-pairings/'+update+'/confirm',null,{}, {attemptSecret:secret});
-        assert.equal(activated.status,200);
-        const current=await activated.json();
-        assert.equal(data(`SELECT detail FROM audit_log WHERE action='grant.transferred' AND project_id='${project}' AND device_id='${current.deviceId}' AND object_id='${old.deviceId}'`),'readOnly');
-        assert.equal(data(`SELECT count(*) FROM audit_log WHERE action='grant.activated' AND device_id='${old.deviceId}'`),'1');
-        assert.equal((await send('/projects',old.accessToken)).status,401);
-        console.log('PASS initial project grant preserved on old identity, actual reduced grant captured on successor, old credentials rejected');
-
-        const svg=Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0"/></svg>');
-        data(`UPDATE device_grants SET access_mode='readWrite' WHERE device_id='${device}'`);
-        const published=await send(base+'/assets',token,headers,{requestId:randomUUID(),name:'Audit logo',purpose:'Fixture SVG',
-            fileName:'logo.svg',content:svg.toString('base64')});
-        assert.equal(published.status,201);
-        const asset=(await published.json()).assetId;
-        const projectPage='/projects/'+project;
+        const published=await codex.tool('publish_asset',{requestId:randomUUID(),name:'Audit logo',purpose:'Fixture SVG',
+            fileName:'logo.svg',contentBase64:svg.toString('base64')});
+        const asset=published.assetId;
         assert.equal((await admin(projectPage+'?tab=knowledge&objectId='+item+'&version=1')).status,200);
         assert.equal((await admin(projectPage+'?tab=assets&objectId='+asset+'&version=1')).status,200);
         const file=await admin(projectPage+'?handler=Download&assetId='+asset+'&version=1');
         assert.equal(file.status,200);
         assert.deepEqual(Buffer.from(await file.arrayBuffer()),svg);
         await eventually(()=>data(`SELECT count(*) FROM audit_log WHERE project_id='${project}' AND entry='admin'
-            AND actor_id='${owner}' AND device_id IS NULL AND object_version=1 AND action IN ('knowledge.history','asset.get','asset.download')`)==='3','administrator reads');
+            AND actor_id='${owner}' AND connector_id IS NULL AND object_version=1 AND object_id IN ('${item}','${asset}') AND action IN ('knowledge.history','asset.get','asset.download')`)==='3','administrator reads');
         const count=data("SELECT count(*) FROM audit_log");
         const activityPage=await admin(projectPage+'?tab=activity&view=all');
         assert.equal(activityPage.status,200);
         assert.ok((await activityPage.text()).includes('data-activity-id='),'Activity list failed to render persisted rows');
         assert.equal(data("SELECT count(*) FROM audit_log"),count,'Activity page should not audit itself');
         console.log('PASS authenticated administrator reads and exact original download attributed to admin, activity view creates no event');
+        await require('./core-connectors.cjs')({origin, admin, submitForm, data});
+        const restart = async env => { await stop(); await start('',env); };
+        await require('./core-memory-jobs.cjs')({origin, owner, data, admin, restart, eventually});
         await require('./core-admin-auth.cjs')(origin, database, data, password, async () => { await stop(); await start(); });
     } finally {
         await stop();
@@ -227,4 +239,5 @@ async function main() {
         rmSync(folder,{recursive:true,force:true});
     }
 }
-main().catch(error=>{console.error(error.message);process.exitCode=1;});
+module.exports = main;
+if (require.main === module) main().catch(error=>{console.error(error.message);process.exitCode=1;});

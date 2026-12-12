@@ -18,7 +18,8 @@
     @if (authenticated)
     {
         <nav class="admin-nav" aria-label="@T("管理导航", "Administration")"><a asp-page="/Projects" aria-current="@(page is "/Projects" or "/Project" ? "page" : null)">@T("项目", "Projects")</a>
-            <a asp-page="/Devices" aria-current="@(page is "/Devices" or "/Device" ? "page" : null)">@T("设备", "Devices")</a></nav>
+            <a asp-page="/Connectors" aria-current="@(page is "/Connectors" ? "page" : null)">@T("连接器", "Connectors")</a>
+        </nav>
     }
     <div class="account">
         <details class="language-picker">
@@ -43,5 +44,5 @@
     @if (TempData["Notice"] is string flash && page is not "/Login"){ <div class="flash" role="status">@flash</div> }
     @RenderBody()
 </main>
-<footer class="app-footer"><small>Core v@(typeof(Program).Assembly.GetName().Version!.ToString(3))</small></footer>
+<footer class="app-footer"><small>Core v@(RemoteMemory.CoreVersion)</small></footer>
 </body></html>

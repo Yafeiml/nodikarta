@@ -1,73 +1,56 @@
-// Run only on the dedicated disposable Core. Screenshots and credentials stay outside the repository.
-// node tests/core-web-activity.cjs [--offer <existing project name> <new temporary file>]
+// node tests/core-web-activity.cjs <published Core DLL>. Requires playwright-core and a local Chromium browser.
+// The activity fixture provisions a private database and loopback HTTP service for this run.
 const assert = require('node:assert/strict');
-const {randomUUID, randomBytes, createHash} = require('node:crypto');
+const {randomUUID, createHash} = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {chromium} = require('playwright-core');
-const {docker, setup, login, openDeviceAddition, openProjectCreation, projectId, resetPassword, submit} = require('./core-fixture.cjs');
-
-const base = 'http://127.0.0.1:29586';
-const container = 'nodicarta-core-adminqa';
-const owner = 'core-admin-qa';
+const {openProjectCreation, projectId, submit} = require('./core-fixture.cjs');
+const {remote} = require('./core-connectors.cjs');
+const runFixture = require('./core-activity.cjs');
 const secrets = new Set();
 const checks = [];
 const proof = label => { checks.push(label); console.log('PASS', label); };
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
-
-async function signIn(page) {
-    assert.equal(docker('port', container, '8080/tcp').trim(), new URL(base).host);
-    const password = randomBytes(30).toString('base64url');
-    secrets.add(password);
-    await page.goto('/');
-    if (new URL(page.url()).pathname === '/setup') {
-        const code = [...docker('logs', container).matchAll(/首次安装码\s*[:：]\s*(\S+)/gu)].at(-1)?.[1];
-        assert(code, 'The disposable container needs a valid installation code.');
-        secrets.add(code);
-        assert.equal(await setup(page, code, owner, password), 302);
-    } else {
-        await resetPassword(container, password);
-    }
-    await page.goto('/login');
-    assert.equal(await login(page, owner, password), 302);
-    await page.waitForURL('**/projects');
-}
+let base;
 
 async function createProject(page, name) {
     const form = await openProjectCreation(page);
-    await form.getByLabel('项目名称', {exact: true}).fill(name);
-    assert.equal(await submit(page, '创建项目', form), 302);
-    return projectId(page, name);
+    await form.getByLabel('项目名称', {exact:true}).fill(name);
+    assert.equal(await submit(page,'创建项目',form),302);
+    await page.waitForURL(/\/projects\/[a-f0-9-]+/);
+    return projectId(page,name);
 }
 
 async function issue(page, label, project, mode) {
-    const form = await openDeviceAddition(page);
-    await form.locator('#device-label').fill(label);
-    await form.locator('[name="grants[' + project + ']"]').selectOption(mode);
-    assert.equal(await submit(page, '生成配对码', form), 200);
-    const code = await page.getByRole('dialog').locator('#pairing-code').inputValue();
-    secrets.add(code);
-    return code;
-}
-
-async function api(route, token, data, expected, source = {}) {
-    const r = await fetch(base + '/v1' + route, {method: data === undefined ? 'GET' : 'POST',
-        headers: {...source, ...(token && {Authorization: 'Bearer ' + token}), ...(data && {'Content-Type':'application/json'})},
-        body: data === undefined ? undefined : JSON.stringify(data), redirect: 'error'});
-    assert.equal(r.status, expected, route.split('?')[0] + ' returned ' + r.status);
-    const json = await r.json();
-    if (json.accessToken) secrets.add(json.accessToken);
-    if (json.refreshToken) secrets.add(json.refreshToken);
-    return json;
-}
-
-async function device(page, name, project, mode) {
-    const [id, oneTimeCode] = (await issue(page, name, project, mode)).split('.');
-    const {accessToken, deviceId} = await api('/device-pairings/' + id + '/redeem', null,
-        {oneTimeCode, instanceNonce: randomUUID(), deviceLabel:name}, 201);
-    const {bindingId} = await api('/projects/' + project, accessToken, undefined, 200);
-    return {accessToken, deviceId, scope: '/projects/' + project + '/bindings/' + bindingId};
+    await page.goto('/connectors?projectId='+project);
+    await page.locator('[data-open=create-connector]').click();
+    const form=page.locator('dialog[open] form');
+    await form.locator('input[name=name]').fill(label);
+    assert.equal(await form.locator('select[name=projectId]').inputValue(),project);
+    assert.equal(await form.locator('select[name=accessMode]').inputValue(),'readOnly');
+    await form.locator('select[name=accessMode]').selectOption(mode);
+    assert.equal(await submit(page,'生成连接配置',form),200);
+    const token=await page.locator('dialog[open] #connector-token').inputValue();
+    secrets.add(token);
+    const config=JSON.parse(await page.locator('#octop-config').inputValue());
+    const [[key, connector]]=Object.entries(config);
+    assert.equal(connector.url,base+'/mcp');
+    assert.equal(connector.transport,'streamable_http');
+    assert.ok(connector.headers.Authorization==='Bearer '+token);
+    assert.equal(connector.shared,false);
+    const codex=await page.locator('#codex-config').inputValue();
+    assert.ok(codex.includes(key) && codex.includes('bearer_token_env_var') && !codex.includes(token));
+    const guide=await page.locator('#project-instructions').inputValue();
+    assert.ok(guide.includes(key) && guide.includes('get_project_snapshot') && !guide.includes(token));
+    assert.equal(guide.includes('submit_knowledge_commit'),mode==='readWrite');
+    await page.locator('#connector-config [data-close]').click();
+    await page.waitForURL(/\/connectors\?projectId=/);
+    const row=page.locator('tr[data-connector-id]').filter({hasText:label});
+    const id=await row.getAttribute('data-connector-id');
+    assert.ok(!(await page.content()).includes(token));
+    return {id, as:(client,extra={})=>remote(base,token,client ? {'X-Nodicarta-Client':client,...extra}:extra)};
 }
 
 async function assertCounts(page, project, expected) {
@@ -77,7 +60,7 @@ async function assertCounts(page, project, expected) {
 }
 
 async function screenshot(page, dir, name, width) {
-    assert.equal(await page.locator('#pairing-code:visible').count(), 0);
+    assert.equal(await page.locator('#connector-token:visible').count(), 0);
     await page.setViewportSize({width, height: width < 600 ? 844 : 900});
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), name + ' overflows');
     await page.screenshot({path: path.join(dir, name + '.png')});
@@ -88,35 +71,31 @@ async function checkAdmin(page, shots) {
     const primaryName = '留白设计 · ' + run;
     const project = await createProject(page, primaryName);
     const other = await createProject(page, '品牌资料库 · ' + run);
-    const desktop = await device(page, '设计工作站 ' + run, project, 'readWrite');
-    const proofreader = await device(page, '审阅设备 ' + run, project, 'readOnly');
-    const codex = {'X-Nodicarta-Client':'codex-mcp-client', 'X-Nodicarta-Client-Version':'1.0', 'X-Nodicarta-Entry':'mcp'};
-    const claude = {...codex, 'X-Nodicarta-Client':'claude-code'};
-    const call = (suffix, data, status, source = codex) => api(desktop.scope + suffix, desktop.accessToken, data, status, source);
-    const v1 = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect fill="#173630" width="16" height="16"/></svg>');
-    const v2 = Buffer.from(v1.toString().replace('#173630','#cc7056'));
-    const logo = {name:'双折线标志', purpose:'海报与展示屏', tags:['品牌'], fileName:'logo.svg'};
-    const asset = await call('/assets', {...logo,requestId:randomUUID(),content:v1.toString('base64')}, 201);
-    const old = {requestId:randomUUID(),title:'旧海报的单色印样',body:'小尺寸仍能看清两折线间的留白',
+    const writer = await issue(page, '写入 ' + run, project, 'readWrite');
+    const reader = await issue(page, '审阅 ' + run, project, 'readOnly');
+    const codex=writer.as('Codex'), claude=writer.as('Claude Code'), octop=reader.as('Octop');
+    const oldLogo=Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect fill="#173630" width="16" height="16"/></svg>');
+    const newLogo=Buffer.from(oldLogo.toString().replace('#173630','#cc7056'));
+    const logo={name:'双折线标志',purpose:'海报与展示屏',tags:['品牌'],fileName:'logo.svg'};
+    const asset=await codex.tool('publish_asset',{...logo,requestId:randomUUID(),contentBase64:oldLogo.toString('base64')});
+    const old={requestId:randomUUID(),title:'旧海报的单色印样',body:'小尺寸仍能看清两折线间的留白',
         evidence:'印样单 LB-1121',assetRefs:[{role:'used',assetId:asset.assetId,version:1}],validity:{kind:'decision',scope:'纸质海报'}};
-    const decision = await call('/knowledge', old, 201);
-    for (const revision of [2,3]) await call('/knowledge',{...old,itemId:decision.itemId,requestId:randomUUID(),baseVersion:revision-1},201);
-    await call('/assets', {...logo,assetId:asset.assetId,baseVersion:1,requestId:randomUUID(),content:v2.toString('base64')}, 201);
-    const current = {...old,requestId:randomUUID(),title:'橱窗屏的现行用标',body:'彩色标记提升轮播辨识度',evidence:'定稿样张 LB-C27',
+    const decision=await codex.tool('submit_knowledge_commit',old);
+    for(const revision of [2,3])
+        await codex.tool('submit_knowledge_commit',{...old,itemId:decision.itemId,requestId:randomUUID(),baseVersion:revision-1});
+    await codex.tool('publish_asset',{...logo,assetId:asset.assetId,baseVersion:1,requestId:randomUUID(),contentBase64:newLogo.toString('base64')});
+    const current={...old,requestId:randomUUID(),title:'橱窗屏的现行用标',body:'彩色标记提升轮播辨识度',evidence:'定稿样张 LB-C27',
         assetRefs:[{role:'used',assetId:asset.assetId,version:2}],validity:{kind:'decision',scope:'橱窗屏'}};
-    const submittedAt = new Date(Date.now() - 120000).toISOString();
-    await call('/knowledge', current,201,{...claude,'X-Nodicarta-Origin-At':submittedAt,'X-Nodicarta-Replay':'1'});
-    await call('/knowledge', current,200,claude);
-    await call('/knowledge?query=no-result-private-search',undefined,200,{...claude, 'X-Forwarded-For':'203.0.113.244'});
-    await call('/knowledge/history?itemId=' + decision.itemId,undefined,200,{});
-    await api(proofreader.scope+'/knowledge',proofreader.accessToken,{...current,requestId:randomUUID()},403,codex);
-    await api('/projects/'+other+'/bindings/'+randomUUID()+'/knowledge',desktop.accessToken,undefined,404,claude);
+    await claude.tool('submit_knowledge_commit',current);
+    await claude.tool('submit_knowledge_commit',current);
+    await writer.as('Claude Code',{'X-Forwarded-For':'203.0.113.244'})
+        .tool('search_project_knowledge',{query:'no-result-private-search'});
+    await reader.as().tool('get_knowledge_history',{itemId:decision.itemId});
+    await octop.tool('submit_knowledge_commit',{...current,requestId:randomUUID()},/forbidden/);
     await page.goto('/projects');
     assert.equal(await page.locator('dialog[open]').count(),0,'Project list opened a dialog without a user action');
-    await assertCounts(page,project,{knowledge:2,assets:1,devices:2});
-    await assertCounts(page,other,{knowledge:0,assets:0,devices:0});
-    const recentChange = page.locator('tr[data-project-id="'+project+'"] time');
-    const beforeGrant = await recentChange.getAttribute('datetime');
+    await assertCounts(page,project,{knowledge:2,assets:1,connectors:2});
+    await assertCounts(page,other,{knowledge:0,assets:0,connectors:0});
     await screenshot(page,shots,'projects-wide',1440);
     await screenshot(page,shots,'projects-narrow',390);
     proof('跨项目汇总、知识修订及附件版本计数，宽屏和窄屏无横向溢出');
@@ -131,8 +110,8 @@ async function checkAdmin(page, shots) {
     const url = await download.getAttribute('href');
     const original = await page.request.get(url);
     assert.equal(original.status(),200);
-    assert.equal(hash(await original.body()),hash(v1));
-    assert.notEqual(hash(v1),hash(v2));
+    assert.equal(hash(await original.body()),hash(oldLogo));
+    assert.notEqual(hash(oldLogo),hash(newLogo));
     const cross = await page.request.get(url.replace(project,other));
     assert.equal(cross.status(),404);
     const anonymous = await fetch(new URL(url,base),{redirect:'manual'});
@@ -145,10 +124,7 @@ async function checkAdmin(page, shots) {
     assert.equal(await activities.count(),1,'Lost response retried with same business key created two events');
     await activities.locator('[data-disclose]').click();
     const info = activities.locator('xpath=following-sibling::tr[1]');
-    assert((await activities.innerText()).includes('续传'));
     assert((await info.innerText()).includes(current.requestId));
-    const times = await info.locator('time').evaluateAll(nodes=>nodes.map(node=>Date.parse(node.dateTime)));
-    assert(times.includes(Date.parse(submittedAt)), 'Offline source timestamp was not retained');
     assert((await page.locator('main').innerText()).includes('Claude Code'));
     await page.goto(detail+'?tab=activity&view=reads&client=Claude%20Code&action=knowledge.search');
     assert.equal(await activities.count(),1);
@@ -156,16 +132,14 @@ async function checkAdmin(page, shots) {
     assert((await page.locator('main').innerText()).match(/0\s*条/));
     assert(!(await page.locator('main').textContent()).includes('no-result-private-search'));
     assert(!(await page.locator('main').textContent()).includes('203.0.113.244'));
-    await page.goto(detail+'?tab=activity&view=reads&action=knowledge.history&device='+desktop.deviceId);
+    await page.goto(detail+'?tab=activity&view=reads&action=knowledge.history&source=connector:'+reader.id);
     assert((await activities.innerText()).includes('未上报'));
     await page.goto(detail+'?tab=activity&view=errors');
     assert.equal(await activities.count(),1);
-    assert((await activities.innerText()).includes('Codex'));
+    assert((await activities.innerText()).includes('Octop'));
     await page.goto('/projects/'+other+'?tab=activity&view=errors');
     assert.equal(await activities.count(),0);
     assert.equal(await page.locator('.filter-options input[name=client][value=Codex]').count(),0,'Another project exposed client choices');
-    await page.goto('/devices?view=security&client=Claude%20Code&action=knowledge.snapshot');
-    assert((await activities.count())>=1,'Unscoped failure missing from security view');
     await page.goto(detail+'?tab=activity&view=all');
     await screenshot(page,shots,'activity-wide',1440);
     await screenshot(page,shots,'activity-narrow',390);
@@ -184,16 +158,16 @@ async function checkAdmin(page, shots) {
         await page.keyboard.press('Escape');
         assert.equal(await menu.getAttribute('open'),null);
     }
-    await choose('client',['Codex','Claude Code']);
+    await choose('client',['Codex','Claude Code','Octop']);
     await choose('action',['knowledge.commit','asset.publish']);
     await choose('result',['success','forbidden']);
     await filters.getByRole('button',{name:'筛选'}).click();
     assert.equal(await activities.count(),7,'Client/action/result OR selections should intersect across fields');
-    assert.equal(await filters.locator('input:checked').count(),6);
+    assert.equal(await filters.locator('input:checked').count(),7);
     await filters.getByRole('link',{name:'清除筛选'}).click();
     assert.equal(await filters.locator('input:checked').count(),0);
     // Force a second page containing both clients with real API reads. Other tests above use their exact earlier counts.
-    for(let i=0;i<26;i++) await call('/knowledge?query=qa',undefined,200,i%2===0?codex:claude);
+    for(let i=0;i<26;i++) await (i%2===0?codex:claude).tool('search_project_knowledge',{query:'qa'});
     await page.goto(detail+'?tab=activity&client=Codex&client=Claude%20Code&action=knowledge.search&action=knowledge.commit&result=success&result=forbidden');
     assert.equal(await activities.count(),25);
     const firstPageIds=await activities.evaluateAll(rows=>rows.map(r=>r.dataset.activityId));
@@ -208,90 +182,57 @@ async function checkAdmin(page, shots) {
     assert.equal(new URL(page.url()).searchParams.has('before'),false);
     assert.equal(await filters.locator('input:checked').count(),6);
     proof('全部条件常显、三个下拉复选同组取并集且跨组取交集、跨项目选项隔离、翻页不丢选项、可清除');
-    proof('同机客户端与旧版来源、离线重放只记一次、零命中与拒绝分开，越权落在访问异常，地址不采用任意代理头');
-
     await page.setViewportSize({width:1440,height:900});
-    const unknown = 'antigravity-client-preview';
-    // Preserve the spelling and version of each report, even when several reports belong to one product.
-    const agyReports = ['Antigravity','AnTiGrAvItY-ClIeNt','Google Antigravity'];
-    for (const name of ['Codex','Claude Code',...agyReports,unknown])
-        await call('/knowledge?query=qa',undefined,200,{...codex,'X-Nodicarta-Client':name,'X-Nodicarta-Client-Version':'2.34.0'});
+    for (const name of ['Codex','Claude Code','Antigravity','Octop'])
+        await writer.as(name).tool('search_project_knowledge',{query:'qa'});
     await page.goto(detail+'?tab=activity');
     const clients = filters.locator('#label-client + details');
     const options = await clients.locator('label span').allTextContents();
-    for (const label of ['Codex','Claude Code','Antigravity',unknown,'Core 后台','未上报'])
+    for (const label of ['Codex','Claude Code','Antigravity','Octop','Core 后台','未上报'])
         assert.equal(options.filter(o=>o===label).length,1,'Expected one client option for '+label);
-    assert(!options.some(o=>['codex-mcp-client','claude-code','antigravity-client','google antigravity'].includes(o.toLowerCase())));
     const clientCells = activities.locator('td:nth-child(3)');
-    for (const [product,alias] of [['Codex','codex-mcp-client'],['Claude Code','claude-code'],['Antigravity','antigravity-client']]) {
-        const filteredIds = [];
-        for (const name of [product,alias]) {
-            await page.goto(detail+'?tab=activity&client='+encodeURIComponent(name));
-            const labels = await clientCells.allTextContents();
-            assert(labels.length>=2 && labels.every(label=>label.trim()===product),'Unexpected rows for '+name);
-            assert.equal(await clients.locator('input:checked').count(),1);
-            assert.equal(await clients.locator('input:checked').inputValue(),product);
-            filteredIds.push(await activities.evaluateAll(rows=>rows.map(row=>row.dataset.activityId)));
-        }
-        assert.deepEqual(filteredIds[0],filteredIds[1],product+' and old filter URL returned different rows');
+    for (const product of ['Codex','Claude Code','Antigravity','Octop','Core 后台']) {
+        await page.goto(detail+'?tab=activity&client='+encodeURIComponent(product));
+        const values=await clientCells.allTextContents();
+        assert(values.length && values.every(value=>value.trim()===product),'Unexpected rows for '+product);
     }
-    const originals = [];
-    for (const row of await activities.all()) {
-        await row.locator('[data-disclose]').click();
-        const details = row.locator('xpath=following-sibling::tr[1]');
-        const readFact = key => details.getByText(key,{exact:true}).locator('xpath=following-sibling::dd[1]').innerText();
-        originals.push(await readFact('原始客户端名称'));
-        assert.equal(await readFact('客户端版本'),'2.34.0');
-    }
-    assert.deepEqual(originals.sort(),agyReports.sort());
-    await page.goto(detail+'?tab=activity&client='+encodeURIComponent(unknown));
-    assert.deepEqual((await clientCells.allTextContents()).map(s=>s.trim()),[unknown]);
-    await page.goto(detail+'?tab=activity&client='+encodeURIComponent('Core 后台'));
-    const web = await clientCells.allTextContents();
-    assert(web.length && web.every(cell=>cell.trim()==='Core 后台'));
-    proof('客户端产品名显示与去重、旧筛选链接与产品一致、明细原始名称和版本、未知名称及网页来源');
-    await page.goto(detail+'?tab=grants');
-    const grant = page.locator('form[data-device-id="'+desktop.deviceId+'"][data-project-id="'+project+'"]');
-    await grant.locator('select[name=accessMode]').selectOption('readOnly');
-    const stale = await grant.evaluate(f=>Object.fromEntries(new FormData(f)));
-    assert.equal(await submit(page,'保存权限',grant),200);
-    await call('/knowledge',{...old,requestId:randomUUID()},403);
-    const conflict = await page.request.post('/devices?handler=ChangeGrant',{form:{...stale,accessMode:'readWrite'},maxRedirects:0});
-    assert.equal(conflict.status(),409);
-    await page.goto('/projects');
-    assert.equal(await recentChange.getAttribute('datetime'),beforeGrant);
-    proof('项目侧当行改权限、旧表单并发冲突、同一凭据立即只读；最近资料变更保持原时间');
+    proof('同一项目按客户端产品或管理员来源筛选，客户端名称去重');
 
-    await page.goto('/devices');
-    const trigger = page.locator('[data-open="update-'+desktop.deviceId+'"]');
-    await trigger.click();
-    const dialog = page.getByRole('dialog');
-    await dialog.getByRole('button',{name:'生成更新码'}).waitFor();
-    await screenshot(page,shots,'update-before-issue',1440);
-    await submit(page,'生成更新码',dialog);
-    const packed = await dialog.locator('#pairing-code').inputValue();
-    secrets.add(packed);
-    const [type, invitation, secret] = packed.split('.');
-    assert.equal(type,'U1');
-    await page.keyboard.press('Escape');
-    await dialog.waitFor({state:'hidden'});
-    await page.locator('#pairing-code').waitFor({state:'detached'});
-    await page.waitForFunction(id=>document.activeElement?.dataset.open==='update-'+id,desktop.deviceId,{timeout:4000});
-    await page.reload();
-    assert(!(await page.content()).includes(secret));
-    const key = randomBytes(32).toString('hex');
-    await api('/device-pairings/'+invitation+'/claim',null,{oneTimeCode:secret,instanceNonce:randomUUID(),attemptSecret:key},200);
-    await api('/projects/'+project,desktop.accessToken,undefined,200);
-    const replacement = await api('/device-pairings/'+invitation+'/confirm',null,{attemptSecret:key},200);
-    await api('/projects/'+project,desktop.accessToken,undefined,401);
-    const inherited = await api('/projects/'+project,replacement.accessToken,undefined,200);
-    assert.equal(inherited.accessMode,'readOnly');
-    await page.goto('/devices/'+desktop.deviceId);
-    assert((await page.locator('main').innerText()).includes('已被接替'));
-    await page.goto(detail+'?tab=activity');
-    assert((await page.locator('main').textContent()).includes('接替'));
-    proof('更新弹窗签发和焦点归位、明文不重现、旧身份在确认后失效、历史可查');
-    return {project,primaryName,deviceId:desktop.deviceId,assetId:asset.assetId,oldOriginalSha256:hash(v1)};
+    const proposal={...current,requestId:randomUUID(),itemId:decision.itemId,baseVersion:3,validity:old.validity,
+        title:old.title,body:'增加留白对照试印',handoff:{state:'open',nextStep:'印刷对照样',pendingApproval:'交付待定'}};
+    const draft=await codex.tool('propose_knowledge_change',proposal);
+    await page.goto('/memory?projectId='+project);
+    await page.locator('button[data-open$="'+draft.requestId+'"]').click();
+    const dialog=page.locator('dialog[open]');
+    assert((await dialog.innerText()).includes(proposal.handoff.pendingApproval));
+    await screenshot(page,shots,'review',390);
+    await dialog.locator('[value=approve]').click();
+    await page.locator('button[data-open$="'+draft.requestId+'"]').waitFor({state:'detached'});
+    assert.equal((await codex.tool('get_memory_receipt',{requestId:draft.requestId})).outcome,'saved');
+    assert((await page.locator('main').innerText()).includes(proposal.handoff.nextStep));
+    proof('复核弹窗显示待批准范围，确认后更新回执和待办');
+
+    for (const suffix of ['png','jpeg','webp']) {
+        const mime='image/'+suffix;
+        const contentBase64=await page.evaluate(type=>document.createElement('canvas').toDataURL(type).split(',')[1],mime);
+        const image=await codex.tool('publish_asset',{...logo,requestId:randomUUID(),fileName:'mark.'+suffix,contentBase64});
+        assert.equal(image.contentType,mime);
+        const original=await octop.tool('download_asset',{assetId:image.assetId,version:1});
+        assert.equal(original.contentBase64,contentBase64);
+    }
+    proof('PNG、JPEG 和 WebP 原件经独立连接器逐字节回读');
+
+    await page.goto('/connectors?projectId='+project);
+    const row=page.locator('[data-connector-id="'+writer.id+'"]');
+    await row.locator('[data-open]').click();
+    await dialog.locator('button[type=submit]').click();
+    await row.getByText('已撤销',{exact:true}).waitFor();
+    assert.equal((await codex.request('tools/list',{})).status,401);
+    assert.equal((await octop.tool('get_knowledge_history',{itemId:decision.itemId})).items[0].version,4);
+    await page.goto('/projects');
+    await assertCounts(page,project,{knowledge:2,assets:4,connectors:1});
+    proof('撤销独立连接器后失效，原有条目及其他授权保留');
+    return {project,primaryName,connectorId:writer.id,assetId:asset.assetId,oldOriginalSha256:hash(oldLogo)};
 }
 
 async function checkPageWidths(page, project) {
@@ -299,8 +240,8 @@ async function checkPageWidths(page, project) {
     for (const width of [1440, 1120, 390]) {
         await page.setViewportSize({width, height: 800});
         let baseline;
-        for (const url of ['/projects', ...['knowledge','assets','activity','grants'].map(tab =>
-            '/projects/'+project+'?tab='+tab), '/devices', '/']) {
+        for (const url of ['/projects', ...['knowledge','assets','activity'].map(tab =>
+            '/projects/'+project+'?tab='+tab), '/connectors', '/memory?projectId='+project, '/']) {
             await page.goto(url);
             assert(await page.locator('.workspace').isVisible(), url);
             for (const tall of [false, true]) {
@@ -323,7 +264,7 @@ async function checkPageWidths(page, project) {
         }
         measurements.push({viewport:width, contentLeft:baseline.content[0], contentRight:baseline.content[1]});
     }
-    proof('实测首页、四个项目标签、设备页与返回首页的左右边缘，含强制滚动条和窄屏');
+    proof('实测首页、项目标签、连接器和记忆检查与返回首页的左右边缘，含强制滚动条和窄屏');
     return measurements;
 }
 
@@ -353,7 +294,7 @@ async function checkLanguages(browser, page, project, shots) {
     assert.equal(await page.locator('.tabs a[aria-current]').innerText(), 'Activity log');
     await screenshot(page,shots,'activity-english-narrow',390);
     await screenshot(page,shots,'activity-english-wide',1440);
-    for (const url of ['/projects', '/projects/'+project+'?tab=assets', '/devices', '/account/password']) {
+    for (const url of ['/projects', '/projects/'+project+'?tab=assets', '/connectors', '/account/password']) {
         await page.goto(url);
         assert.equal(await page.locator('html').getAttribute('lang'), 'en', url);
         assert(!/[\u3400-\u9fff]/u.test(await page.locator('header.topbar').innerText()), url+' header untranslated');
@@ -365,22 +306,13 @@ async function checkLanguages(browser, page, project, shots) {
     proof('英文与法文浏览器自动显示英文，繁体中文浏览器显示中文；手动英文保留原筛选并跨页面生效，可恢复自动');
 }
 
-async function main() {
+async function main({origin,cookies}) {
+    base = origin;
     const browser = await chromium.launch({channel:'msedge',headless:true});
     try {
         const page = await browser.newPage({baseURL:base,locale:'zh-CN',viewport:{width:1440,height:900}});
+        await page.context().addCookies([...cookies].map(([name,value])=>({name,value,url:base})));
         page.setDefaultTimeout(8000);
-        await signIn(page);
-        if (process.argv[2] === '--offer') {
-            const [projectName,destination] = process.argv.slice(3);
-            const withinTemp = path.relative(fs.realpathSync(os.tmpdir()),path.join(fs.realpathSync(path.dirname(destination)),path.basename(destination)));
-            assert(withinTemp && !withinTemp.startsWith('..') && !path.isAbsolute(withinTemp));
-            const id = await projectId(page,projectName);
-            const packed = await issue(page,'Edge 联测 '+randomUUID().slice(0,8),id,'readWrite');
-            fs.writeFileSync(destination,packed,{flag:'wx',mode:0o600});
-            console.log('联测码有效期十分钟，已写入 '+destination);
-            return;
-        }
         const shots = fs.mkdtempSync(path.join(os.tmpdir(),'nodicarta-core-admin-'));
         const result = await checkAdmin(page,shots);
         result.layout = await checkPageWidths(page,result.project);
@@ -389,7 +321,7 @@ async function main() {
         console.log('验收产物 '+shots);
     } finally {await browser.close();}
 }
-main().then(()=>process.stdout.write('',()=>process.exit(0)),e=>{
+runFixture(main).then(()=>process.stdout.write('',()=>process.exit(0)),e=>{
     let message = e.stack || e.message;
     for (const secret of secrets) message=message.replaceAll(secret,'[redacted]');
     process.stderr.write(message+'\n',()=>process.exit(1));
