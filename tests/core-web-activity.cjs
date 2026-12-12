@@ -48,7 +48,7 @@ async function issue(page, label, project, mode) {
     const workspace=page.locator('#workspace-launcher');
     assert.equal(await workspace.locator('#launcher-login').inputValue(),'nodicarta login '+base+'/mcp');
     assert.equal(await workspace.locator('#launcher-bind').inputValue(),'nodicarta bind '+project);
-    assert.match(await workspace.locator('#launcher-install').inputValue(),/^npm install -g --ignore-scripts --allow-remote=root https:\/\/github\.com\/Yafeiml\/nodikarta\/releases\/download\/v2\.1\.1\/nodicarta-2\.1\.1\.tgz && nodicarta setup$/);
+    assert.match(await workspace.locator('#launcher-install').inputValue(),/^npm install -g --ignore-scripts --allow-remote=root https:\/\/github\.com\/Yafeiml\/nodikarta\/releases\/download\/v2\.1\.2\/nodicarta-2\.1\.2\.tgz && nodicarta setup$/);
     assert.ok(!(await workspace.innerHTML()).includes(token));
     await workspace.locator('[data-close]').click();
     assert.ok(await issued.isVisible());
@@ -120,6 +120,19 @@ async function checkConnectorSetup(page, project, shots, lang) {
     // Capture inside the disposable page so no test credential reaches the OS clipboard.
     await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{
         writeText:async value=>{window.setupCopy=value;}, readText:async()=>window.setupCopy}}));
+    await dialog.locator('[data-open="workspace-launcher"]').click();
+    const workspace=page.locator('#workspace-launcher[open]');
+    assert.ok(!(await workspace.innerHTML()).includes(token));
+    assert.equal(await copiedText(page,workspace,'#launcher-login'),'nodicarta login '+base+'/mcp');
+    assert.equal(await workspace.locator('code').innerText(),'nodicarta login');
+    assert.match(await workspace.innerText(),en?/type n to bind later/:/输入 n 可稍后绑定/);
+    assert.equal(await workspace.locator('#launcher-bind').isVisible(),false);
+    await workspace.locator('summary').click();
+    assert.equal(await copiedText(page,workspace,'#launcher-bind'),'nodicarta bind '+project);
+    assert.ok(await workspace.evaluate(el=>el.scrollWidth<=el.clientWidth));
+    await workspace.locator('[data-close]').click();
+    assert.ok(await dialog.isVisible());
+    proof('Launcher '+lang+' · prefilled login, custom URL and optional bind for this project at 350px');
     const prompt=await copiedText(page,dialog,'#agent-setup');
     const doc=JSON.parse(await copiedText(page,dialog,'#mcp-config'));
     const [[key,cfg]]=Object.entries(doc.mcpServers);
@@ -212,6 +225,20 @@ async function checkOfficialSkill(page, shots) {
     page.off('request',observe);
     assert.deepEqual(externalRequests,[],'Opening and copying an install URL must not contact external sites');
     proof('官方 Skill 通用安装指令、目录 URL 和 ZIP，无外部请求，权限及 350px 窄屏');
+}
+
+async function checkLauncherAddresses(page) {
+    // All requests stay on the disposable loopback Core. Only the displayed host differs.
+    for (const [host, lan] of [['10.0.0.1:18080',true],['172.16.1.1',true],['172.31.0.9',true],
+        ['192.168.1.45:8080',true],['172.32.0.1',false],['core.example.org:8080',false]]) {
+        const response=await page.request.get('/connectors',{headers:{Host:host,'Accept-Language':'en'}});
+        assert.equal(response.status(),200);
+        const html=await response.text();
+        const command=html.match(/id="launcher-login"[^>]*value="([^"]+)"/)?.[1];
+        assert.equal(command,lan?'nodicarta login http://'+host+'/mcp':'nodicarta login');
+        assert.equal(html.includes('in plain text'),lan);
+    }
+    proof('Self-hosted HTTP · private IP and port retained with warning, unsupported hosts ask for a URL');
 }
 
 async function checkDiscoveryAndGuidance(page, project, other, writer, reader) {
@@ -616,6 +643,7 @@ async function main({origin,cookies,data}) {
         await page.context().addCookies([...cookies].map(([name,value])=>({name,value,url:base})));
         page.setDefaultTimeout(8000);
         const shots = fs.mkdtempSync(path.join(os.tmpdir(),'nodicarta-core-admin-'));
+        await checkLauncherAddresses(page);
         await checkOfficialSkill(page,shots);
         const result = await checkAdmin(page,shots,data);
         result.layout = await checkPageWidths(page,result.project);

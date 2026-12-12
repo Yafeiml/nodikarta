@@ -81,12 +81,12 @@ Today, you can self-host Nodicarta to run multiple projects across your own devi
 
 ## Getting Started
 
-Nodicarta Core 2.1.1 keeps decisions, evidence and shared originals on an always-on host. Each agent gets its own project permission and can use project knowledge without a source checkout.
+Nodicarta Core 2.1.2 keeps decisions, evidence and shared originals on an always-on host. Each agent gets its own project permission and can use project knowledge without a source checkout.
 
 **1. Install Core and its database.** On a Linux x86-64 machine with Docker Engine, the Docker Compose plugin and curl installed, run this command. It starts Core and PostgreSQL, generates the database credentials and connects Core to its database.
 
 ```sh
-(installer=$(mktemp) && trap 'rm -f "$installer"' EXIT && curl -fsSL https://raw.githubusercontent.com/Yafeiml/nodikarta/v2.1.1/deploy/public/install.sh -o "$installer" && sh "$installer")
+(installer=$(mktemp) && trap 'rm -f "$installer"' EXIT && curl -fsSL https://raw.githubusercontent.com/Yafeiml/nodikarta/v2.1.2/deploy/public/install.sh -o "$installer" && sh "$installer")
 ```
 
 **2. Open your Core web page.** When installation finishes, the terminal prints the web address and a one-time setup code. Open that address, enter the code and create your administrator account. Sign in and choose **Projects → Create project**.
@@ -98,16 +98,16 @@ Nodicarta Core 2.1.1 keeps decisions, evidence and shared originals on an always
 **Several project folders on one computer.** With Node.js 22 or later, install the [lightweight launcher](launcher/README.md) in PowerShell 7 or a Unix shell.
 
 ```sh
-npm install -g --ignore-scripts --allow-remote=root https://github.com/Yafeiml/nodikarta/releases/download/v2.1.1/nodicarta-2.1.1.tgz && nodicarta setup
+npm install -g --ignore-scripts --allow-remote=root https://github.com/Yafeiml/nodikarta/releases/download/v2.1.2/nodicarta-2.1.2.tgz && nodicarta setup
 ```
 
-Setup includes the Skill by default. Add the printed stdio configuration for `nodicarta mcp` to your client once. Replace the example URL with your Core HTTPS address, then enter the project token at the hidden prompt. HTTP is allowed only on loopback for local testing.
+Setup installs the Skill by default. Add the printed `nodicarta mcp` stdio configuration to your client once. Then run this command **in the project folder you want to bind**.
 
 ```sh
-nodicarta login https://your-core.example
+nodicarta login
 ```
 
-Log in once per grant. From the project folder, run `nodicarta bind` if you have one login, or `nodicarta bind <project-id>` with the ID shown by `nodicarta projects`. Run `nodicarta status` to check the binding, then reconnect MCP. Unbound folders and workspaces with multiple reported roots have no project access through the launcher.
+Enter your Core address, then paste the project token at the hidden prompt. Public servers require HTTPS. For [HTTP on a trusted LAN](launcher/README.md#self-hosted-addresses), verify the address and confirm the plaintext warning first. Check the project, permission and directory, then press Enter to bind. Sign in once per project, check `nodicarta status` and reconnect MCP.
 
 Make a decision in one chat. In another client, start a new chat and ask what changed and why. Check the saved revision under **Project → Memory checks**.
 

@@ -4,7 +4,7 @@
 
 按智能体的工作方式选择接入方式。两种方式都使用 Core 连接器为每个项目单独授权，接手的智能体无需持有项目源码。
 
-- **只做一个项目，或智能体在云端运行。** 支持 Streamable HTTP 和 `Authorization` 请求头的客户端可[直连 Core](#连接两个智能体)。Core 2.0.0 和 2.1.1 均支持。切换目录不会改变直连配置所授权的项目。
+- **只做一个项目，或智能体在云端运行。** 支持 Streamable HTTP 和 `Authorization` 请求头的客户端可[直连 Core](#连接两个智能体)。Core 2.0.0 和 2.1.2 均支持。切换目录不会改变直连配置所授权的项目。
 - **一台电脑上有多个项目目录。** [使用启动器绑定目录](#绑定本地项目目录)，客户端只需配置一条 stdio 命令。避免同时在全局启用各项目的直连配置，否则智能体离开绑定目录后仍能通过这些连接器访问项目。
 
 升级前请[备份数据库、网页登录密钥和部署配置](../../deploy/public/README.zh-CN.md#备份升级和还原)。回滚到旧版需要恢复相匹配的数据库备份。
@@ -15,11 +15,11 @@
 2. 在智能体所在的电脑上准备 Node.js 22 或更高版本，打开 PowerShell 7 或 Unix 终端，安装[轻量启动器](../../launcher/README.zh-CN.md)及其自带的通用 Skill。
 
    ```sh
-   npm install -g --ignore-scripts --allow-remote=root https://github.com/Yafeiml/nodikarta/releases/download/v2.1.1/nodicarta-2.1.1.tgz && nodicarta setup
+   npm install -g --ignore-scripts --allow-remote=root https://github.com/Yafeiml/nodikarta/releases/download/v2.1.2/nodicarta-2.1.2.tgz && nodicarta setup
    ```
 
-3. 将终端输出的 `nodicarta mcp` 标准输入输出（stdio）配置加入客户端一次。将示例网址换成自己的 Core HTTPS 地址，执行 `nodicarta login https://your-core.example`。仅本机回环地址允许用 HTTP 测试。按提示只粘贴令牌，输入时不会显示内容。每份授权登录一次。不要把令牌写进命令行、项目文件或聊天。
-4. 进入项目根目录，只有一份授权时运行 `nodicarta bind`。有多份时，用 `nodicarta projects` 查看项目 ID，再执行 `nodicarta bind <项目ID>`。如果不同服务器的项目 ID 相同，可改用登录 ID。用 `nodicarta status` 核对绑定，再在客户端打开该目录，重新连接 MCP。新开会话调用 `list_projects`，核对实际项目和权限。
+3. 将终端输出的 `nodicarta mcp` 标准输入输出（stdio）配置加入客户端一次。在项目根目录执行 `nodicarta login`，按提示输入 Core 地址。也可从「连接器 → 目录绑定」复制带地址的命令。公网必须使用 HTTPS。使用[可信局域网的 HTTP 地址](../../launcher/README.zh-CN.md#自托管地址)时，先核对地址并确认明文传输风险。
+4. 在隐藏提示处粘贴令牌，核对项目、权限和目录后按回车绑定。输入 `n` 可保留登录，稍后再用 `nodicarta bind` 绑定。若有多份授权，运行 `nodicarta projects` 查看登录 ID，再用 `nodicarta bind 登录ID` 指定。用 `nodicarta status` 核对绑定，在客户端打开该目录并重新连接 MCP，再开新会话调用 `list_projects` 核对项目和权限。
 5. 需要解除绑定时，在原根目录运行 `nodicarta unbind`。需要撤销令牌时，到 Core 的「连接器」操作。升级启动器后，运行 `nodicarta skill update` 同步随包提供的 Skill。
 
 启动器优先使用客户端通过 MCP Roots 报告的单个工作区根目录。客户端不支持 Roots 时，使用启动器进程的工作目录。目录未绑定或客户端报告多个根目录时，启动器不开放项目工具。如果客户端总在固定目录启动，也无法提供工作区根目录，请改用项目级直连。不要将多个无关项目的共同上级目录绑定到一个项目。
@@ -28,11 +28,11 @@
 
 1. 登录 Core，创建或打开项目。点「连接器 → 添加连接器」，给负责记录决定的智能体授予读写权限，再给接手查询的智能体单独创建只读连接器。每个令牌只对应一个项目，可以单独撤销。
 2. 点击「生成连接配置」。确认智能体所在的主机能访问弹窗中的地址。跨机器请用 HTTPS，路径为 `/mcp`。若主机名不适用，在 Compose 部署目录的 `.env` 中将 `NODICARTA_PUBLIC_URL` 设为 Core 的完整 HTTPS 根地址，运行 `sudo docker compose up -d --no-build core` 使其生效。该变量对应容器内的 `ProjectHub__PublicUrl`。
-3. 在客户端添加 Streamable HTTP 服务，填入服务地址。自定义请求头时，名称填 `Authorization`，值填 `Bearer <令牌>`。若客户端有专门的 Bearer 令牌输入框，只填令牌本身。Core 2.1.1 还支持[让智能体安装或复制配置](#接入-mcp-客户端)。
+3. 在客户端添加 Streamable HTTP 服务，填入服务地址。自定义请求头时，名称填 `Authorization`，值填 `Bearer <令牌>`。若客户端有专门的 Bearer 令牌输入框，只填令牌本身。Core 2.1.2 还支持[让智能体安装或复制配置](#接入-mcp-客户端)。
 4. 将无令牌的项目指引加入对应工作区或智能体的规则。启用目标连接器，保留已有配置，限制每个项目可用的连接器。必要时重启客户端，在新会话调用 `list_projects`，核对 `projectId` 和 `accessMode`。项目或权限不符时停止操作。
 5. 令牌只在创建时显示，Core 保存摘要。关闭弹窗前请将令牌存入客户端密钥设置。令牌遗失或泄露时撤销并重新创建连接器。撤销会保留既有知识、原件和活动记录。提交提议和直接保存已确认的决定均需读写权限。
 
-## Core 2.1.1 的接入与交接检查
+## Core 2.1.2 的接入与交接检查
 
 ### 接入 MCP 客户端
 
@@ -72,13 +72,13 @@
 
 [Nodicarta Skill](../../skills/nodicarta/SKILL.md) 帮助智能体查证依据、接手工作和保存决定。先为每个智能体分别配置 MCP。安装 Skill 不会改变连接器的授权范围。若已有同名技能，请保留原目录，核对版本后再决定是否更新。
 
-`nodicarta setup` 默认安装通用 Skill，已安装时无需重复导入。单独安装时，在 Core 2.1.1 打开「连接器 → 官方 Skill」，点「复制安装指令」，交给有安装权限的智能体。此处的指令仅用于安装 Skill，直连 MCP 请使用连接配置弹窗中的指令。也可按客户端支持的方式手动安装。
+`nodicarta setup` 默认安装通用 Skill，已安装时无需重复导入。单独安装时，在 Core 2.1.2 打开「连接器 → 官方 Skill」，点「复制安装指令」，交给有安装权限的智能体。此处的指令仅用于安装 Skill，直连 MCP 请使用连接配置弹窗中的指令。也可按客户端支持的方式手动安装。
 
 - **目录 URL**。在支持 URL 导入的客户端粘贴 `https://github.com/Yafeiml/nodikarta/tree/main/skills/nodicarta`。
 - **本地 ZIP**。在「官方 Skill」下载 `nodicarta-skill.zip`，用客户端的本地导入功能安装。自行打包时以 `nodicarta/` 为 ZIP 顶层目录。
 - **源码或命令行**。将完整的 `skills/nodicarta/` 放在客户端的项目技能目录，保留 `SKILL.md` 和 `references/`。也可在项目目录运行 `npx skills add Yafeiml/nodikarta --skill nodicarta`，按提示选择兼容的客户端和项目范围。[skills CLI 命令参考](https://github.com/vercel-labs/skills/blob/main/docs/commands.md)
 
-直连 Core 2.1.1 时，在连接器详情打开「官方 Skill」，将精简指引加入目标智能体的项目规则。使用 2.0.0 或未安装 Skill 时沿用完整项目指引。使用启动器时，项目规则中的服务名应与客户端配置的 stdio 服务名一致。客户端是否自动加载 Skill 取决于宿主和任务。可以用下列问题开新会话，再到 Core 活动记录核对工具调用。
+直连 Core 2.1.2 时，在连接器详情打开「官方 Skill」，将精简指引加入目标智能体的项目规则。使用 2.0.0 或未安装 Skill 时沿用完整项目指引。使用启动器时，项目规则中的服务名应与客户端配置的 stdio 服务名一致。客户端是否自动加载 Skill 取决于宿主和任务。可以用下列问题开新会话，再到 Core 活动记录核对工具调用。
 
 | 用途 | 可直接输入的示例 |
 | --- | --- |

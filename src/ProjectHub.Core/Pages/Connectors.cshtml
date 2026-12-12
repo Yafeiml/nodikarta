@@ -196,17 +196,33 @@
         <textarea id="launcher-install" class="connector-secret" rows="5" readonly>npm install -g --ignore-scripts --allow-remote=root https://github.com/Yafeiml/nodikarta/releases/download/v@(RemoteMemory.CoreVersion)/nodicarta-@(RemoteMemory.CoreVersion).tgz &amp;&amp; nodicarta setup</textarea>
         <small>@T("将输出的 stdio 配置合并到客户端一次。升级时重新运行命令即可同步受管 Skill，已编辑的文件会保留。", "Merge the printed stdio configuration into the client once. Repeat after an upgrade to sync the managed Skill. Local edits are preserved.")</small>
         <div class="connector-field">
-            <label for="launcher-login">@T("2. 登录项目", "2. Sign in to the project")</label>
+            <label for="launcher-login">@T("2. 在项目目录登录并绑定", "2. Sign in from your project folder")</label>
             <button type="button" class="text-button" data-copy="#launcher-login">@T("复制命令", "Copy command")</button>
         </div>
-        <input id="launcher-login" class="connector-secret" readonly value="nodicarta login @Model.Endpoint">
-        <small>@T("在终端提示时粘贴该项目的连接器令牌。每个项目单独授权。", "Paste this project's connector token when prompted in your terminal. Authorize each project separately.")</small>
-        <div class="connector-field">
-            <label for="launcher-bind">@T("3. 在项目目录绑定", "3. Bind in the project directory")</label>
-            <button type="button" class="text-button" data-copy="#launcher-bind">@T("复制命令", "Copy command")</button>
-        </div>
-        <input id="launcher-bind" class="connector-secret" readonly value="@("nodicarta bind" + ((Model.ProjectId ?? Model.Selected?.ProjectId) is Guid pid ? " " + pid : ""))">
-        <small>@T("多个登录请用 nodicarta projects 查看 ID。绑定后用 nodicarta status 核对项目和权限，再重连 MCP。", "Use nodicarta projects to choose an ID for multiple logins. Verify with nodicarta status, then reconnect MCP.")</small>
+        <input id="launcher-login" class="connector-secret" readonly value="@("nodicarta login" + (Model.LauncherEndpoint is {} url ? " " + url : ""))">
+        @if (Model.LauncherEndpoint is null)
+        {
+            <p><small>@T("当前地址不适用于启动器。按提示输入 Core 的 HTTPS 地址，或使用可信局域网内的私有 IPv4 地址和端口。", "This address cannot be used by the launcher. Enter the Core HTTPS URL or a private IPv4 address and port on a trusted LAN.")</small></p>
+        }
+        else
+        {
+            <small>@T("如需更换 Core 地址，运行", "To enter a different Core URL, run") <code>nodicarta login</code>@T("。", ".")</small>
+        }
+        @if (Model.ConfirmLanHttp)
+        {
+            <p><small>@T("HTTP 会明文传输令牌和项目资料。仅在可信局域网中核对地址后输入 y，按回车会取消登录。", "HTTP sends your token and project data in plain text. Only type y after checking the address on a trusted LAN. Enter cancels sign-in.")</small></p>
+        }
+        <p><small>@T("在终端提示时粘贴项目令牌，输入会隐藏。核对项目、权限和目录后按回车绑定，输入 n 可稍后绑定。", "Paste the project token at the hidden terminal prompt. Check the project, access and folder, then press Enter to bind or type n to bind later.")</small></p>
+        <details class="config-preview project-guide">
+            <summary>@T("登录时跳过了绑定？", "Skipped binding during sign-in?")</summary>
+            <div class="connector-field">
+                <label for="launcher-bind">@T("在项目根目录运行", "Run in the project root")</label>
+                <button type="button" class="text-button" data-copy="#launcher-bind">@T("复制命令", "Copy command")</button>
+            </div>
+            <input id="launcher-bind" class="connector-secret" readonly value="@("nodicarta bind" + ((Model.ProjectId ?? Model.Selected?.ProjectId) is Guid pid ? " " + pid : ""))">
+            <small>@T("有多个登录时，用 nodicarta projects 查看并指定登录 ID。", "For multiple logins, run nodicarta projects and specify a login ID.")</small>
+        </details>
+        <p><small>@T("绑定后用 nodicarta status 核对项目和权限，再重连 MCP。", "After binding, check the project and access with nodicarta status, then reconnect MCP.")</small></p>
         <p><a href="@T("https://github.com/Yafeiml/nodikarta/blob/main/launcher/README.zh-CN.md","https://github.com/Yafeiml/nodikarta/blob/main/launcher/README.md")" target="_blank" rel="noreferrer">@T("启动器使用说明", "Launcher guide")</a></p>
     </dialog>
     <dialog id="official-skill" aria-labelledby="official-skill-title">

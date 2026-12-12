@@ -1,4 +1,4 @@
-// node tests/core-upgrade-210.cjs <published Core 2.0.0 DLL> <candidate Core 2.1.1 DLL>
+// node tests/core-upgrade-210.cjs <published Core 2.0.0 DLL> <candidate Core 2.1.2 DLL>
 // Both services run in sequence on the fixture's loopback port and disposable database.
 const assert = require('node:assert/strict');
 const {randomUUID} = require('node:crypto');
@@ -14,11 +14,11 @@ function verifyBuild(file, version) {
 }
 
 async function main() {
-    assert.equal(process.argv.length, 4, 'Supply the 2.0.0 and 2.1.1 DLLs in that order.');
+    assert.equal(process.argv.length, 4, 'Supply the 2.0.0 and 2.1.2 DLLs in that order.');
     // core-activity reserves the optional second argument for the older schema-10 migration.
     const candidate = resolve(process.argv.pop());
     verifyBuild(process.argv[2], '2.0.0');
-    verifyBuild(candidate, '2.1.1');
+    verifyBuild(candidate, '2.1.2');
     await runFixture(async ({origin, admin, submitForm, data, restartBinary}) => {
         assert.equal(data('SELECT max(version) FROM schema_version'), '12');
         const projectRequest = randomUUID();
@@ -102,7 +102,7 @@ async function main() {
         assert.deepEqual(await receipt(), saved);
         assert.deepEqual(await writer.tool('submit_knowledge_commit', change), saved);
         assert.equal(ledger(), '1');
-        console.log('PASS Core 2.1.1 reuses sign-in, scoped guidance, old grants, revoked access, history, original, receipt and audit');
+        console.log('PASS Core 2.1.2 reuses sign-in, scoped guidance, old grants, revoked access, history, original, receipt and audit');
     });
 }
 

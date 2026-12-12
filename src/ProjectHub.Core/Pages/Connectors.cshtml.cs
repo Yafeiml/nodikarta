@@ -27,6 +27,24 @@ public sealed class ConnectorsModel(CoreStore store, IConfiguration configuratio
     public ConnectorHandoff? Handoff { get; private set; }
     public ConnectorReceipt? RequestedReceipt { get; private set; }
     public string Endpoint { get; private set; } = "";
+    public string? LauncherEndpoint { get; private set; }
+    public bool ConfirmLanHttp { get; private set; }
+
+    private void PrepareLauncherLogin()
+    {
+        // Never paste an arbitrary request host or an unsupported URL into a shell command.
+        if (!Uri.TryCreate(Endpoint, UriKind.Absolute, out var uri) || uri.Scheme is not ("https" or "http") ||
+            uri.Port == 0 || uri.PathAndQuery != "/mcp" ||
+            uri.UserInfo.Length != 0 || uri.Fragment.Length != 0 ||
+            uri.HostNameType is not (UriHostNameType.Dns or UriHostNameType.IPv4 or UriHostNameType.IPv6)) return;
+        if (uri.Scheme == Uri.UriSchemeHttp && uri.Host is not ("localhost" or "127.0.0.1" or "[::1]"))
+        {
+            if (!System.Net.IPAddress.TryParse(uri.Host, out var ip) ||
+                ip.GetAddressBytes() is not ([10, _, _, _] or [172, >= 16 and <= 31, _, _] or [192, 168, _, _])) return;
+            ConfirmLanHttp = true;
+        }
+        LauncherEndpoint = uri.AbsoluteUri;
+    }
 
     private Guid OwnerId => AdminSession.OwnerId(User);
 
@@ -43,6 +61,7 @@ public sealed class ConnectorsModel(CoreStore store, IConfiguration configuratio
         Endpoint = string.IsNullOrWhiteSpace(root)
             ? UriHelper.BuildAbsolute(Request.Scheme, Request.Host, Request.PathBase, "/mcp")
             : new Uri(new Uri(root), "/mcp").AbsoluteUri;
+        PrepareLauncherLogin();
         if (connectorId.HasValue)
         {
             Selected = Connectors.FirstOrDefault(c => c.Id == connectorId.Value);

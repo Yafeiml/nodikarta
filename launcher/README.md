@@ -9,10 +9,10 @@ Open a project and use its own scoped connector. The client starts this small st
 Use Node.js 22+ and npm. Windows also needs PowerShell 7 (`pwsh.exe`) for Windows user credential protection. Run this in PowerShell 7 or a POSIX shell.
 
 ```sh
-npm install -g --ignore-scripts --allow-remote=root https://github.com/Yafeiml/nodikarta/releases/download/v2.1.1/nodicarta-2.1.1.tgz && nodicarta setup
+npm install -g --ignore-scripts --allow-remote=root https://github.com/Yafeiml/nodikarta/releases/download/v2.1.2/nodicarta-2.1.2.tgz && nodicarta setup
 ```
 
-The install command permits the direct release URL for this invocation only and skips install scripts. If local policy blocks URLs, download the archive and its SHA-256 file from the release, check the digest and run `npm install -g --ignore-scripts ./nodicarta-2.1.1.tgz && nodicarta setup`.
+The install command permits the direct release URL for this invocation only and skips install scripts. If local policy blocks URLs, download the archive and its SHA-256 file from the release, check the digest and run `npm install -g --ignore-scripts ./nodicarta-2.1.2.tgz && nodicarta setup`.
 
 Setup installs the bundled Skill under `~/.agents/skills/nodicarta` and prints a credential-free MCP configuration. Merge the server entry into your client's **private user settings** once. If it uses a different format, copy the printed command and arguments into a stdio server named `nodicarta`. The equivalent executable is `nodicarta mcp`. Keep the command independent of project files. Remove redundant global remote connectors for these same projects. Do not set a fixed working directory.
 
@@ -24,18 +24,25 @@ Setup installs the bundled Skill under `~/.agents/skills/nodicarta` and prints a
 ## Sign in and bind
 
 1. In Core, open **Connectors → Add connector** and choose one project and its minimum necessary permission. A separate connector for each client enables individual revocation. Copy the token before closing the dialog.
-2. Run the following commands. Replace the example Core URL. Paste the token at the hidden prompt. Login verifies the project with Core. This is a project authorization, not an administrator session. For automation, pipe a token from a secret manager to `nodicarta login URL --token-stdin`. Never pass it as a command argument, commit it, or paste it into a chat.
-3. Change to the real project directory before binding. One login can be bound to several separate folders. For additional projects repeat login with each project's token, then use `nodicarta bind PROJECT_ID`. Use the login ID printed by `nodicarta projects` if IDs are ambiguous.
-
-```sh
-nodicarta login https://core.example.org
-nodicarta projects
-cd /path/to/project
-nodicarta bind
-nodicarta status
-```
+2. Open a terminal **in the project folder you want to bind**. Run `nodicarta login` and enter your Core address when prompted. You can also copy a command with the address included, such as `nodicarta login https://core.example.org`, from **Connectors → Workspace binding**.
+3. Paste the project token at the hidden prompt. Keep it out of command arguments, project files and chat. Check the project, permission and folder. At `[Y/n]`, press Enter to bind or enter `n` to save only the login. The launcher leaves conflicting bindings in place.
+4. Check `nodicarta status`. Sign in once per grant. To bind later or use the same grant in another separate folder, open that folder and run `nodicarta projects`, then `nodicarta bind LOGIN_ID`. With a single login, `nodicarta bind` is enough.
 
 Restart the client's MCP connection in the project. Ask it to call `list_projects` and compare the returned ID and access mode with Core. Repeat in a second project, then in an unbound directory. The last must expose only `nodicarta_status`. Check what your client actually passes before allowing writes. Local `status` checks the terminal directory, which may differ from your agent's workspace.
+
+## Self-hosted addresses
+
+Use the Core root URL or its `/mcp` endpoint as reachable from the agent's computer. The launcher does not follow redirects. Administrators can [set the address shown in the console](../deploy/public/README.md#connector-address).
+
+| Where Core runs | Example login address |
+| --- | --- |
+| Public server or custom domain, HTTPS required | `https://core.example.org:8443` |
+| Same computer | `http://127.0.0.1:8080` |
+| NAS on a trusted LAN | `http://192.168.1.100:8080` |
+
+Beyond loopback, HTTP requires a literal private IPv4 address in `10.0.0.0/8`, `172.16.0.0/12` or `192.168.0.0/16`. **HTTP sends tokens and project data in plaintext.** Each time you sign in over LAN HTTP, check the address and enter `y` to accept the risk. Pressing Enter at `[y/N]` cancels. Subsequent connections using that saved login do not prompt again.
+
+For automation, pipe the token privately from a secret manager to `nodicarta login URL --token-stdin`. Supply an explicit HTTPS or loopback URL. This mode excludes LAN HTTP and never binds a directory.
 
 ## Routing and limits
 
@@ -46,6 +53,5 @@ Bindings cover subdirectories, stop at nested Git, Mercurial or Subversion check
 - `nodicarta unbind` removes the exact root. Use `nodicarta unbind /old/path` even if it was deleted. Binding a different project at the same path requires deliberate `bind ID --replace`.
 - `nodicarta login URL --replace` explicitly replaces the local authorization for that project on the same Core, including for other folders using it. Revoke the old connector in Core.
 - `nodicarta logout LOGIN_ID` clears a local login and its bindings. Revoke the connector in Core to invalidate its token. Before removing the package with `npm uninstall -g nodicarta`, remove managed skills and sign out as needed, then remove the client entry.
-- Only HTTPS Core roots and their `/mcp` endpoints are accepted, with HTTP allowed for loopback. No redirect forwarding.
 
 Windows stores state in `%LOCALAPPDATA%\Nodicarta\Launcher` and encrypts tokens with current-user DPAPI. Other systems use a private `~/.nodicarta` directory (0700) and user-only state file (0600) containing the token. Keep it out of repos and sync folders. Routing prevents mistaken project selection in cooperative clients. It cannot sandbox an agent with unrestricted access to your OS account. Use separate OS identities for mutually untrusted agents.

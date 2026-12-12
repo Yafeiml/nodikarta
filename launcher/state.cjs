@@ -5,6 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const {randomUUID} = require('node:crypto');
 const {spawnSync} = require('node:child_process');
+const {checkConnection} = require('./connection.cjs');
 
 const windows = process.platform === 'win32';
 const defaultHome = windows ? path.join(process.env.LOCALAPPDATA || os.homedir(), 'Nodicarta', 'Launcher')
@@ -67,12 +68,16 @@ function protect(value, grant, decrypt=false) {
     return decrypt ? Buffer.from(r.stdout,'base64').toString('utf8') : r.stdout;
 }
 
-function saveLogin(url,token,identity,replace) {
+function saveLogin(url,token,identity,replace,lanApproval) {
+    checkConnection({url,lanApproval});
     return change(state=>{
         const old=state.grants.find(g=>g.url===url && g.projectId===identity.projectId);
-        const grant={...identity,url,id:randomUUID()};
+        const grant={...identity,url,id:randomUUID(),lanApproval};
         if(old && !replace) {
-            if(old.accessMode===grant.accessMode && protect(old.secret,old,true)===token) return old.id;
+            if(old.accessMode===grant.accessMode && protect(old.secret,old,true)===token) {
+                old.lanApproval=lanApproval;
+                return old.id;
+            }
             throw Error('A different grant exists for this project. Use login --replace to rotate it explicitly.');
         }
         grant.secret=protect(token,grant);
@@ -168,9 +173,10 @@ function findBinding(state,dir) {
 
 let cached;
 function credentials(g) {
+    checkConnection(g);
     if(!cached || ['id','secret','url','accessMode','projectId'].some(k=>cached[k]!==g[k]))
         cached={...g,token:protect(g.secret,g,true)};
-    return {url:g.url,token:cached.token,projectId:g.projectId,accessMode:g.accessMode};
+    return {url:g.url,token:cached.token,projectId:g.projectId,accessMode:g.accessMode,lanApproval:g.lanApproval};
 }
 function resolve({roots}) {
     if (roots!==null && (!Array.isArray(roots)||roots.length!==1)) return null;

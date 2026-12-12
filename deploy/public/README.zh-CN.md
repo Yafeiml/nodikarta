@@ -2,14 +2,14 @@
 
 [English](README.md)
 
-本指南适用于 Core 2.1.1。已有安装请先看[备份、升级和还原](#备份升级和还原)。
+本指南适用于 Core 2.1.2。已有安装请先看[备份、升级和还原](#备份升级和还原)。
 
 ## 首次安装
 
-在持续在线的 Linux x86-64 主机上装好 Docker Engine、Docker Compose 插件和 curl 后，运行下面这一条命令安装 Core 2.1.1。精简系统还需安装 iproute2 和 util-linux。以普通账号执行时，安装器会通过 sudo 请求管理员权限。
+在持续在线的 Linux x86-64 主机上装好 Docker Engine、Docker Compose 插件和 curl 后，运行下面这一条命令安装 Core 2.1.2。精简系统还需安装 iproute2 和 util-linux。以普通账号执行时，安装器会通过 sudo 请求管理员权限。
 
 ```sh
-(installer=$(mktemp) && trap 'rm -f "$installer"' EXIT && curl -fsSL https://raw.githubusercontent.com/Yafeiml/nodikarta/v2.1.1/deploy/public/install.sh -o "$installer" && sh "$installer")
+(installer=$(mktemp) && trap 'rm -f "$installer"' EXIT && curl -fsSL https://raw.githubusercontent.com/Yafeiml/nodikarta/v2.1.2/deploy/public/install.sh -o "$installer" && sh "$installer")
 ```
 
 安装器在 `/home/docker/nodicarta` 部署 Core 和 PostgreSQL 18，自动建库，分别生成应用账号和数据库管理员的密码，并把 Core 的连接串写入私有的 `.env` 文件。只有 Core 对宿主机开放端口。如果你想沿用自己的 PostgreSQL，可以直接按[复用已有 PostgreSQL](#复用已有-postgresql) 一节安装。
@@ -22,9 +22,15 @@
 
 如果首次安装提示 8080 已占用，把安装命令末尾的 `sh "$installer"` 改成 `NODICARTA_PORT=18080 sh "$installer"` 即可换端口。已安装后，如果终端显示 `127.0.0.1` 而你需要从另一台电脑访问，在部署目录的 `.env` 中将 `NODICARTA_BIND_ADDRESS` 改为这台服务器的局域网 IPv4，再执行 `sudo docker compose up -d --no-build core`。
 
+## 连接器地址
+
+「连接器 → 目录绑定」默认根据你打开 Core 时的网址生成登录命令。要让所有人复制到同一个地址，在部署目录的 `.env` 中设置 `NODICARTA_PUBLIC_URL=https://core.example.org:8443`，替换为智能体可访问的实际根地址，省略 `/mcp`。运行 `sudo docker compose up -d --no-build core` 后重新打开页面。此项只指定地址，不会配置域名或启用 HTTPS。
+
+如果 Core 装在 NAS 上，另一台电脑可在项目目录运行 `nodicarta login`，输入 NAS 的实际地址。公网必须使用 HTTPS。使用 [局域网 HTTP](../../launcher/README.zh-CN.md#自托管地址) 时，启动器会要求确认明文传输风险。
+
 ## 复用已有 PostgreSQL
 
-如果已有 PostgreSQL，要让新安装的 Core 使用它，先将 [v2.1.1 源码中 `deploy/public/`](https://github.com/Yafeiml/nodikarta/tree/v2.1.1/deploy/public) 的内容复制到一个新的长期部署目录。以下命令在这个新目录执行。
+如果已有 PostgreSQL，要让新安装的 Core 使用它，先将 [v2.1.2 源码中 `deploy/public/`](https://github.com/Yafeiml/nodikarta/tree/v2.1.2/deploy/public) 的内容复制到一个新的长期部署目录。以下命令在这个新目录执行。
 
 1. 在已有 PostgreSQL 的管理员 `psql` 交互终端创建专用角色和数据库。`\password` 会提示输入密码，密码不会进入 SQL 命令历史。
 
@@ -69,7 +75,7 @@ docker compose -p nodicarta-restore up -d --no-build
 
 在演练主机上打开 `http://127.0.0.1:18080/`，登录并检查项目、知识历史和一份附件原件。备份时已有连接器的项目还应核对连接器的授权范围。
 
-**升级到 2.1.1**。先完成备份与恢复演练，记录原镜像摘要。已有安装会沿用原来的镜像设置。将部署目录 `.env` 中的 `NODICARTA_CORE_IMAGE` 改为 `ghcr.io/yafeiml/nodikarta-core:2.1.1`，然后执行以下命令。
+**升级到 2.1.2**。先完成备份与恢复演练，记录原镜像摘要。已有安装会沿用原来的镜像设置。将部署目录 `.env` 中的 `NODICARTA_CORE_IMAGE` 改为 `ghcr.io/yafeiml/nodikarta-core:2.1.2`，然后执行以下命令。
 
 ```sh
 sudo docker compose pull core

@@ -4,9 +4,10 @@ const {statSync} = require('node:fs');
 const {createInterface} = require('node:readline');
 const {fileURLToPath} = require('node:url');
 const {randomUUID} = require('node:crypto');
+const {checkConnection} = require('./connection.cjs');
 
 const protocol = '2025-11-25';
-const inactive = 'Open a single project folder, run nodicarta login and nodicarta bind there, then reconnect MCP.';
+const inactive = 'Open a single project folder, run nodicarta login and confirm the binding (or use nodicarta bind for an existing login), then reconnect MCP.';
 const changed = 'The workspace or its authorization changed. Reconnect MCP before accessing project data.';
 const denied = 'Core rejected the connector. Check its project and permissions, then run nodicarta login again.';
 const failed = 'Cannot verify the Core response. Check connectivity and any write receipt before retrying.';
@@ -53,21 +54,40 @@ async function responseFor(response, id) {
     throw new BridgeError(failed);
 }
 
+// The LAN exception covers only the literal destination, never a configured
+// HTTP proxy. Do not follow redirects or use the global fetch dispatcher.
+function directLanRequest(endpoint,options) {
+    const {request}=require('node:http');
+    const {Readable}=require('node:stream');
+    return new Promise((resolve,reject)=>{
+        const {headers,signal,method,body}=options;
+        const req=request(endpoint,{method,headers,signal,agent:false},res=>{
+            if (res.statusCode!==200) {
+                res.destroy();
+                return resolve({status:res.statusCode});
+            }
+            const type=res.headers['content-type'] ?? '';
+            resolve({status:200,body:Readable.toWeb(res),headers:new Headers({'content-type':type})});
+        });
+        req.once('error',reject);
+        req.end(body);
+    });
+}
+
 // Core's /mcp is stateless. Construct new envelopes, never forwarding host roots,
 // local request IDs, client capabilities or transport metadata.
-async function rpc({url,token}, method, params, signal) {
+async function rpc({url,token,lanApproval}, method, params, signal) {
     try {
+        try { checkConnection({url,lanApproval}); }
+        catch (error) { throw new BridgeError(error.message); }
         const endpoint = new URL(url);
-        const loopback = ['localhost','127.0.0.1','[::1]'].includes(endpoint.hostname);
-        if ((endpoint.protocol !== 'https:' && !(loopback && endpoint.protocol === 'http:')) ||
-            endpoint.username || endpoint.password || endpoint.search || endpoint.hash || endpoint.pathname !== '/mcp')
-            throw new BridgeError('Use an HTTPS /mcp URL. Only loopback addresses may use HTTP.');
         if (typeof token !== 'string' || !/^ncm_[0-9a-f]{64}$/i.test(token)) throw new BridgeError(denied);
         const id = randomUUID();
         const body = JSON.stringify({jsonrpc:'2.0',id,method,params});
         if (body.includes(token)) throw new BridgeError('Keep the connector credential out of tool arguments.');
         const timeout = AbortSignal.timeout(45000);
-        const res = await fetch(endpoint, {
+        const send = lanApproval ? directLanRequest : fetch;
+        const res = await send(endpoint, {
             method:'POST', body, redirect:'error',
             signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
             headers:{'Content-Type':'application/json',Accept:'application/json, text/event-stream',
@@ -147,7 +167,7 @@ async function serve({resolve,input=process.stdin,output=process.stdout,version=
         if (stale || signal.aborted) throw new BridgeError(changed);
         let grant;
         try { grant = await resolve({roots}); } catch { /* local paths stay private */ }
-        const current = grant && {url:grant.url,token:grant.token,bindingId:grant.bindingId,
+        const current = grant && {url:grant.url,token:grant.token,bindingId:grant.bindingId,lanApproval:grant.lanApproval,
             projectId:grant.projectId,accessMode:grant.accessMode,root:roots?.[0]};
         if (pinned && (!current || Object.keys(pinned).some(k=>pinned[k]!==current[k]))) stale=true;
         if (stale || signal.aborted) throw new BridgeError(changed);
