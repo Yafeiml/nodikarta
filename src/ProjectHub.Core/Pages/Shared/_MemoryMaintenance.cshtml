@@ -1,9 +1,13 @@
-@model AdminProject
+@model MemoryModel
 @inject CoreStore Store
 @{
     var owner = AdminSession.OwnerId(User);
-    var view = await Store.GetAdminOverviewAsync(owner, Model.Id);
-    var jobs = await Store.RecentReviewJobsAsync(owner, Model.Id);
+    var project = Model.Project.Id;
+    var view = Model.Overview;
+    var next = view.GetProperty("openNextCursor").GetString();
+    var previous = view.GetProperty("openPreviousCursor").GetString();
+    string OpenPage(string? cursor) => AdminUi.With(Context.Request,"openAfter",cursor) + "#open-handoffs";
+    var jobs = await Store.RecentReviewJobsAsync(owner, project);
     var total = view.GetProperty("issueCount").GetInt32();
     var count = view.GetProperty("openCount").GetInt32();
     string Reason(string? reason) => reason switch {
@@ -24,23 +28,34 @@
     <div class="panel-head">
         <h2>@T("项目知识概览","Project memory")</h2>
         <div class="meta">
-            <span>@T("后台整理","Model review") · @(Store.ReviewEnabled(Model.Id) ? T("已启用","On") : T("未启用","Off"))</span>
-            <span>@T("语义检索","Semantic search") · @(Store.SemanticEnabled(Model.Id) ? T("已启用","On") : T("未启用","Off"))</span>
+            <span>@T("后台整理","Model review") · @(Store.ReviewEnabled(project) ? T("已启用","On") : T("未启用","Off"))</span>
+            <span>@T("语义检索","Semantic search") · @(Store.SemanticEnabled(project) ? T("已启用","On") : T("未启用","Off"))</span>
         </div>
     </div>
-    @if (count > 0) {
-        <details open class="panel-foot">
+    @if (count > 0 || Model.OpenAfter.HasValue) {
+        <details id="open-handoffs" open class="panel-foot">
             <summary>@T("待办与待确认事项","Next steps and approvals") · @count</summary>
             @foreach (var entry in view.GetProperty("open").EnumerateArray()) {
                 var handoff = entry.GetProperty("handoff");
                 <div class="detail-row"><div class="grow">
-                    <a asp-page="/Project" asp-route-id="@Model.Id" asp-route-objectId="@entry.GetProperty("itemId").GetGuid()"
+                    <a asp-page="/Project" asp-route-id="@project" asp-route-objectId="@entry.GetProperty("itemId").GetGuid()"
                        asp-route-version="@entry.GetProperty("version").GetInt64()">@entry.GetProperty("title").GetString()</a>
                     @if (handoff.TryGetProperty("nextStep",out var step)) { <small>@T("下一步","Next step") · @step.GetString()</small> }
                     @if (handoff.TryGetProperty("pendingApproval",out var pending)) { <small>@T("待确认","Pending approval") · @pending.GetString()</small> }
                 </div></div>
             }
-            @if (count > 30) { <small>@T("仅显示最近 30 项","Showing the 30 most recent items")</small> }
+            @if (view.GetProperty("open").GetArrayLength() == 0) {
+                <small>@T("此页已无未结事项。","There are no remaining open items on this page.")</small>
+            }
+            @if (Model.OpenAfter.HasValue || next != null) {
+                <nav class="pager" aria-label="@T("未结事项翻页", "Open handoff pages")">
+                    @if (Model.OpenAfter.HasValue) {
+                        @if (previous != null) { <a href="@OpenPage(null)">@T("首页","First")</a> }
+                        <a rel="prev" href="@OpenPage(previous)">@T("上一页","Previous")</a>
+                    }
+                    @if (next != null) { <a rel="next" href="@OpenPage(next)">@T("下一页","Next")</a> }
+                </nav>
+            }
         </details>
     }
     @if (total > 0) {
@@ -49,7 +64,7 @@
             @foreach (var entry in view.GetProperty("issues").EnumerateArray()) {
                 <div class="detail-row">
                     <span class="status quiet">@Reason(entry.GetProperty("issue").GetString())</span>
-                    <a asp-page="/Project" asp-route-id="@Model.Id" asp-route-objectId="@entry.GetProperty("itemId").GetGuid()"
+                    <a asp-page="/Project" asp-route-id="@project" asp-route-objectId="@entry.GetProperty("itemId").GetGuid()"
                        asp-route-version="@entry.GetProperty("version").GetInt64()">@entry.GetProperty("title").GetString()</a>
                 </div>
             }
@@ -67,7 +82,7 @@
                 <div class="grow">@kind @if (topic.TryGetProperty("scope",out var scope)) { <span> · @scope.GetString()</span> }
                     <small>@topic.GetProperty("count").GetInt32() @T("条","entries")</small>
                 </div>
-                <a asp-page="/Project" asp-route-id="@Model.Id" asp-route-objectId="@topic.GetProperty("itemId").GetGuid()">@topic.GetProperty("title").GetString()</a>
+                <a asp-page="/Project" asp-route-id="@project" asp-route-objectId="@topic.GetProperty("itemId").GetGuid()">@topic.GetProperty("title").GetString()</a>
             </div>
         }
     </details>

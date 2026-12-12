@@ -29,7 +29,7 @@ public sealed partial class CoreStore
     }
 
     internal async Task<object> ListCollaborationAsync(ProjectAccess scope, string resource, string? query = null, Guid? itemId = null,
-        string? view = null)
+        string? view = null, long? version = null, string[]? verifyQuotes = null)
     {
         var vectors = await PrepareKnowledgeRecallAsync(scope, resource, query);
         await using var conn = await db.OpenConnectionAsync();
@@ -39,7 +39,13 @@ public sealed partial class CoreStore
             throw InvalidInput();
         if (resource == "knowledge" && (view == "brief" || !string.IsNullOrWhiteSpace(query)))
             return await FindKnowledgeAsync(conn, tx, scope.ProjectId, query?.Trim() ?? "", view == "brief", vectors);
-        if (resource == "history") CaptureObject(itemId);
+        if (resource == "history")
+        {
+            if (version is <= 0 || (verifyQuotes != null && version is null))
+                throw InvalidHistoryCheck();
+            if (verifyQuotes != null) ValidateFragments(verifyQuotes);
+            CaptureObject(itemId, version);
+        }
         await using var rows = resource switch
         {
             "knowledge" => Query(conn, tx, """
@@ -49,12 +55,102 @@ public sealed partial class CoreStore
                 ) latest
                 ORDER BY created_at DESC,item_id
                 """, scope.ProjectId),
-            "history" => Query(conn, tx, """
-                SELECT record FROM projecthub.knowledge_records WHERE project_id=$1 AND item_id=$2 ORDER BY version DESC
-                """, scope.ProjectId, itemId),
+            "history" => Query(conn, tx, RevisionByProject +
+                " AND v.item_id=$2 AND ($3::bigint IS NULL OR v.version=$3) ORDER BY v.version DESC",
+                scope.ProjectId, itemId, version),
             _ => throw new ArgumentOutOfRangeException(nameof(resource))
         };
-        return await ReadListAsync(rows);
+        if (resource != "history" || version is null) return await ReadListAsync(rows);
+        return await ReadRevisionAsync(rows, verifyQuotes);
+    }
+
+    private const string RevisionByProject = $"""
+        SELECT v.record || jsonb_build_object('isCurrent', {ActiveRevision})
+        FROM projecthub.knowledge_records v WHERE v.project_id=$1
+        """;
+
+    internal static MemoryApiError InvalidHistoryCheck() => new(400, "invalid_argument",
+        "Use the item's positive integer version and verifyQuotes as an array of 1-12 strings. " +
+        "For plain text, call verify_knowledge_quotes with the revision's commitId and quotes, one excerpt per line.");
+
+    private static void ValidateFragments(string[] quotes)
+    {
+        if (quotes.Length is < 1 or > 12 || quotes.Any(q => !ValidText(q, 128)))
+            throw new MemoryApiError(400, "invalid_argument",
+                "Supply 1-12 nonblank excerpts, each at most 128 characters. In verify_knowledge_quotes separate them with line breaks.");
+    }
+
+    // A commit identifies one immutable revision, even after a newer decision arrives.
+    // The connector's project remains part of the lookup and is checked in the same transaction.
+    internal async Task<object> VerifyKnowledgeQuotesAsync(ProjectAccess scope, Guid commitId, string text)
+    {
+        if (commitId == Guid.Empty || text is null || text.Length > 12 * (128 + 2))
+            throw new MemoryApiError(400, "invalid_argument",
+                "Copy commitId from the selected revision and provide 1-12 lines of plain text, up to 128 characters each.");
+        var lines = text.Replace("\r\n", "\n", StringComparison.Ordinal);
+        if (lines.Contains('\r')) throw new MemoryApiError(400, "invalid_argument", "Use LF or CRLF between excerpts.");
+        if (lines.EndsWith('\n')) lines = lines[..^1];
+        var quotes = lines.Split('\n');
+        ValidateFragments(quotes);
+
+        await using var conn = await db.OpenConnectionAsync();
+        await using var tx = await conn.BeginTransactionAsync();
+        await RequireReaderAsync(conn, tx, scope);
+        await using var row = Query(conn, tx, RevisionByProject + " AND v.commit_id=$2", scope.ProjectId, commitId);
+        return await ReadRevisionAsync(row, quotes);
+    }
+
+    private async Task<object> ReadRevisionAsync(NpgsqlCommand row, string[]? quotes)
+    {
+        var record = await RecordAsync(row);
+        CaptureObject(record.GetProperty("itemId").GetGuid(), record.GetProperty("version").GetInt64());
+        CaptureMatches(1);
+        return new { quoteCheck = quotes == null ? null : CheckSourceFragments(record, quotes),
+            items = new[] { record }, nextCursor = (string?)null };
+    }
+
+    // Compare against the selected record only. A literal occurrence cannot establish that a statement
+    // is approved, accurate, or current. Exclude IDs, search aliases and metadata for other revisions.
+    private object CheckSourceFragments(JsonElement record, string[] quotes)
+    {
+        var fields = new Dictionary<string, string>();
+        foreach (var key in new[] { "title", "body", "evidence" })
+            if (record.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.String)
+                fields[key] = value.GetString()!;
+        if (record.TryGetProperty("handoff", out var handoff) && handoff.ValueKind == JsonValueKind.Object)
+            foreach (var key in new[] { "nextStep", "pendingApproval" })
+                if (handoff.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.String)
+                    fields["handoff." + key] = value.GetString()!;
+
+        var checks = quotes.Select((quote, index) =>
+        {
+            var foundIn = fields.Where(pair => pair.Value.Contains(quote, StringComparison.Ordinal))
+                .Select(pair => pair.Key).ToArray();
+            var field = foundIn.FirstOrDefault();
+            return new { index, foundIn, matchedText = field == null ? null : quote,
+                context = field == null ? null : SourceContext(fields[field], quote) };
+        }).ToArray();
+        // Keep zero-based index for API clients. Line numbers start at 1 for users entering plain text.
+        var missingLines = checks.Where(c => c.foundIn.Length == 0).Select(c => c.index + 1).ToArray();
+        CaptureQuoteMatches(checks.Length - missingLines.Length, checks.Length);
+        return new { allFound = missingLines.Length == 0, missingLines,
+            guidance = missingLines.Length == 0
+                ? "Copy matchedText exactly. Quote the stated reason without adding inferred events. Check scope, negation, approval and isCurrent."
+                : "Do not use unmatched lines. Copy the corrected phrase from the record and verify it once with the same commitId. If unconfirmed, say which detail is uncertain.",
+            checks,
+            meaning = "Literal text only. A match does not authenticate a source or establish its reliability. " +
+                "missingLines starts at 1. Context shows the first occurrence in foundIn[0]. Check the complete statement." };
+    }
+
+    private static string SourceContext(string source, string quote)
+    {
+        // Include nearby conditions such as "not yet approved". Never split a surrogate pair.
+        var at = source.IndexOf(quote, StringComparison.Ordinal);
+        var start = Math.Max(0, at - 32);
+        var end = Math.Min(source.Length, at + quote.Length + 32);
+        if (start > 0 && char.IsLowSurrogate(source[start])) start--;
+        if (end < source.Length && char.IsLowSurrogate(source[end])) end++;
+        return source[start..end];
     }
 
     private async Task<object> ReadListAsync(NpgsqlCommand rows)

@@ -2,19 +2,21 @@
 
 [English](README.md)
 
+本指南适用于 Core 2.1.0。已有安装请先看[备份、升级和还原](#备份升级和还原)。
+
 ## 首次安装
 
-在持续在线的 Linux x86-64 主机上装好 Docker Engine、Docker Compose 插件和 curl 后，运行下面这一条命令安装 Core 2.0.0。精简系统还需安装 iproute2 和 util-linux。以普通账号执行时，安装器会通过 sudo 请求管理员权限。
+在持续在线的 Linux x86-64 主机上装好 Docker Engine、Docker Compose 插件和 curl 后，运行下面这一条命令安装 Core 2.1.0。精简系统还需安装 iproute2 和 util-linux。以普通账号执行时，安装器会通过 sudo 请求管理员权限。
 
 ```sh
-(installer=$(mktemp) && trap 'rm -f "$installer"' EXIT && curl -fsSL https://raw.githubusercontent.com/Yafeiml/nodikarta/main/deploy/public/install.sh -o "$installer" && sh "$installer")
+(installer=$(mktemp) && trap 'rm -f "$installer"' EXIT && curl -fsSL https://raw.githubusercontent.com/Yafeiml/nodikarta/v2.1.0/deploy/public/install.sh -o "$installer" && sh "$installer")
 ```
 
 安装器在 `/home/docker/nodicarta` 部署 Core 和 PostgreSQL 18，自动建库，分别生成应用账号和数据库管理员的密码，并把 Core 的连接串写入私有的 `.env` 文件。只有 Core 对宿主机开放端口。如果你想沿用自己的 PostgreSQL，可以直接按[复用已有 PostgreSQL](#复用已有-postgresql) 一节安装。
 
 1. 打开终端显示的**网页地址**。默认端口是 8080。如果主机上只有一个符合条件的可信局域网地址，同一网络的电脑可以直接打开它。如果显示的是 `127.0.0.1`，请在安装 Core 的主机上打开。
 2. 输入终端同时显示的**一次性安装码**，设置管理员账号和密码。安装码有效期为 30 分钟。已有管理员时，再次运行安装器会显示登录地址。
-3. 登录后点「项目 → 创建项目」，再到「连接器 → 添加连接器」。给每个智能体单独选择项目和权限，按[接入教程](../../docs/operations/CORE_REMOTE_MCP.zh-CN.md)将配置和项目指引分别复制到 Codex、Octop 或其他支持远程 MCP 的工具中。
+3. 登录后点「项目 → 创建项目」，再到「连接器 → 添加连接器」。给每个智能体单独选择项目和权限。可以[通过远程 MCP 直连](../../docs/operations/CORE_REMOTE_MCP.zh-CN.md)，也可在智能体所在的电脑上安装[轻量启动器](../../launcher/README.zh-CN.md)，按目录选择项目。
 
 项目记录与附件原件在 `data/postgres/`，网页登录密钥在 `data/keys/`。后续维护命令都在 `/home/docker/nodicarta` 目录执行。如果还未创建管理员，安装码就已过期，可以运行 `sudo docker compose restart core`，再用 `sudo docker compose logs --tail=50 core` 查看新码。
 
@@ -22,7 +24,7 @@
 
 ## 复用已有 PostgreSQL
 
-如果已有 PostgreSQL，要让新安装的 Core 使用它，先将源码中 `deploy/public/` 的内容复制到一个新的长期部署目录。以下命令在这个新目录执行。
+如果已有 PostgreSQL，要让新安装的 Core 使用它，先将 [v2.1.0 源码中 `deploy/public/`](https://github.com/Yafeiml/nodikarta/tree/v2.1.0/deploy/public) 的内容复制到一个新的长期部署目录。以下命令在这个新目录执行。
 
 1. 在已有 PostgreSQL 的管理员 `psql` 交互终端创建专用角色和数据库。`\password` 会提示输入密码，密码不会进入 SQL 命令历史。
 
@@ -67,7 +69,7 @@ docker compose -p nodicarta-restore up -d --no-build
 
 在演练主机上打开 `http://127.0.0.1:18080/`，登录并检查项目、知识历史和一份附件原件。备份时已有连接器的项目还应核对连接器的授权范围。
 
-**升级到 2.0.0**。先完成备份与恢复演练，记录原镜像摘要。已有安装会沿用原来的镜像设置。将部署目录 `.env` 中的 `NODICARTA_CORE_IMAGE` 改为 `ghcr.io/yafeiml/nodikarta-core:2.0.0`，然后执行以下命令。
+**升级到 2.1.0**。先完成备份与恢复演练，记录原镜像摘要。已有安装会沿用原来的镜像设置。将部署目录 `.env` 中的 `NODICARTA_CORE_IMAGE` 改为 `ghcr.io/yafeiml/nodikarta-core:2.1.0`，然后执行以下命令。
 
 ```sh
 sudo docker compose pull core

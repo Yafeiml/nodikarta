@@ -2,19 +2,21 @@
 
 [简体中文](README.zh-CN.md)
 
+This guide covers Core 2.1.0. To update an existing installation, go to [Backup, upgrade and restore](#backup-upgrade-and-restore).
+
 ## First installation
 
-On an always-on Linux x86-64 host with Docker Engine, the Docker Compose plugin and curl installed, run the following command to install Core 2.0.0. Minimal distributions also need iproute2 and util-linux. The installer requests sudo access when you run it as a regular user.
+On an always-on Linux x86-64 host with Docker Engine, the Docker Compose plugin and curl installed, run the following command to install Core 2.1.0. Minimal distributions also need iproute2 and util-linux. The installer requests sudo access when you run it as a regular user.
 
 ```sh
-(installer=$(mktemp) && trap 'rm -f "$installer"' EXIT && curl -fsSL https://raw.githubusercontent.com/Yafeiml/nodikarta/main/deploy/public/install.sh -o "$installer" && sh "$installer")
+(installer=$(mktemp) && trap 'rm -f "$installer"' EXIT && curl -fsSL https://raw.githubusercontent.com/Yafeiml/nodikarta/v2.1.0/deploy/public/install.sh -o "$installer" && sh "$installer")
 ```
 
 The installer starts Core and PostgreSQL 18 under `/home/docker/nodicarta`. It creates the database, generates separate passwords for the application and database administrator, and writes Core's connection string to the private `.env` file. Only Core publishes a host port. If you want to supply your own PostgreSQL, follow [Use an existing database](#use-an-existing-database) before running the installer.
 
 1. Open the **web address** printed in the terminal. The installer uses port 8080 by default. If it finds one trusted LAN address, you can open that address from a device on the same network. If it prints `127.0.0.1`, open the page on the installation host.
 2. Enter the **one-time setup code** printed alongside the address and choose your administrator name and password. The code lasts 30 minutes. Once the administrator exists, subsequent runs show the address for sign-in.
-3. Choose **Projects → Create project**, then **Connectors → Add connector**. Choose a project and permission for each agent separately. Follow the [connection guide](../../docs/operations/CORE_REMOTE_MCP.md) to copy the configuration and project instructions into Codex, Octop or another remote MCP host.
+3. Choose **Projects → Create project**, then **Connectors → Add connector**. Choose a project and permission for each agent separately. [Connect directly over remote MCP](../../docs/operations/CORE_REMOTE_MCP.md) or install the [optional launcher](../../launcher/README.md) on an agent's computer to select a project by folder.
 
 Project records and attachments live in `data/postgres/`, and web authentication keys live in `data/keys/`. Run the maintenance commands below from `/home/docker/nodicarta`. If the setup code expires before you create the administrator, run `sudo docker compose restart core` and read the new code with `sudo docker compose logs --tail=50 core`.
 
@@ -22,7 +24,7 @@ If port 8080 is busy on first installation, replace the final `sh "$installer"` 
 
 ## Use an existing database
 
-For a new Core backed by a PostgreSQL server you already operate, copy the contents of this source directory (`deploy/public/`) into a fresh permanent deployment directory. Run the commands below from that copy.
+For a new Core backed by a PostgreSQL server you already operate, copy the contents of [`deploy/public/` from v2.1.0](https://github.com/Yafeiml/nodikarta/tree/v2.1.0/deploy/public) into a fresh permanent deployment directory. Run the commands below from that copy.
 
 1. In PostgreSQL, create a dedicated login and database owned by that login. The following example runs in an administrator's interactive `psql` shell. `\password` prompts without putting the secret in SQL history.
 
@@ -67,7 +69,7 @@ docker compose -p nodicarta-restore up -d --no-build
 
 On the restore host, open `http://127.0.0.1:18080/`. Sign in and verify a project, its revision history and an original attachment. Check the permissions for any connectors that existed at backup time.
 
-**Upgrading to 2.0.0**. Complete the backup and restore drill and record the current image digest. Existing installations retain their configured image. In the deployment's `.env`, set `NODICARTA_CORE_IMAGE` to `ghcr.io/yafeiml/nodikarta-core:2.0.0`, then run these commands.
+**Upgrading to 2.1.0**. Complete the backup and restore drill and record the current image digest. Existing installations retain their configured image. In the deployment's `.env`, set `NODICARTA_CORE_IMAGE` to `ghcr.io/yafeiml/nodikarta-core:2.1.0`, then run these commands.
 
 ```sh
 sudo docker compose pull core

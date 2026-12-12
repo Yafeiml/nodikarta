@@ -181,9 +181,57 @@ dialog p,.dialog-head+.field { margin:10px 0; }
 .connectors .meta { margin:0; }
 .connectors .meta code { min-width:0; }
 .connectors .meta button { flex-shrink:0; }
+.connector-actions { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:6px; }
+.connectors .page-head { flex-wrap:wrap; }
+#official-skill { width:540px; }
+#official-skill h3 { margin:20px 0 8px; }
+#official-skill p { line-height:1.55; }
+#official-skill textarea { width:100%; resize:vertical; }
+.skill-directory { min-width:0; overflow-wrap:anywhere; }
+.skill-directory .connector-field { margin-bottom:0; }
+.skill-download { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin:14px 0; }
+.skill-download code { font-size:12px; color:var(--muted); }
+.skill-examples { margin:0; }
+.skill-examples dt { color:var(--muted); font-size:13px; font-weight:600; }
+.skill-examples dd { margin:2px 0 8px; }
+.connector-observations { padding:8px 22px 22px; overflow-wrap:anywhere; }
+.connector-observations h3 { margin:12px 0 2px; font-size:14px; }
+.connector-observations p { margin:14px 0; }
+.connector-observations textarea { display:block; width:100%; }
+.connector-receipt { margin:6px 0; }
+.connector-receipt a { margin-inline-start:6px; }
 .connector-list tr:target td { background:var(--tint); }
-#connector-config { width:550px; overflow-wrap:anywhere; }
-#connector-config textarea { display:block; margin-bottom:4px; resize:vertical; }
+#connector-config { width:608px; max-width:94vw; max-height:92dvh; overflow-wrap:anywhere; }
+#connector-config textarea { display:block; width:100%; margin:6px 0 4px; resize:vertical; }
+#connector-config .dialog-head { align-items:flex-start; }
+#connector-config .dialog-head .muted { font-size:13px; }
+#connector-config .dialog-actions { justify-content:space-between; flex-wrap:wrap; margin-top:10px; }
+#connector-config .dialog-actions a { margin-inline-start:auto; }
+#connector-config small { font-weight:400; color:var(--muted); }
+#connector-token { padding:8px 10px; display:block; }
+.agent-setup { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:4px 14px; align-items:center;
+    background:var(--tint); padding:12px 14px; border-radius:9px; }
+.agent-setup h3 { font-size:16px; margin:0; }
+.agent-setup p { color:var(--muted); font-size:13px; margin:3px 0 0; }
+.agent-setup .config-preview { grid-column:1/-1; }
+.config-preview summary { color:var(--brand); cursor:pointer; font-size:13px; }
+.config-preview summary:focus-visible { outline:2px solid #4b9dcd; outline-offset:2px; }
+.client-config { margin:16px 0 12px; padding-top:12px; border-top:1px solid var(--line); }
+.client-config h3 { font-size:16px; margin:0; }
+.client-config h3 small { margin-left:6px; }
+.config-line { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:8px 0; font-size:14px; }
+.config-line + .config-line { border-top:1px solid var(--line); }
+.config-line:last-of-type { padding-bottom:1px; }
+.config-line code { display:block; color:var(--muted); }
+.config-line button { flex:none; }
+.client-config .config-preview + small { display:block; margin-top:6px; }
+.project-guide { border-block:1px solid var(--line); padding-block:10px; }
+.project-guide summary { font-size:14px; font-weight:560; }
+@media (max-width:520px) {
+  .agent-setup { grid-template-columns:minmax(0,1fr); gap:8px; }
+  .agent-setup .config-preview { grid-row:2; }
+  .config-line button { font-size:13px; }
+}
 #connector-config .close { flex-shrink:0; }
 .auth-card { background:white; width:min(440px,calc(100% - 36px)); margin:clamp(36px,10vh,120px) auto; border:1px solid var(--line); border-radius:14px; padding:28px; }
 .auth-card h1 { font-size:26px; margin-bottom:16px; }
@@ -218,4 +266,3 @@ dialog p,.dialog-head+.field { margin:10px 0; }
   .facts { grid-template-columns:82px minmax(0,1fr); }
   dialog { padding:18px; } .actions .button-link { margin-left:3px; } .text-count { font-size:11px; }
 }
-

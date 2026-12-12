@@ -18,6 +18,7 @@ public static class AdminUi
         "current" => WebText.T("现行决定", "Current decision"), "historical" => WebText.T("历史依据", "Historical evidence"), "superseded" => WebText.T("已被取代", "Superseded"), "lastObserved" => WebText.T("最后实测", "Last observation"), _ => WebText.T("未分类", "Unclassified") };
     public static string Role(string value) => value switch { "deliverable" => WebText.T("交付件", "Deliverable"), "used" => WebText.T("采用素材", "Adopted asset"), "evidence" => WebText.T("证据", "Evidence"), _ => value };
     public static string Action(string value) => value switch {
+        "connector.discover" => WebText.T("发现 MCP 工具","Discover MCP tools"), "memory.request" => WebText.T("记忆请求","Memory request"),
         "connector.lookup" => WebText.T("读取连接器授权","Read connector access"),
         "connector.created" => WebText.T("添加连接器","Add connector"), "connector.revoked" => WebText.T("撤销连接器","Revoke connector"),
         "memory.check" => WebText.T("记忆检查","Check memory"), "memory.receipt" => WebText.T("查询回执","Read receipt"),
@@ -26,12 +27,27 @@ public static class AdminUi
         "memory.review" => WebText.T("后台整理","Review source"), "memory.overview" => WebText.T("项目知识概览","Memory overview"),
         "knowledge.commit" => WebText.T("提交知识","Submit knowledge"), "asset.publish" => WebText.T("发布附件","Publish attachment"), "feedback.submit" => WebText.T("提交反馈","Submit feedback"),
         "project.created" => WebText.T("创建项目","Create project"), "project.snapshot" => WebText.T("读取项目快照","Read project snapshot"),
+        QuoteMatchCounts.Action => WebText.T("核对原文片段","Check source excerpts"),
         "knowledge.search" => WebText.T("检索知识","Search knowledge"), "knowledge.history" => WebText.T("查阅知识历史","Read knowledge history"), "asset.download" => WebText.T("返回附件原件","Download original attachment"),
         "asset.get" => WebText.T("查看附件","View attachment"), "asset.search" => WebText.T("查询附件","Search attachments"), "asset.decisions" => WebText.T("追溯附件引用","Trace attachment references"),
         "knowledge.snapshot" => WebText.T("读取项目知识","Read project knowledge"),
         "owner.created" => WebText.T("创建管理员","Create administrator"), "owner.password_reset" => WebText.T("重置管理员密码","Reset administrator password"),
         "owner.password_changed" => WebText.T("修改管理员密码","Change administrator password"),
         _ => value };
+    public static (string Text, string Style) QuoteResult(string result, string? detail)
+    {
+        if (result == "invalid_argument")
+            return (WebText.T("参数无效，未执行核对", "Check skipped due to invalid arguments"), "bad");
+        if (result != "success")
+            return (WebText.T("核对未完成", "Check incomplete") + " · " + Reason(result), "bad");
+        if (QuoteMatchCounts.FromDetail(detail) is not {} count)
+            return (WebText.T("核对结果未采集", "Check result unavailable"), "quiet");
+        var label = count.Matched == count.Total ? WebText.T("原文全命中", "All excerpts matched")
+            : count.Matched == 0 ? WebText.T("原文均未命中", "No excerpts matched")
+            : WebText.T("原文部分命中", "Some excerpts matched");
+        return ($"{label} · {count.Matched}/{count.Total}", count.Matched == count.Total ? "good" : "quiet");
+    }
+
     public static string Reason(string code) => code switch {
         "forbidden" => WebText.T("权限不足","Permission denied"), "unauthenticated" => WebText.T("身份认证失败","Authentication failed"), "not_found" => WebText.T("资源不可用","Resource unavailable"), "version_conflict" => WebText.T("版本冲突","Version conflict"),
         "invalid_request" or "invalid_input" or "invalid_argument" => WebText.T("请求无效","Invalid request"), "request_conflict" or "idempotency_conflict" => WebText.T("请求冲突","Request conflict"), "rate_limited" => WebText.T("请求过于频繁","Too many requests"),
@@ -55,3 +71,5 @@ public sealed record ActivityPanel(IReadOnlyList<AdminActivity> Rows, ActivityCo
 
 public sealed record ActivityFilter(string Key, string Label, string All, string[] Options, string[] Selected,
     Func<string,string> Display, StringComparer Comparer);
+
+public sealed record ConnectorReceiptView(Guid ProjectId, ConnectorReceipt Receipt);

@@ -1,20 +1,95 @@
-# Share project decisions between Codex and Octop
+# Share project memory over MCP
 
 [简体中文](CORE_REMOTE_MCP.zh-CN.md) · [Deployment guide](../../deploy/public/README.md)
 
-Codex and Octop can access the same project directly through Nodicarta Core 2.0.0 over MCP. The project source can stay on the development machine. If you're upgrading, [back up the database, sign-in keys and deployment configuration](../../deploy/public/README.md#backup-upgrade-and-restore) first. Restoring an older release requires its matching database backup.
+Choose the connection that fits how the agent works. Both methods use a separate Core connector for each project grant. An agent can pick up the work without a copy of the project source.
+
+- **One project or a hosted agent.** [Connect directly](#connect-two-agents) with Streamable HTTP and the `Authorization` header. This works with Core 2.0.0 and 2.1.0. Changing folders does not change a direct connection's project.
+- **Several local project folders.** [Bind folders with the launcher](#bind-local-project-folders). Your client starts one stdio command for all projects. Avoid enabling direct project connections globally alongside it. They would still be available outside the bound folders.
+
+If you're upgrading, [back up the database, sign-in keys and deployment configuration](../../deploy/public/README.md#backup-upgrade-and-restore) first. Restoring an older release requires its matching database backup.
+
+## Bind local project folders
+
+1. In Core, open **Connectors → Add connector**. Select the project and permission, generate the configuration and keep the dialog open until you have entered the token. Create a separate connector for each agent and project.
+2. On the agent's computer, use PowerShell 7 or a Unix shell with Node.js 22 or later. Install the [lightweight launcher](../../launcher/README.md) and its bundled Skill.
+
+   ```sh
+   npm install -g https://github.com/Yafeiml/nodikarta/releases/download/v2.1.0/nodicarta-2.1.0.tgz && nodicarta setup
+   ```
+
+3. Add the printed stdio configuration for `nodicarta mcp` to the client once. Run `nodicarta login https://your-core.example` with your Core HTTPS address. HTTP is allowed only on loopback for local testing. Paste only the token at the hidden prompt. Repeat login for each additional project grant. Keep tokens out of shell commands, project files and chat.
+4. In the project root, run `nodicarta bind` if you have one login. Otherwise run `nodicarta projects` and use `nodicarta bind <project-id>` with the desired ID. For identical project IDs on different servers, use the login ID. Check `nodicarta status`, open that folder in the client and reconnect MCP. In a new conversation, call `list_projects` to check the actual project and permission.
+5. To remove a binding, run `nodicarta unbind` at the bound root. To revoke the token, use **Connectors** in Core. After upgrading the launcher, run `nodicarta skill update` to apply the bundled Skill.
+
+The launcher uses the single workspace root reported by the client, or the process working directory if the client does not support MCP Roots. An unbound directory or multiple reported roots prevent access to project tools. If the client always starts in a fixed directory and provides no workspace root, use a project-scoped direct connection. Never bind a shared parent folder to cover unrelated projects.
 
 ## Connect two agents
 
-1. Create or open a project. Under **Connectors → Add connector**, issue a read/write connector to Codex and a separate read-only connector to Octop for the same project. Each token grants access to one project. Copy the configuration and instructions for each connector before closing the dialog.
-2. Check that the generated URL reaches Core from both hosts. The endpoint is `/mcp` over Streamable HTTP. Use HTTPS for remote connections. If the displayed host is incorrect, set `NODICARTA_PUBLIC_URL` in the Compose deployment's `.env` to the HTTPS origin, then run `sudo docker compose up -d --no-build core`. This variable maps to `ProjectHub__PublicUrl` in the container.
-3. **Codex**. Merge the generated TOML into the client configuration. Set the named environment variable to the token in the environment that starts Codex. Add the separate, token-free project instructions to the workspace's `AGENTS.md`. Start a new chat. Allow the appropriate tool calls under your host's approval policy. Limit each workspace to its intended connectors.
-4. **Octop**. Complete onboarding first. Merge the generated JSON under **Connectors → Custom connectors → JSON**, preserving existing entries. This configuration contains a secret. Keep it out of chats, public repositories and shared workspaces. The connector starts private and disabled by default. Select it for the intended agent, add the generated instructions to that agent's rules and start a fresh conversation. For a private recall test, disable unrelated web searches.
-5. The token appears only on creation. Core stores a digest. If you lose it, revoke the connector and issue another. Existing entries, originals and activity history remain available. A read/write grant permits direct commits as well as proposals.
+1. Create or open a project. Under **Connectors → Add connector**, grant read/write access to the agent that records decisions. Create a separate read-only connector for the agent that looks them up. Each token grants access to one project and can be revoked independently.
+2. Select **Generate configuration**. Check that the agent's host can reach the displayed URL. Use HTTPS for remote connections and keep the `/mcp` path. If the host is incorrect, set `NODICARTA_PUBLIC_URL` in the Compose deployment's `.env` to the HTTPS origin, then run `sudo docker compose up -d --no-build core`. This variable maps to `ProjectHub__PublicUrl` in the container.
+3. Add a Streamable HTTP server in the client and enter its URL. For a custom header, use `Authorization` as the name and `Bearer <token>` as the value. If the client provides a dedicated bearer token field, enter just the token. In Core 2.1.0, you can also [ask an agent to set up the connection or copy a configuration](#connect-an-mcp-client).
+4. Add the token-free project instructions to the workspace or agent rules. Enable the connector for its intended agent, preserve existing settings and limit each project to its own connectors. Restart the client if needed. In a fresh conversation, call `list_projects` and check that `projectId` and `accessMode` match the grant. Stop if either differs.
+5. The token appears only on creation. Core stores a digest. Save the token in your client's secret settings before closing the dialog. If it is lost or exposed, revoke the connector and create another. Existing knowledge, originals and activity history remain available. Both proposals and direct commits of confirmed decisions require read/write access.
+
+## Setup and handoff checks in Core 2.1.0
+
+### Connect an MCP client
+
+After generating a configuration, choose one method your client supports.
+
+- **Agent setup**. If your agent can edit the client configuration, select **Copy setup prompt** and send it the prompt. The prompt contains no token. Enter the token separately in the client's secret settings or the environment variable named in the prompt. You can copy the prompt again from the active connector's details.
+- **Manual setup**. Use **Copy URL** for the Streamable HTTP server and **Copy header value** for `Authorization`. The copied value already includes the `Bearer ` prefix.
+- **JSON import**. If your client supports `mcpServers` with `"type": "http"`, select **Copy JSON config** and merge the new entry into the client's private configuration. For other formats, use manual setup.
+
+Both the header value and the copied JSON contain the token. Keep them out of chat, project rules and source control.
+
+### Check the handoff history
+
+1. Under **Connectors → Details**, compare tool discovery, the last successful project read and the last write attempt. Discovery only lists tools. A read-only client has no expected writes. Copy the updated instructions here without retrieving the secret. Start a new conversation after installing the instructions.
+2. Filter **Activity log** by connector. Follow the request to its receipt and knowledge version. Only `saved` confirms storage. Review proposals before accepting them. If the response was lost, use the original request ID to look up the receipt. Missing requests and gaps in activity collection leave the host's actions unknown.
+3. Browse open items in **Memory checks**. Call `get_memory_overview` without arguments, then pass each `openNextCursor` as `openAfter` until no cursor remains. Each page contains up to 30 items. `openCount` covers all open items. Refresh from the start to see new changes.
+4. To reproduce an earlier deliverable, find its decision with `get_asset_decisions` and read the pinned revision with `get_knowledge_history`. Passing only `itemId` still retrieves all revisions. For current work check `isCurrent`, `validity.currentDecision` and the scope.
+
+### Check exact wording
+
+For names, places, quantities and codes, prefer `verify_knowledge_quotes`. Copy the selected revision’s `commitId` from the snapshot or history. Pass only that ID and `quotes`, a single string with one excerpt per line. Replace both example values with project data.
+
+```json
+{
+  "commitId": "11111111-1111-4111-8111-111111111111",
+  "quotes": "Only 12 kits approved for testing\nSouth Pier"
+}
+```
+
+Core checks 1–12 nonblank excerpts of up to 128 UTF-16 code units each. It matches case and spacing exactly within the title, body, evidence, next step and pending approval. The result includes the full revision. In `quoteCheck.checks`, copy `matchedText` verbatim and check `foundIn` for the source fields. Read the surrounding conditions and negations before inferring approval. `quoteCheck.missingLines` counts from 1. Retry only the corrected lines once against the same `commitId`. Omit any still unverified detail and explain the gap.
+
+If the tool is unavailable or fails, call `get_knowledge_history` with `itemId` alone and compare the selected revision manually. If that tool accepts `version` and `verifyQuotes`, you can also supply a positive revision number and a string array such as `["12 kits", "South Pier"]`.
+
+Under **Activity log → Check source excerpts**, `1/2` means one of two excerpts matched in a single revision. The log records counts without the submitted text. **Connectors → Details** shows the latest check. Even a full match leaves the final answer and approval scope to be checked separately.
+
+## Install the official Agent Skill
+
+The [Nodicarta Skill](../../skills/nodicarta/SKILL.md) helps agents check evidence, pick up work and save confirmed changes. Set up a separate MCP connector for each agent first. Installing the Skill preserves the connector's project and access level. If the same skill is already installed, keep it intact and compare versions before updating.
+
+If you ran `nodicarta setup`, the launcher installs the Skill by default. Skip a second installation. To install separately in Core 2.1.0, go to **Connectors → Official Skill**. Use **Copy setup prompt** in this dialog to ask an agent to install the Skill. This prompt only installs the Skill. For a direct MCP connection, use the prompt in the connector dialog. You can also install the Skill manually.
+
+- **Directory URL**. If the client supports URL import, paste `https://github.com/Yafeiml/nodikarta/tree/main/skills/nodicarta`.
+- **Local ZIP**. Download `nodicarta-skill.zip` from **Official Skill** and use your client's local import option. If you package the Skill yourself, use `nodicarta/` as the archive's top-level directory.
+- **Source or command line**. Copy the entire `skills/nodicarta/` directory into the client's project skill directory, keeping `SKILL.md` and `references/`. Alternatively, run `npx skills add Yafeiml/nodikarta --skill nodicarta` from the project directory and select a compatible client and project scope. [skills CLI reference](https://github.com/vercel-labs/skills/blob/main/docs/commands.md)
+
+For a direct connection in 2.1.0, open **Official Skill** from the connector's details and add its short instructions to the agent's project rules. Use the full project instructions with 2.0.0 or when working without the Skill. If you use the launcher, refer to the stdio server by the name configured in your client. Automatic loading depends on the host and task. Try these prompts in a new conversation and check Core's activity log for the resulting calls.
+
+| Task | Example prompt |
+| --- | --- |
+| Check evidence | Use Nodicarta to check which logo revision we chose for the final artwork, why we chose it and whether the original is available. |
+| Hand off a change | We approved the second draft for a proof. Publication still needs my approval. Use Nodicarta to write two lines for the colleague taking over. |
+
+Read-only connectors can look up evidence. Saving confirmed changes and submitting proposals for review require read/write access. Report a save only when the receipt shows `outcome=saved`.
 
 ## Check the handoff
 
-In a disposable project, give Codex a changed decision and ask for a two-line handoff. Ask Octop a differently worded question in an empty session. Keep the answer out of the question. Check the choice, reasoning, source and remaining approvals.
+In a disposable project, give the read/write agent a confirmed change and ask only for a two-line handoff. Start a new conversation with the read-only agent and ask a differently worded question. Keep the answer out of the question. Check the choice, reasoning, source and remaining approvals.
 
 - **Project → Activity log** shows which connector wrote and which read. Filter by source and client. Tool discovery and reads alone do not prove a write.
 - **Project → Memory checks** shows receipts, proposed changes, open work, diagnostics and recent model jobs. Only `saved` confirms shared knowledge. Use `get_memory_receipt` with the original request or job ID from the same connector. After a lost response, retry with identical input and the same ID. Omitting `requestId` on a commit derives a stable request key from the submitted change. Use a fresh ID for corrected input.
@@ -28,15 +103,15 @@ Core can only report calls it receives. A host may ignore instructions, block a 
 
 **Why does the web console open, but the agent cannot reach the project?**
 
-Check the URL from the agent's host. For Octop in Docker, `127.0.0.1` points to the Octop container. Use the Core address reachable from the container and keep the `/mcp` path. Copy the full generated configuration, including its authentication settings. A web login only grants access to the console.
+Check the URL from the agent's host. If the client runs in Docker, `127.0.0.1` points to the client container. Use the Core address reachable from the container and keep the `/mcp` path. Copy the full generated configuration, including its authentication settings. A web login only grants access to the console.
 
 **Why did an agent answer without saving the change?**
 
 Check **Activity log** for a call from the expected connector. If no call arrived, verify that the agent selected the connector, loaded the project instructions and had permission to use the tools. Open a new conversation after changing the configuration. If only reads arrived, check that the author has read/write access. If a proposal is waiting, review it under **Memory checks**.
 
-**Can I connect a different tool?**
+**How do I verify project access?**
 
-Use an MCP host that supports Streamable HTTP and the `Authorization: Bearer <token>` header. Create a separate connector and keep its secret in the host's credential settings. Use `list_projects` to verify the project and permission, then call `get_project_snapshot` with the actual question.
+Use `list_projects` to verify the project and permission, then call `get_project_snapshot` with the actual question. Under **Project → Activity log**, check that the intended connector read the project.
 
 ## Optional model services
 

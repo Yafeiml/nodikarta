@@ -51,15 +51,22 @@
       else {
         const field=document.createElement("textarea"); field.value=value; field.className="copy-buffer";
         (dialog ?? document.body).append(field); field.select();
-        const ok=document.execCommand("copy"); field.remove(); button.focus();
-        if (!ok) throw new Error();
+        try { if (!document.execCommand("copy")) throw new Error(); }
+        finally { field.remove(); button.focus(); }
       }
       const original=button.textContent; button.textContent=t("已复制", "Copied");
       setTimeout(()=>button.textContent=original,1600);
     } catch {
-      if (source?.select) {source.focus(); source.select();}
+      if (source?.select) {
+        const preview=source.closest("details");
+        if (preview) preview.open=true;
+        source.focus(); source.select();
+      }
       else if (source) { const range=document.createRange(); range.selectNodeContents(source); const selection=window.getSelection(); selection.removeAllRanges(); selection.addRange(range); }
-      else if (button.dataset.copyText) {
+      else if (button.hasAttribute("data-authorization")) {
+        message(dialog,t("请手动输入 Bearer 和一个空格，再粘贴访问令牌。","Enter Bearer followed by a space and paste your access token."),"copy-status");
+        return;
+      } else if (button.dataset.copyText) {
         const field=document.createElement("textarea"); field.readOnly=true; field.value=value; field.setAttribute("aria-label",t("诊断摘要", "Diagnostic summary"));
         button.after(field); field.focus(); field.select();
       }

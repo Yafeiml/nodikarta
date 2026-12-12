@@ -11,6 +11,10 @@
         }
         <small>@T("读取与失败明细保留 30 天 · 来源 IP 保留 7 天","Read and failure details retained for 30 days · Source IP retained for 7 days")</small>
     </div>
+    @if (m.FilterConnectors.FirstOrDefault(c => c.Id == m.ConnectorId) is {} selected)
+    {
+        <div class="panel-foot"><a asp-page="/Connectors" asp-route-projectId="@m.ProjectId" asp-route-connectorId="@selected.Id" asp-fragment="connector-handoff">@selected.Name · @T("查看交接与回执", "View handoff and receipts")</a></div>
+    }
     <form method="get" class="filter-bar">
         @if(m.ProjectId.HasValue){<input type="hidden" name="tab" value="activity">}
         @if(security){<input type="hidden" name="view" value="security">}else{
@@ -57,21 +61,22 @@
         {
             var success=e.Result=="success";
             var tab=e.Action.StartsWith("knowledge.")?"knowledge":e.Action.StartsWith("asset.")?"assets":null;
-            var read=e.Action.Contains("search")||e.Action.Contains("history")||e.Action.Contains("download")||e.Action.EndsWith(".get")||e.Action.EndsWith(".list")||e.Action.EndsWith(".snapshot");
+            var verify=e.Action==QuoteMatchCounts.Action;
+            var read=verify||e.Action.Contains("search")||e.Action.Contains("history")||e.Action.Contains("download")||e.Action.EndsWith(".get")||e.Action.EndsWith(".list")||e.Action.EndsWith(".snapshot");
             var report=AdminUi.ClientName(e.Client??(e.Entry=="admin"?"Core 后台":e.OccurredAt<m.Coverage.StartedAt?"未采集":"未上报"));
-            var resultText=success?(e.MatchCount is int count?string.Format(T("{0} 条命中",count==1?"{0} match":"{0} matches"),count):T("成功","Success")):$"{T("失败","Failed")} · {AdminUi.Reason(e.Result)}";
+            var (resultText,resultStyle) = verify ? AdminUi.QuoteResult(e.Result,e.Detail) : (success?(e.MatchCount is int count?string.Format(T("{0} 条命中",count==1?"{0} match":"{0} matches"),count):T("成功","Success")):$"{T("失败","Failed")} · {AdminUi.Reason(e.Result)}",success?"good":"bad");
             var summary=$"{e.OccurredAt:u} · {AdminUi.Action(e.Action)} ({e.Action}) · {resultText} · {e.ConnectorLabel??e.HistoricalLabel??e.ActorLabel??T("未知来源","Unknown source")} · {report} · {T("对象","Object")} {e.ObjectId?.ToString()??"—"} v{e.ObjectVersion?.ToString()??"—"} · {T("请求","Request")} {e.RequestId?.ToString()??e.TraceId??"—"}";
-            <tr data-activity-id="@e.Id" data-group="@(read ? System.Text.Json.JsonSerializer.Serialize(new {e.Action,e.Result,e.HistoricalSourceId,e.ConnectorId,e.ActorId,e.ProjectId,e.Client,e.ClientVersion,e.Entry,e.Ip,e.ObjectId,e.ObjectVersion,e.MatchCount,e.IsReplay}) : null)" data-timestamp="@e.OccurredAt.ToUnixTimeMilliseconds()">
+            <tr data-activity-id="@e.Id" data-group="@(read ? System.Text.Json.JsonSerializer.Serialize(new {e.Action,e.Result,e.HistoricalSourceId,e.ConnectorId,e.ActorId,e.ProjectId,e.Client,e.ClientVersion,e.Entry,e.Ip,e.ObjectId,e.ObjectVersion,e.MatchCount,e.IsReplay,quoteCounts=verify?QuoteMatchCounts.FromDetail(e.Detail)?.AuditDetail:null}) : null)" data-timestamp="@e.OccurredAt.ToUnixTimeMilliseconds()">
                 <td><partial name="_Time" model="e.OccurredAt"/></td><td>
                     @if(e.HistoricalSourceId is Guid dev){<span>@(e.HistoricalLabel??AdminUi.Short(dev))</span>@if(e.ReplacedBySourceId.HasValue){<small>@T("现已被接替","Replaced")</small>}}
                     else if (e.ConnectorId is Guid connector)
                     {
-                        <a asp-page="/Connectors" asp-fragment="@("connector-" + connector)">@(e.ConnectorLabel??AdminUi.Short(connector))</a>
+                        <a asp-page="/Connectors" asp-route-projectId="@e.ProjectId" asp-route-connectorId="@connector" asp-fragment="connector-handoff">@(e.ConnectorLabel??AdminUi.Short(connector))</a>
                         <small>@T("连接器","Connector") @e.ActorLabel</small>
                     }
                     else {<span>@(e.ActorLabel??T("未识别","Unknown"))</span>}
                     @if(e.HistoricalSourceId.HasValue && e.ActorId.HasValue && e.ActorId!=e.HistoricalSourceId){<small>@e.ActorLabel</small>}
-                </td><td>@report</td><td><strong>@AdminUi.Action(e.Action)</strong><small class="mobile-only"><partial name="_Time" model="e.OccurredAt"/></small>@if(e.IsReplay){<small>@T("离线续传","Offline sync")</small>}</td><td><span class="status @(success?"good":"bad")">@resultText</span></td>
+                </td><td>@report</td><td><strong>@AdminUi.Action(e.Action)</strong><small class="mobile-only"><partial name="_Time" model="e.OccurredAt"/></small>@if(e.IsReplay){<small>@T("离线续传","Offline sync")</small>}</td><td><span class="status @resultStyle">@resultText</span></td>
                 <td class="actions"><button type="button" class="text-button" data-disclose="activity-@e.Id" aria-controls="activity-@e.Id" aria-expanded="false">@T("查看","View")</button></td>
             </tr>
             <tr id="activity-@e.Id" class="activity-detail" hidden><td colspan="6"><dl class="facts">
@@ -83,13 +88,16 @@
                 @if(e.HistoricalSourceId is Guid previous){<dt>@T("历史来源","Historical source")</dt><dd>@e.HistoricalLabel · <code>@previous</code></dd>}
                 @if (e.ConnectorId.HasValue){<dt>@T("连接器","Connector")</dt><dd>@e.ConnectorLabel · <code>@e.ConnectorId</code></dd>}
                 @if(e.ActorLabel is not null){<dt>@T("操作者","Actor")</dt><dd>@e.ActorLabel</dd>}
-                @if(e.ObjectId is Guid obj){<dt>@T("对象","Object")</dt><dd>@if(tab is not null && e.ProjectId is Guid projectId){<a asp-page="/Project" asp-route-id="@projectId" asp-route-tab="@tab" asp-route-objectId="@obj" asp-route-version="@e.ObjectVersion">@obj @if(e.ObjectVersion.HasValue){<span> · v@(e.ObjectVersion)</span>}</a>}else{<code>@obj</code>}</dd>}
+                @if(e.ObjectId is Guid obj){<dt>@T("对象","Object")</dt><dd>@if(success && e.MatchCount != 0 && tab is not null && e.ProjectId is Guid projectId){<a asp-page="/Project" asp-route-id="@projectId" asp-route-tab="@tab" asp-route-objectId="@obj" asp-route-version="@e.ObjectVersion">@obj @if(e.ObjectVersion.HasValue){<span> · v@(e.ObjectVersion)</span>}</a>}else{<code>@obj</code>}</dd>}
                 @if(e.OriginAt is DateTimeOffset origin){<dt>@T("本机发起","Origin time")</dt><dd><partial name="_Time" model="origin"/></dd>}
                 <dt>@T("Core 收到","Received by Core")</dt><dd><partial name="_Time" model="e.OccurredAt"/></dd><dt>@T("请求 / 关联 ID","Request / trace ID")</dt><dd><code>@(e.RequestId?.ToString()??e.TraceId??T("未采集","Not collected"))</code></dd>
                 @if(!success){<dt>@T("结果代码","Result code")</dt><dd><code>@e.Result</code></dd>}
-                @if(!string.IsNullOrWhiteSpace(e.Detail)){<dt>@T("说明","Details")</dt><dd>@e.Detail.Replace("readOnly",T("只读","Read only")).Replace("readWrite",T("读写","Read and write")).Replace("none",T("无权限","No access"))</dd>}
+                @if(!verify && !string.IsNullOrWhiteSpace(e.Detail)){<dt>@T("说明","Details")</dt><dd>@e.Detail.Replace("readOnly",T("只读","Read only")).Replace("readWrite",T("读写","Read and write")).Replace("none",T("无权限","No access"))</dd>}
             </dl><div class="detail-links"><button class="secondary" type="button" data-copy-text="@summary">@T("复制诊断摘要","Copy diagnostics")</button>
-                @if(e.ConnectorId.HasValue && !success){<a asp-page="/Connectors" asp-fragment="@("connector-" + e.ConnectorId)">@T("查看连接器","View connector")</a>}
+                @if (success && e.ConnectorId.HasValue && e.RequestId.HasValue && e.Action is ("knowledge.commit" or "memory.propose" or "memory.confirm" or "memory.reject" or "memory.check" or "memory.review")) {
+                    <a asp-page="/Connectors" asp-route-projectId="@e.ProjectId" asp-route-connectorId="@e.ConnectorId" asp-route-receiptId="@e.RequestId" asp-fragment="selected-receipt">@T("核对请求回执", "Check request receipt")</a>
+                }
+                @if(e.ConnectorId.HasValue && !success){<a asp-page="/Connectors" asp-route-projectId="@e.ProjectId" asp-route-connectorId="@e.ConnectorId" asp-fragment="connector-handoff">@T("查看连接器","View connector")</a>}
                 else if(e.ProjectId is Guid project && !success){<a asp-page="/Connectors" asp-route-projectId="@project">@T("查看连接器","View connectors")</a>}</div></td></tr>
         }</tbody></table></div>
     }

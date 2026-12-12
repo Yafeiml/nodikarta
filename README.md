@@ -81,32 +81,36 @@ Today, you can self-host Nodicarta to run multiple projects across your own devi
 
 ## Getting Started
 
-Nodicarta Core 2.0.0 keeps decisions, evidence and shared originals on an always-on host. [Codex and Octop connect directly](docs/operations/CORE_REMOTE_MCP.md) over MCP. Each agent gets its own project permission and can access project knowledge without a source checkout.
+Nodicarta Core 2.1.0 keeps decisions, evidence and shared originals on an always-on host. Each agent gets its own project permission and can use project knowledge without a source checkout.
 
 **1. Install Core and its database.** On a Linux x86-64 machine with Docker Engine, the Docker Compose plugin and curl installed, run this command. It starts Core and PostgreSQL, generates the database credentials and connects Core to its database.
 
 ```sh
-(installer=$(mktemp) && trap 'rm -f "$installer"' EXIT && curl -fsSL https://raw.githubusercontent.com/Yafeiml/nodikarta/main/deploy/public/install.sh -o "$installer" && sh "$installer")
+(installer=$(mktemp) && trap 'rm -f "$installer"' EXIT && curl -fsSL https://raw.githubusercontent.com/Yafeiml/nodikarta/v2.1.0/deploy/public/install.sh -o "$installer" && sh "$installer")
 ```
 
 **2. Open your Core web page.** When installation finishes, the terminal prints the web address and a one-time setup code. Open that address, enter the code and create your administrator account. Sign in and choose **Projects → Create project**.
 
-**3. Connect your agents.** Under **Connectors → Add connector**, select the project and permissions. Copy the generated configuration and the project instructions for each agent. Give the author read/write access and start readers with read-only access.
+**3. Give each agent access.** Under **Connectors → Add connector**, choose the project and permissions. Give the agent recording decisions read/write access and start readers with read-only access. Each token appears only once. Choose how the agent will connect.
+
+**One project or a hosted agent.** [Connect directly over remote MCP](docs/operations/CORE_REMOTE_MCP.md). Copy the setup prompt or use the Streamable HTTP URL and authorization header. Keep the token out of chat. You can add the optional [Nodicarta Skill](skills/nodicarta/SKILL.md) from the [GitHub directory](https://github.com/Yafeiml/nodikarta/tree/main/skills/nodicarta) or download the ZIP under **Connectors → Official Skill**.
+
+**Several project folders on one computer.** With Node.js 22 or later, install the [lightweight launcher](launcher/README.md) in PowerShell 7 or a Unix shell.
+
+```sh
+npm install -g https://github.com/Yafeiml/nodikarta/releases/download/v2.1.0/nodicarta-2.1.0.tgz && nodicarta setup
+```
+
+Setup includes the Skill by default. Add the printed stdio configuration for `nodicarta mcp` to your client once. Replace the example URL with your Core HTTPS address, then enter the project token at the hidden prompt. HTTP is allowed only on loopback for local testing.
+
+```sh
+nodicarta login https://your-core.example
+```
+
+Log in once per grant. From the project folder, run `nodicarta bind` if you have one login, or `nodicarta bind <project-id>` with the ID shown by `nodicarta projects`. Run `nodicarta status` to check the binding, then reconnect MCP. Unbound folders and workspaces with multiple reported roots have no project access through the launcher.
 
 Make a decision in one chat. In another client, start a new chat and ask what changed and why. Check the saved revision under **Project → Memory checks**.
 
-### Install the Nodicarta Skill for your agent
-
-Use the same directory URL in any client that supports GitHub imports for [Agent Skills](https://agentskills.io/specification). The skill contains no credentials and requires a configured Nodicarta MCP connection.
-
-```
-https://github.com/Yafeiml/nodikarta/tree/main/skills/nodicarta
-```
-
-- Run `npx skills add Yafeiml/nodikarta --skill nodicarta` from your project directory.
-- In Octop, paste the directory URL above under **Personalization / Skills → Import skill → From URL** and leave overwrite off.
-- Give each agent its own project MCP connector and keep its token in the client's credential settings. Invoke the Skill in a new chat with `$nodicarta` in Codex CLI or `/nodicarta` in Octop.
-
 - [Core deployment guide, external PostgreSQL and backups](deploy/public/README.md)
-- [Direct MCP setup and common questions](docs/operations/CORE_REMOTE_MCP.md) · [Core source](src/ProjectHub.Core/)
+- [MCP setup and common questions](docs/operations/CORE_REMOTE_MCP.md) · [Launcher commands](launcher/README.md) · [Core source](src/ProjectHub.Core/)
 - [MIT License](LICENSE) · [Third-party notices](THIRD-PARTY-NOTICES.md)

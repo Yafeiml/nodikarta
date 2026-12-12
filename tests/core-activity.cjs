@@ -89,7 +89,11 @@ async function main(webCheck) {
         await submitForm('/login',{username:'fixture',password});
         if (webCheck) {
             assert.ok(!previous, 'Supply only the current published Core DLL for UI checks');
-            return await webCheck({origin,cookies});
+            const restartBinary = async binary => {
+                await stop();
+                await start('', {}, resolve(binary));
+            };
+            return await webCheck({origin, cookies, admin, submitForm, data, restartBinary});
         }
         const owner=data("SELECT id FROM owner_account");
         const project=randomUUID(), other=randomUUID();
@@ -155,6 +159,13 @@ async function main(webCheck) {
             assert.equal(data("SELECT to_regclass('projecthub.devices') IS NULL AND to_regclass('projecthub.device_pairings') IS NULL"),'t');
             console.log('PASS new installation exposes only project connectors');
         }
+        const list = await octop.rpc('tools/list',{});
+        assert.ok(list.tools.length > 0);
+        await eventually(() => data(`SELECT count(*) FROM audit_log WHERE connector_id='${reader.id}'
+            AND action='connector.discover' AND is_diagnostic AND client_name='Octop'
+            AND project_id='${project}' AND match_count=${list.tools.length}`) === '1', 'tool discovery');
+        assert.equal(data(`SELECT count(*) FROM audit_log WHERE connector_id='${reader.id}' AND action='connector.lookup'`),'0');
+        console.log('PASS tool discovery attributed separately from project access');
         const body={requestId:randomUUID(),title:'Activity fixture',body:'Private body',evidence:'Private evidence'};
         const saved=await codex.tool('submit_knowledge_commit',body);
         const item=saved.itemId;

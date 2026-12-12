@@ -2,6 +2,7 @@
 @model ConnectorsModel
 @{
     ViewData["Title"] = T("连接器", "Connectors");
+    const string skillDirectoryUrl = "https://github.com/Yafeiml/nodikarta/tree/main/skills/nodicarta";
     var project = Model.Projects.FirstOrDefault(p => p.ProjectId == Model.ProjectId);
 }
 <div class="workspace connectors">
@@ -13,11 +14,100 @@
     }
     <header class="page-head">
         <h1>@T("连接器", "Connectors")</h1>
-        @if (Model.Projects.Count > 0)
-        {
-            <button type="button" class="primary" data-open="create-connector"><span aria-hidden="true">＋</span> @T("添加连接器", "Add connector")</button>
-        }
+        <div class="connector-actions">
+            <button type="button" class="secondary" data-open="workspace-launcher">@T("目录绑定", "Workspace binding")</button>
+            <button type="button" class="secondary" data-open="official-skill">@T("官方 Skill", "Official Skill")</button>
+            @if (Model.Projects.Count > 0)
+            {
+                <button type="button" class="primary" data-open="create-connector"><span aria-hidden="true">＋</span> @T("添加连接器", "Add connector")</button>
+            }
+        </div>
     </header>
+    @if (Model.Selected is {} selected && Model.Handoff is {} handoff)
+    {
+        <section class="panel" id="connector-handoff" aria-labelledby="handoff-title">
+            <div class="panel-head">
+                <div><h2 id="handoff-title">@selected.Name</h2><small>@selected.ProjectName · @(selected.AccessMode == "readOnly" ? T("只读","Read only") : T("读写","Read and write"))</small></div>
+                <a asp-page="/Project" asp-route-id="@selected.ProjectId" asp-route-tab="activity" asp-route-source="@("connector:" + selected.Id)">@T("此连接器的活动", "Activity for this connector")</a>
+            </div>
+            <div class="connector-observations">
+                <h3>@T("最近一次工具发现", "Last tool discovery")</h3>
+                @if (handoff.Discovery is {} discovered) { <partial name="_Time" model="discovered.At"/> }
+                else { <span>@T("没有可查的工具发现记录", "No tool discovery on record")</span> }
+                <h3>@T("最近一次项目读取", "Last project read")</h3>
+                @if (handoff.Read is {} read) {
+                    <span>@AdminUi.Action(read.Action) · <partial name="_Time" model="read.At"/></span>
+                } else { <span>@T("没有可查的项目读取记录", "No project read on record")</span> }
+                <h3>@T("最近一次原文核对", "Last source excerpt check")</h3>
+                <div data-quote-check>
+                    @if (handoff.Verification is {} check)
+                    {
+                        var (text, style) = AdminUi.QuoteResult(check.Result, check.Detail);
+                        <span class="status @style">@text</span>
+                        <partial name="_Time" model="check.At"/>
+                        @if (check.Result == "success" && check.ObjectId.HasValue && check.Version.HasValue)
+                        {
+                            <a asp-page="/Project" asp-route-id="@selected.ProjectId" asp-route-objectId="@check.ObjectId" asp-route-version="@check.Version">@T("知识版本", "Knowledge version") v@(check.Version)</a>
+                        }
+                    }
+                    else
+                    {
+                        @T("没有可查的原文核对记录", "No source excerpt check on record")
+                    }
+                </div>
+                <h3>@T("最近一次写入尝试", "Last observed write attempt")</h3>
+                @if (handoff.Write is {} write) {
+                    <div data-handoff-write id="@(Model.RequestedReceipt is {} chosen && chosen.RequestId == handoff.LatestReceipt?.RequestId ? "selected-receipt" : null)">
+                        <span>@AdminUi.Action(write.Action) · <partial name="_Time" model="write.At"/></span>
+                        @if (write.Result != "success") {
+                            <div class="status bad">@AdminUi.Reason(write.Result)</div>
+                        }
+                        @if (handoff.LatestReceipt is {} latest) {
+                            <partial name="_ConnectorReceipt" model="@(new ConnectorReceiptView(selected.ProjectId, latest))"/>
+                        } else {
+                            @if (write.Result == "success" && write.Action == "asset.publish") {
+                                <div>@T("附件已发布", "Attachment published")</div>
+                            } else if (write.Result == "success") {
+                                <div>@T("处理结果未知", "Processing outcome unknown")</div>
+                            }
+                            @if (write.RequestId is Guid request) {
+                                <div>@T("请求 ID", "Request ID") <code>@request</code></div>
+                            }
+                        }
+                    </div>
+                } else {
+                    <span>@(selected.AccessMode == "readOnly" ? T("只读连接器无需写入", "Writes are not expected for a read-only connector") : T("没有可查的写入尝试", "No write attempt on record"))</span>
+                }
+                @if (Model.RequestedReceipt is {} pinned && pinned.RequestId != handoff.LatestReceipt?.RequestId) {
+                    <h3>@T("所选请求的回执", "Receipt for the selected request")</h3>
+                    <div id="selected-receipt"><partial name="_ConnectorReceipt" model="@(new ConnectorReceiptView(selected.ProjectId, pinned))"/></div>
+                }
+                <p class="muted">@T("记录仅覆盖 Core 收到的操作。未到达 Core 的工作情况未知；读取与失败活动保留 30 天。", "These records cover requests received by Core. Work that never reached Core is unknown. Read and failure activity is retained for 30 days.")</p>
+                @if (handoff.Coverage.MissedCount > 0) {
+                    <p class="notice error" role="status">@T("Core 活动采集曾中断，缺口期间此连接器的活动可能不完整。", "Core activity collection was interrupted. Records for this connector may be incomplete during the gap.")
+                        @if (handoff.Coverage.FirstMissedAt is {} first) { <partial name="_Time" model="first"/> }
+                        @if (handoff.Coverage.LastMissedAt is {} last) { <span> – </span><partial name="_Time" model="last"/> }
+                    </p>
+                }
+                @if (Model.SetupPrompt is not null)
+                {
+                    <div class="connector-field">
+                        <span>@T("让智能体安装", "Set up with an agent")</span>
+                        <button type="button" class="text-button" data-copy="#agent-setup">@T("复制安装指令", "Copy setup prompt")</button>
+                    </div>
+                    <details class="config-preview">
+                        <summary>@T("查看指令（不含令牌）", "Preview prompt without token")</summary>
+                        <textarea id="agent-setup" rows="4" readonly aria-label="@T("安装指令", "Setup prompt")">@Model.SetupPrompt</textarea>
+                    </details>
+                }
+                <div class="connector-field">
+                    <label for="connector-guidance">@T("项目指引", "Project instructions")</label>
+                    <button type="button" class="text-button" data-copy="#connector-guidance">@T("复制指引", "Copy instructions")</button>
+                </div>
+                <textarea id="connector-guidance" rows="5" readonly>@Model.ProjectInstructions</textarea>
+            </div>
+        </section>
+    }
     <section class="panel">
         <div class="panel-head">
             <h2>@T("远程 MCP", "Remote MCP")</h2>
@@ -78,7 +168,8 @@
                                 {
                                     <button type="button" class="text-button danger" data-open="revoke-@c.Id">@T("撤销", "Revoke")</button>
                                 }
-                                <a class="button-link" asp-page="/Project" asp-route-id="@c.ProjectId" asp-route-tab="activity" asp-route-device="@("connector:" + c.Id)">@T("活动记录", "Activity log")</a>
+                                <a class="button-link" asp-page="/Connectors" asp-route-projectId="@c.ProjectId" asp-route-connectorId="@c.Id" asp-fragment="connector-handoff">@T("详情", "Details")</a>
+                                <a class="button-link" asp-page="/Project" asp-route-id="@c.ProjectId" asp-route-tab="activity" asp-route-source="@("connector:" + c.Id)">@T("活动记录", "Activity log")</a>
                             </td>
                         </tr>
                     }
@@ -92,6 +183,76 @@
         }
     </section>
 
+    <dialog id="workspace-launcher" aria-labelledby="launcher-title">
+        <div class="dialog-head">
+            <h2 id="launcher-title">@T("按目录连接项目", "Connect by workspace")</h2>
+            <button type="button" class="close" data-close aria-label="@T("关闭", "Close")">×</button>
+        </div>
+        <p>@T("本机有多个项目时，可安装轻量启动器。需要 Node.js 22 或更高版本，Windows 还需 PowerShell 7。只使用远程 MCP 时可跳过。", "Use the optional launcher for multiple local projects. It requires Node.js 22 or newer and PowerShell 7 on Windows. Skip it for direct remote MCP.")</p>
+        <div class="connector-field">
+            <label for="launcher-install">@T("1. 安装启动器和 Skill", "1. Install the launcher and Skill")</label>
+            <button type="button" class="text-button" data-copy="#launcher-install">@T("复制命令", "Copy command")</button>
+        </div>
+        <textarea id="launcher-install" class="connector-secret" rows="3" readonly>npm install -g https://github.com/Yafeiml/nodikarta/releases/download/v@(RemoteMemory.CoreVersion)/nodicarta-@(RemoteMemory.CoreVersion).tgz &amp;&amp; nodicarta setup</textarea>
+        <small>@T("将输出的 stdio 配置合并到客户端一次。升级时重新运行命令即可同步受管 Skill，已编辑的文件会保留。", "Merge the printed stdio configuration into the client once. Repeat after an upgrade to sync the managed Skill. Local edits are preserved.")</small>
+        <div class="connector-field">
+            <label for="launcher-login">@T("2. 登录项目", "2. Sign in to the project")</label>
+            <button type="button" class="text-button" data-copy="#launcher-login">@T("复制命令", "Copy command")</button>
+        </div>
+        <input id="launcher-login" class="connector-secret" readonly value="nodicarta login @Model.Endpoint">
+        <small>@T("在终端提示时粘贴该项目的连接器令牌。每个项目单独授权。", "Paste this project's connector token when prompted in your terminal. Authorize each project separately.")</small>
+        <div class="connector-field">
+            <label for="launcher-bind">@T("3. 在项目目录绑定", "3. Bind in the project directory")</label>
+            <button type="button" class="text-button" data-copy="#launcher-bind">@T("复制命令", "Copy command")</button>
+        </div>
+        <input id="launcher-bind" class="connector-secret" readonly value="@("nodicarta bind" + ((Model.ProjectId ?? Model.Selected?.ProjectId) is Guid pid ? " " + pid : ""))">
+        <small>@T("多个登录请用 nodicarta projects 查看 ID。绑定后用 nodicarta status 核对项目和权限，再重连 MCP。", "Use nodicarta projects to choose an ID for multiple logins. Verify with nodicarta status, then reconnect MCP.")</small>
+        <p><a href="@T("https://github.com/Yafeiml/nodikarta/blob/main/launcher/README.zh-CN.md","https://github.com/Yafeiml/nodikarta/blob/main/launcher/README.md")" target="_blank" rel="noreferrer">@T("启动器使用说明", "Launcher guide")</a></p>
+    </dialog>
+    <dialog id="official-skill" aria-labelledby="official-skill-title">
+        <div class="dialog-head">
+            <h2 id="official-skill-title">@T("脉络官方 Skill", "Official Nodicarta Skill")</h2>
+            <button type="button" class="close" data-close aria-label="@T("关闭", "Close")">×</button>
+        </div>
+        <p>@T("用项目决定、历史版本和原件回答问题，或把确认的变更留给下一位接手者。", "Answer project questions with decisions, revisions and original files, or record a confirmed change for the next person.")</p>
+        <div class="skill-directory">
+            <div class="connector-field"><strong>@T("GitHub 技能目录", "GitHub skill directory")</strong>
+                <button type="button" class="text-button" data-copy="#skill-directory-url">@T("复制 URL", "Copy URL")</button>
+            </div>
+            <code id="skill-directory-url">@skillDirectoryUrl</code>
+        </div>
+        <div class="skill-download">
+            <a class="primary" asp-page="/Connectors" asp-page-handler="Skill" download="nodicarta-skill.zip">@T("下载 Skill ZIP", "Download Skill ZIP")</a>
+            <code>nodicarta-skill.zip</code>
+        </div>
+        <div class="connector-field">
+            <label for="skill-install">@T("让智能体安装 Skill", "Install the Skill with an agent")</label>
+            <button type="button" class="text-button" data-copy="#skill-install">@T("复制安装指令", "Copy setup prompt")</button>
+        </div>
+        <textarea id="skill-install" readonly rows="4">@T($"请按当前客户端的方式，从 {skillDirectoryUrl} 或我提供的 nodicarta-skill.zip 为当前项目安装 Nodicarta Skill，保留 SKILL.md 和 references 目录，若已有同名技能请停止并保留原版，勿将 MCP 令牌写入技能文件。", $"Install the Nodicarta Skill for this project using this client's supported method from {skillDirectoryUrl} or the nodicarta-skill.zip I provide, keep SKILL.md and references together, stop if the skill already exists, and keep MCP tokens out of skill files.")</textarea>
+        @if (Model.SkillInstructions is {} shortInstructions)
+        {
+            <div class="connector-field">
+                <label for="skill-guidance">@T("此连接器的精简指引", "Short instructions for this connector")</label>
+                <button type="button" class="text-button" data-copy="#skill-guidance">@T("复制精简指引", "Copy short instructions")</button>
+            </div>
+            <textarea id="skill-guidance" readonly rows="3">@shortInstructions</textarea>
+            <small>@T("将指引加入已安装 Skill 的智能体项目规则。", "Add to the agent’s project instructions after installing the Skill.")</small>
+        }
+        else
+        {
+            <p class="muted">@T("创建连接器或打开其详情，可复制对应的精简项目指引。", "Create a connector or open its details to copy the matching short project instructions.")</p>
+        }
+        <h3>@T("使用示例", "Examples")</h3>
+        <dl class="skill-examples">
+            <dt>@T("查询依据", "Check evidence")</dt>
+            <dd>@T("用脉络查一下，上次定稿用了哪一版标志？为什么选它，有没有对应的原件？", "Use Nodicarta to check which logo revision we chose, why we chose it and whether the original is available.")</dd>
+            <dt>@T("交接变更", "Hand off a change")</dt>
+            <dd>@T("第二稿已确认先打样，正式投放还要等我批准。请给接手同事写两句说明。", "We approved the second draft for a proof. Publication still needs my approval. Write two lines for the colleague taking over.")</dd>
+        </dl>
+        <p class="muted">@T("只读连接器可查询项目依据。读写连接器还可保存已确认的决定、提交待复核提议。Skill 沿用当前连接器的项目和权限。", "Read-only connectors can retrieve project evidence. Read/write connectors can also save confirmed decisions and submit proposals for review. The Skill uses the connector's existing project and permissions.")</p>
+    </dialog>
+
     <dialog id="create-connector" aria-labelledby="create-title" data-auto-open="@(Model.Error is not null ? "true" : null)">
         <div class="dialog-head">
             <h2 id="create-title">@T("添加连接器", "Add connector")</h2>
@@ -100,7 +261,7 @@
         <form method="post" class="stack" asp-page-handler="Create">
             <input type="hidden" name="requestId" value="@Model.RequestId">
             <label class="field">@T("连接器名称", "Connector name")
-                <input name="name" value="@Model.Name" maxlength="120" required autofocus placeholder="@T("例如 Octop 运营助手", "e.g. Octop marketing assistant")">
+                <input name="name" value="@Model.Name" maxlength="120" required autofocus placeholder="@T("例如 运营助手", "e.g. Marketing assistant")">
             </label>
             <label class="field">@T("授权项目", "Project")
                 <select name="projectId" required>
@@ -130,34 +291,59 @@
         <dialog id="connector-config" open data-auto-open="true" aria-labelledby="config-title"
                 data-return="@Url.Page("/Connectors", new { projectId = Model.ProjectId })">
             <div class="dialog-head">
-                <h2 id="config-title">@Model.Name</h2>
+                <div>
+                    <h2 id="config-title">@Model.Name</h2>
+                    <span class="muted">@project?.Name · @(Model.AccessMode == "readOnly" ? T("只读", "Read only") : T("读写", "Read and write"))</span>
+                </div>
                 <button type="button" class="close" data-close aria-label="@T("关闭", "Close")">×</button>
             </div>
-            <p class="muted">@T("令牌仅显示一次，关闭前请复制所需配置。", "Copy your configuration now. The token is shown only once.")</p>
+            <section class="agent-setup">
+                <div>
+                    <h3>@T("让智能体安装", "Set up with an agent")</h3>
+                    <p>@T("把指令发给智能体，令牌单独填入客户端的密钥设置。", "Send the prompt to your agent. Enter the token separately in your client’s secret settings.")</p>
+                </div>
+                <button type="button" class="primary" data-copy="#agent-setup">@T("复制安装指令", "Copy setup prompt")</button>
+                <details class="config-preview">
+                    <summary>@T("查看指令（不含令牌）", "Preview prompt without token")</summary>
+                    <textarea id="agent-setup" rows="5" readonly aria-label="@T("安装指令", "Setup prompt")">@Model.SetupPrompt</textarea>
+                </details>
+            </section>
             <div class="connector-field">
-                <label for="connector-token">@T("访问令牌", "Access token")</label>
+                <label for="connector-token">@T("访问令牌", "Access token") <small>@T("仅显示一次", "Shown once")</small></label>
                 <button type="button" class="text-button" data-copy="#connector-token">@T("复制令牌", "Copy token")</button>
             </div>
             <input id="connector-token" class="connector-secret" type="password" value="@Model.Token" autocomplete="off" readonly>
-            <div class="connector-field">
-                <label for="octop-config">Octop · JSON</label>
-                <button type="button" class="text-button" data-copy="#octop-config">@T("复制 Octop 配置", "Copy Octop config")</button>
-            </div>
-            <textarea id="octop-config" class="connector-secret" rows="5" spellcheck="false" autocomplete="off" readonly>@Model.OctopConfig</textarea>
-            <small>@T("配置内含令牌。合并到 Octop 的自定义连接器，完成首次引导，再为目标智能体启用此连接器并加入下方指引。", "Includes the token. Merge into Octop custom connectors, complete onboarding, then enable this connector and add the instructions below for the intended agent.")</small>
-            <div class="connector-field">
-                <label for="codex-config">Codex · TOML</label>
-                <button type="button" class="text-button" data-copy="#codex-config">@T("复制 Codex 配置", "Copy Codex config")</button>
-            </div>
-            <textarea id="codex-config" class="connector-secret" rows="3" spellcheck="false" autocomplete="off" readonly>@Model.CodexConfig</textarea>
-            <small>@T("将令牌保存到环境变量", "Set the token in") <code>@Model.TokenVariable</code>@T("，再把配置加入 config.toml。", ", then add the configuration to config.toml.")</small>
-            <div class="connector-field">
-                <label for="project-instructions">@T("项目指引", "Project instructions")</label>
-                <button type="button" class="text-button" data-copy="#project-instructions">@T("复制指引", "Copy instructions")</button>
-            </div>
-            <textarea id="project-instructions" rows="3" readonly>@Model.ProjectInstructions</textarea>
-            <small>@T("将指引加入本项目的 AGENTS.md 或机器人的项目规则，帮助新会话主动使用连接器。", "Add to the project's AGENTS.md or the bot's project rules to guide new chats.")</small>
+            <section class="client-config">
+                <h3>@T("MCP 接入信息", "MCP connection") <small>Streamable HTTP</small></h3>
+                <div class="config-line">
+                    <div><strong>@T("服务地址", "Server URL")</strong><code id="config-url">@Model.Endpoint</code></div>
+                    <button type="button" class="text-button" data-copy="#config-url">@T("复制地址", "Copy URL")</button>
+                </div>
+                <div class="config-line">
+                    <div><strong>Authorization</strong><code>Bearer &lt;@T("令牌", "token")&gt;</code></div>
+                    <button type="button" class="text-button" data-copy-text="@("Bearer " + Model.Token)" data-authorization>@T("复制请求头值", "Copy header value")</button>
+                </div>
+                <div class="config-line">
+                    <div><strong>@T("JSON 示例", "JSON example")</strong> <small>mcpServers</small></div>
+                    <button type="button" class="text-button" data-copy="#mcp-config">@T("复制 JSON 配置", "Copy JSON config")</button>
+                </div>
+                <details class="config-preview">
+                    <summary>@T("查看 JSON（含令牌）", "Preview JSON with token")</summary>
+                    <textarea id="mcp-config" class="connector-secret" rows="8" aria-label="MCP JSON" spellcheck="false" autocomplete="off" readonly>@Model.McpConfig</textarea>
+                </details>
+                <small>@T("请求头值和 JSON 均含令牌，请勿发到聊天或提交到仓库。", "The header value and JSON contain your token. Keep both out of chats and repositories.")</small>
+            </section>
+            <details class="config-preview project-guide">
+                <summary>@T("项目指引", "Project instructions")</summary>
+                <div class="connector-field">
+                    <label for="project-instructions">@T("加入智能体的项目规则", "Add to the agent’s project instructions")</label>
+                    <button type="button" class="text-button" data-copy="#project-instructions">@T("复制指引", "Copy instructions")</button>
+                </div>
+                <textarea id="project-instructions" rows="4" readonly>@Model.ProjectInstructions</textarea>
+            </details>
             <div class="dialog-actions">
+                <button type="button" class="text-button" data-open="workspace-launcher">@T("目录绑定", "Workspace binding")</button>
+                <button type="button" class="text-button skill-config-entry" data-open="official-skill">@T("官方 Skill 与精简指引", "Official Skill and short instructions")</button>
                 <a class="secondary" asp-page="/Connectors" asp-route-projectId="@Model.ProjectId">@T("完成", "Done")</a>
             </div>
         </dialog>

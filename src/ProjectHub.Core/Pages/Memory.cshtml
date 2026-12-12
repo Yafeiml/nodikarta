@@ -133,7 +133,7 @@
             }
         </section>
     }
-    @await Html.PartialAsync("_MemoryMaintenance", Model.Project)
+    @await Html.PartialAsync("_MemoryMaintenance", Model)
     <section class="panel">
         <div class="panel-head"><h2>@T("检查与写入回执","Checks and receipts")</h2>
             <small>@T("仅显示 Core 收到的检查与写入。未上报的会话覆盖情况未知。","Coverage is unknown for conversations that never reported a check or write.")</small>

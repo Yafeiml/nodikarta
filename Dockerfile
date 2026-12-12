@@ -1,14 +1,17 @@
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
-WORKDIR /src
+WORKDIR /workspace/src/ProjectHub.Core
 COPY src/ProjectHub.Core/ProjectHub.Core.csproj ./
 RUN dotnet restore ProjectHub.Core.csproj
 COPY src/ProjectHub.Core/ ./
+COPY skills/nodicarta/SKILL.md /workspace/skills/nodicarta/
+COPY skills/nodicarta/references/recall.md skills/nodicarta/references/sync.md \
+     skills/nodicarta/references/handoff.md skills/nodicarta/references/verification.md /workspace/skills/nodicarta/references/
 RUN dotnet publish ProjectHub.Core.csproj -c Release --no-restore -o /out
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0
 LABEL org.opencontainers.image.title="Nodicarta Core" \
       org.opencontainers.image.source="https://github.com/Yafeiml/nodikarta" \
-      org.opencontainers.image.version="2.0.0" \
+      org.opencontainers.image.version="2.1.0" \
       org.opencontainers.image.licenses="MIT"
 WORKDIR /app
 COPY --from=build /out/ ./

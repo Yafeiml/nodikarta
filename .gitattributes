@@ -1,1 +1,3 @@
 *.sh text eol=lf
+launcher/*.cjs text eol=lf
+skills/nodicarta/**/*.md text eol=lf

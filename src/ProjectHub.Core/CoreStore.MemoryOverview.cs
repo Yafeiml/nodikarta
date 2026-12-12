@@ -7,21 +7,32 @@ public sealed partial class CoreStore
 {
     // One row per head. Old revisions and invalidated decisions stay in history and do not
     // cause a stream of duplicate alerts when a deliverable acquires a new edition.
-    private const string MemoryOverviewQuery = """
+    // The page anchor is an immutable commit in this project, never the current
+    // row number. Its position remains usable after it is closed or superseded.
+    private const string MemoryOverviewQuery = $"""
         WITH latest AS (
-            SELECT DISTINCT ON (item_id) project_id,item_id,version,title,body,evidence,validity,created_at,handoff
+            SELECT DISTINCT ON (item_id) project_id,commit_id,item_id,version,title,body,evidence,validity,created_at,handoff
             FROM projecthub.knowledge_versions WHERE project_id=$1 ORDER BY item_id,version DESC
         ), live AS (
-            SELECT l.*, coalesce(validity->>'kind','unclassified') AS kind,
+            SELECT v.*, coalesce(validity->>'kind','unclassified') AS kind,
                 coalesce(validity->>'scope',validity->>'subject') AS scope
-            FROM latest l WHERE NOT EXISTS (
-                SELECT 1 FROM projecthub.knowledge_versions s WHERE s.project_id=$1 AND s.supersedes_item_id=l.item_id)
+            FROM latest v WHERE NOT {ReplacedItem}
         ), summary AS (
-            SELECT item_id,version,title,kind,scope,created_at,handoff,
+            SELECT commit_id,item_id,version,title,kind,scope,created_at,handoff,
                 count(*) OVER(PARTITION BY kind,lower(scope)) AS same_scope,
                 count(*) OVER(PARTITION BY kind,lower(scope),lower(btrim(title)),md5(body)) AS duplicates,
                 btrim(evidence)='' AS missing_evidence
             FROM live
+        ), anchor AS (
+            SELECT created_at,item_id FROM projecthub.knowledge_versions
+            WHERE project_id=$1 AND commit_id=$2::uuid AND handoff->>'state'='open'
+        ), open_items AS (
+            SELECT * FROM summary WHERE handoff->>'state'='open'
+        ), open_page AS (
+            SELECT o.*,row_number() OVER (ORDER BY o.created_at DESC,o.item_id) AS pos
+            FROM open_items o LEFT JOIN anchor a ON true
+            WHERE $2::uuid IS NULL OR o.created_at<a.created_at OR (o.created_at=a.created_at AND o.item_id>a.item_id)
+            ORDER BY o.created_at DESC,o.item_id LIMIT 31
         ), issues AS (
             SELECT s.*,f.issue FROM summary s CROSS JOIN LATERAL (
                 SELECT 'duplicate' AS issue WHERE s.duplicates>1
@@ -40,11 +51,13 @@ public sealed partial class CoreStore
             FROM summary GROUP BY kind,scope ORDER BY changed DESC,latest_id LIMIT 30
         )
         SELECT jsonb_build_object(
-            'openCount',(SELECT count(*) FROM summary WHERE handoff->>'state'='open'),
+            'openCount',(SELECT count(*) FROM open_items),
             'open',coalesce((SELECT jsonb_agg(jsonb_build_object('itemId',item_id,'version',version,
-                'title',title,'handoff',handoff) ORDER BY created_at DESC,item_id)
-                FROM (SELECT * FROM summary WHERE handoff->>'state'='open'
-                    ORDER BY created_at DESC,item_id LIMIT 30) open_items),'[]'::jsonb),
+                'title',title,'handoff',handoff) ORDER BY pos) FROM open_page WHERE pos<=30),'[]'::jsonb),
+            'openNextCursor',(SELECT commit_id FROM open_page WHERE pos=30 AND EXISTS (SELECT 1 FROM open_page WHERE pos=31)),
+            'openPreviousCursor',(SELECT o.commit_id FROM open_items o CROSS JOIN anchor a
+                WHERE o.created_at>a.created_at OR (o.created_at=a.created_at AND o.item_id<=a.item_id)
+                ORDER BY o.created_at,o.item_id DESC OFFSET 30 LIMIT 1),
             'topics',coalesce((SELECT jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
                 'kind',kind,'scope',scope,'count',total,'itemId',latest_id,'title',title)) ORDER BY changed DESC,latest_id)
                 FROM topics),'[]'::jsonb),
@@ -53,21 +66,22 @@ public sealed partial class CoreStore
                 FROM (SELECT * FROM issues ORDER BY created_at DESC,item_id,issue LIMIT 30) recent),'[]'::jsonb),
             'issueCount',(SELECT count(*) FROM issues),
             'total',(SELECT count(*) FROM summary))
+        WHERE $2::uuid IS NULL OR EXISTS (SELECT 1 FROM anchor)
         """;
 
-    internal async Task<JsonElement> GetOverviewAsync(ProjectAccess scope)
+    internal async Task<JsonElement> GetOverviewAsync(ProjectAccess scope, Guid? openAfter)
     {
         await using var conn = await db.OpenConnectionAsync();
         await using var tx = await conn.BeginTransactionAsync();
         await RequireReaderAsync(conn, tx, scope);
-        await using var query = Query(conn, tx, MemoryOverviewQuery, scope.ProjectId);
+        await using var query = Query(conn, tx, MemoryOverviewQuery, scope.ProjectId, openAfter);
         return await RecordAsync(query);
     }
 
-    internal async Task<JsonElement> GetAdminOverviewAsync(Guid ownerId, Guid projectId)
+    internal async Task<JsonElement> GetAdminOverviewAsync(Guid ownerId, Guid projectId, Guid? openAfter)
     {
         await using var query = AdminQuery("SELECT overview.* FROM (" + MemoryOverviewQuery +
-            ") overview WHERE EXISTS (SELECT 1 FROM projecthub.projects WHERE owner_id=$2 AND id=$1)", projectId, ownerId);
+            ") overview WHERE EXISTS (SELECT 1 FROM projecthub.projects WHERE owner_id=$3 AND id=$1)", projectId, openAfter, ownerId);
         return await RecordAsync(query);
     }
 }

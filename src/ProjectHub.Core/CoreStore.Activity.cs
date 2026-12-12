@@ -78,6 +78,15 @@ public sealed partial class CoreStore
         if (Activity is { } activity) activity.MatchCount = count;
     }
 
+    private void CaptureQuoteMatches(int matched, int total)
+    {
+        if (Activity is not { Action: QuoteMatchCounts.Action } activity) return;
+        var counts = new QuoteMatchCounts(matched, total);
+        if (!counts.Valid) return;
+        activity.MatchCount = 1; // One authorized revision, independently of how many fragments matched.
+        activity.QuoteMatches = counts;
+    }
+
     internal void ObserveAdminResource(Guid owner, Guid project, bool asset, Guid? subject, long? version, int? count, bool download = false)
     {
         if (Activity is not { Entry: "admin" } request) return;
@@ -122,9 +131,12 @@ public sealed partial class CoreStore
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
             await using var conn = await db.OpenConnectionAsync(timeout.Token);
+            var detail = result == "forbidden" ? source.AccessMode : null;
+            if (result == "success" && source.Action == QuoteMatchCounts.Action)
+                detail = source.QuoteMatches?.AuditDetail;
             await InsertActivityAsync(conn, null, source.AdminId ?? source.ConnectorId, source.Action!, source.ProjectId,
                 source.ProjectId.HasValue ? source.ObjectId : null, source.ProjectId.HasValue ? source.ObjectVersion : null,
-                source.ProjectId.HasValue ? source.RequestId : null, result == "forbidden" ? source.AccessMode : null,
+                source.ProjectId.HasValue ? source.RequestId : null, detail,
                 source, result, true, timeout.Token);
         }
         catch (Exception error) when (error is NpgsqlException or TimeoutException or OperationCanceledException)

@@ -34,18 +34,33 @@ async function issue(page, label, project, mode) {
     assert.equal(await submit(page,'生成连接配置',form),200);
     const token=await page.locator('dialog[open] #connector-token').inputValue();
     secrets.add(token);
-    const config=JSON.parse(await page.locator('#octop-config').inputValue());
-    const [[key, connector]]=Object.entries(config);
+    const config=JSON.parse(await page.locator('#mcp-config').inputValue());
+    const [[key,connector]]=Object.entries(config.mcpServers);
     assert.equal(connector.url,base+'/mcp');
-    assert.equal(connector.transport,'streamable_http');
+    assert.equal(connector.type,'http');
     assert.ok(connector.headers.Authorization==='Bearer '+token);
-    assert.equal(connector.shared,false);
-    const codex=await page.locator('#codex-config').inputValue();
-    assert.ok(codex.includes(key) && codex.includes('bearer_token_env_var') && !codex.includes(token));
+    assert.deepEqual(Object.keys(connector.headers),['Authorization']);
     const guide=await page.locator('#project-instructions').inputValue();
     assert.ok(guide.includes(key) && guide.includes('get_project_snapshot') && !guide.includes(token));
     assert.equal(guide.includes('submit_knowledge_commit'),mode==='readWrite');
-    await page.locator('#connector-config [data-close]').click();
+    const issued=page.locator('#connector-config');
+    await issued.locator('[data-open="workspace-launcher"]').click();
+    const workspace=page.locator('#workspace-launcher');
+    assert.equal(await workspace.locator('#launcher-login').inputValue(),'nodicarta login '+base+'/mcp');
+    assert.equal(await workspace.locator('#launcher-bind').inputValue(),'nodicarta bind '+project);
+    assert.match(await workspace.locator('#launcher-install').inputValue(),/nodicarta-2\.1\.0\.tgz && nodicarta setup$/);
+    assert.ok(!(await workspace.innerHTML()).includes(token));
+    await workspace.locator('[data-close]').click();
+    assert.ok(await issued.isVisible());
+    await issued.locator('button[data-open="official-skill"]').click();
+    const skill=page.locator('#official-skill');
+    const shortInstructions=await skill.locator('#skill-guidance').inputValue();
+    assert(shortInstructions.includes(key) && !shortInstructions.includes(token));
+    assert(shortInstructions.length < guide.length && shortInstructions.includes('nodicarta'));
+    assert.equal(/read only/i.test(shortInstructions), mode === 'readOnly');
+    await skill.locator('[data-close]').click();
+    assert(await issued.isVisible(), 'Closing the Skill guide must preserve the one-time configuration');
+    await issued.locator('[data-close]').click();
     await page.waitForURL(/\/connectors\?projectId=/);
     const row=page.locator('tr[data-connector-id]').filter({hasText:label});
     const id=await row.getAttribute('data-connector-id');
@@ -66,13 +81,178 @@ async function screenshot(page, dir, name, width) {
     await page.screenshot({path: path.join(dir, name + '.png')});
 }
 
-async function checkAdmin(page, shots) {
+function connectorDetails(project, connector, receipt) {
+    const params = new URLSearchParams({projectId:project, connectorId:connector});
+    if (receipt) params.set('receiptId', receipt);
+    return '/connectors?' + params;
+}
+
+async function copiedText(page, dialog, selector) {
+    await dialog.locator('button[data-copy="'+selector+'"]').click();
+    return (await page.evaluate(()=>navigator.clipboard.readText())).replace(/\r\n/g,'\n');
+}
+
+async function checkConnectorSetup(page, project, shots, lang) {
+    const en=lang==='en', mode=en?'readOnly':'readWrite';
+    await page.goto('/connectors?projectId='+project);
+    await page.locator('[data-open=create-connector]').click();
+    const form=page.locator('#create-connector form');
+    const label=en?'Design review':'主开发';
+    await form.locator('input[name=name]').fill(label);
+    await form.locator('select[name=accessMode]').selectOption(mode);
+    assert.equal(await submit(page,en?'Generate configuration':'生成连接配置',form),200);
+    const dialog=page.locator('#connector-config[open]');
+    const token=await dialog.locator('#connector-token').inputValue();
+    secrets.add(token);
+    assert.ok(await dialog.locator('.client-config').isVisible());
+    assert.doesNotMatch(await dialog.innerText(),/Codex|Octop|TOML/i);
+    assert.equal(await dialog.locator('input[type=radio], #octop-config, #codex-config').count(),0);
+    assert.ok(!await dialog.locator('#mcp-config').isVisible());
+    assert.ok(!(await dialog.innerText()).includes(token));
+    for(const width of [1440,350]){
+        await page.setViewportSize({width,height:width===350?820:900});
+        assert.ok(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth));
+        // Only capture the initial view, with the secret input masked and the JSON preview closed.
+        assert.equal(await dialog.locator('#connector-token').getAttribute('type'),'password');
+        assert.equal(await dialog.locator('details[open]').count(),0);
+        await dialog.screenshot({path:path.join(shots,'setup-'+lang+'-'+width+'.png')});
+    }
+    // Capture inside the disposable page so no test credential reaches the OS clipboard.
+    await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{
+        writeText:async value=>{window.setupCopy=value;}, readText:async()=>window.setupCopy}}));
+    const prompt=await copiedText(page,dialog,'#agent-setup');
+    const doc=JSON.parse(await copiedText(page,dialog,'#mcp-config'));
+    const [[key,cfg]]=Object.entries(doc.mcpServers);
+    assert.match(key,/^nodicarta_[a-f0-9]{8}$/);
+    assert.equal(cfg.type,'http');
+    assert.equal(cfg.url,base+'/mcp');
+    assert.equal(await copiedText(page,dialog,'#config-url'),cfg.url);
+    assert.ok(cfg.headers.Authorization==='Bearer '+token);
+    await dialog.locator('[data-authorization]').click();
+    assert.ok(await page.evaluate(()=>navigator.clipboard.readText())===cfg.headers.Authorization);
+    assert.ok(!prompt.includes(token) && !prompt.includes(label) && !prompt.includes('\n'));
+    for(const field of [key, cfg.url, 'Streamable HTTP', 'Authorization: Bearer', key.toUpperCase()+'_TOKEN',
+        'list_projects','projectId='+project,'accessMode='+mode,en?'privately':'私下填写']) assert.ok(prompt.includes(field));
+    const fromJson=remote(new URL(cfg.url).origin,token,cfg.headers);
+    const projects=await fromJson.tool('list_projects',{});
+    assert.deepEqual(projects.items.map(p=>[p.projectId,p.accessMode]),[[project,mode]]);
+    assert.deepEqual(Object.keys(doc),['mcpServers']);
+    assert.deepEqual(Object.keys(cfg.headers),['Authorization']);
+    assert.equal(Object.keys(doc.mcpServers).length,1);
+    assert.ok(!/Codex|Octop|TOML/i.test(prompt));
+    await dialog.locator('.agent-setup summary').click();
+    assert.ok(await dialog.locator('#agent-setup').isVisible());
+    assert.equal(await dialog.locator('#agent-setup').inputValue(),prompt);
+    await dialog.locator('.agent-setup summary').click();
+    await dialog.locator('.project-guide summary').click();
+    assert.ok((await copiedText(page,dialog,'#project-instructions')).includes(key));
+    await dialog.locator('[data-close]').click();
+    await page.waitForURL(/\/connectors\?projectId=/);
+    const row=page.locator('tr[data-connector-id]').filter({hasText:label});
+    const id=await row.getAttribute('data-connector-id');
+    await page.goto(connectorDetails(project,id));
+    assert.ok(!(await page.content()).includes(token));
+    assert.equal(await page.locator('#agent-setup').inputValue(),prompt);
+    await page.setViewportSize({width:1440,height:900});
+    proof('MCP '+lang+' · one-line prompt without secret, header, JSON, live list_projects, scoped details, client-neutral, wide and narrow');
+}
+
+async function checkOfficialSkill(page, shots) {
+    await page.goto('/connectors');
+    await page.locator('button[data-open="workspace-launcher"]').click();
+    const launcher=page.locator('#workspace-launcher');
+    assert.equal(await launcher.locator('#launcher-bind').inputValue(),'nodicarta bind');
+    await screenshot(page,shots,'launcher-guide',390);
+    assert.ok(await launcher.evaluate(el=>el.scrollWidth<=el.clientWidth));
+    await launcher.locator('[data-close]').click();
+    await page.setViewportSize({width:1440,height:900});
+    const externalRequests=[];
+    const observe=request=>{
+        if (/^https?:/.test(request.url()) && new URL(request.url()).origin!==base) externalRequests.push(request.url());
+    };
+    page.on('request',observe);
+    const open=page.getByRole('button',{name:'官方 Skill',exact:true});
+    await open.click();
+    const skill=page.getByRole('dialog',{name:'脉络官方 Skill'});
+    assert.equal(await skill.locator('#skill-guidance').count(),0,'The global list must not choose a connector for the user');
+    const downloadLink=skill.getByRole('link',{name:'下载 Skill ZIP'});
+    const downloadEvent=page.waitForEvent('download');
+    await downloadLink.click();
+    const download=await downloadEvent;
+    assert.equal(download.suggestedFilename(),'nodicarta-skill.zip');
+    const archived=path.join(shots,download.suggestedFilename());
+    await download.saveAs(archived);
+    const bytes=fs.readFileSync(archived);
+    assert.equal(bytes.readUInt32LE(0),0x04034b50);
+    assert(bytes.includes(Buffer.from('SKILL.md')),'Missing SKILL.md archive entry');
+    const url=new URL(download.url());
+    assert.equal(url.pathname,'/connectors');
+    assert.equal(url.searchParams.get('handler'),'Skill');
+    const api=await page.request.get(download.url());
+    assert.match(api.headers()['content-type'],/application\/zip/);
+    assert.equal(hash(await api.body()),hash(bytes));
+    assert.equal((await fetch(download.url(),{redirect:'manual'})).status,302);
+    await page.context().grantPermissions(['clipboard-read','clipboard-write'],{origin:base});
+    const directory='https://github.com/Yafeiml/nodikarta/tree/main/skills/nodicarta';
+    assert.equal(await skill.locator('#skill-directory-url').innerText(),directory);
+    assert.equal(await copiedText(page,skill,'#skill-directory-url'),directory);
+    const install=await copiedText(page,skill,'#skill-install');
+    assert(install.includes('nodicarta-skill.zip') && install.includes(directory));
+    assert.match(install,/若已有同名技能请停止并保留原版/);
+    assert.doesNotMatch(install,/ncm_|Bearer |Codex|Octop/i);
+    assert.doesNotMatch(await skill.innerText(),/Codex|Octop/i);
+    assert.match(await skill.innerText(),/为什么选它/);
+    assert.match(await skill.innerText(),/正式投放还要等我批准/);
+    assert.match(await skill.innerText(),/只读连接器可查询项目依据/);
+    await screenshot(page,shots,'official-skill-zh-narrow',350);
+    const fits=await skill.evaluate(el=>el.scrollWidth<=el.clientWidth);
+    assert(fits,'Skill guide has horizontal overflow at 350px');
+    await skill.locator('[data-close]').click();
+    await page.setViewportSize({width:1440,height:900});
+    page.off('request',observe);
+    assert.deepEqual(externalRequests,[],'Opening and copying an install URL must not contact external sites');
+    proof('官方 Skill 通用安装指令、目录 URL 和 ZIP，无外部请求，权限及 350px 窄屏');
+}
+
+async function checkDiscoveryAndGuidance(page, project, other, writer, reader) {
+    await writer.as('Codex').rpc('tools/list', {});
+    const url = connectorDetails(project, writer.id);
+    await page.goto(url);
+    const panel = page.locator('#connector-handoff');
+    assert.equal(await panel.getByRole('heading', {name:'最近一次工具发现'}).locator('+ time').count(), 1);
+    assert.match(await panel.innerText(), /没有可查的项目读取记录/);
+    assert.match(await panel.innerText(), /没有可查的写入尝试/);
+    assert.match(await panel.locator('#connector-guidance').inputValue(), /submit_knowledge_commit/);
+    await page.context().grantPermissions(['clipboard-read','clipboard-write'],{origin:base});
+    await panel.locator('button[data-copy="#connector-guidance"]').click();
+    const clipboard = await page.evaluate(()=>navigator.clipboard.readText());
+    assert.equal(clipboard.replace(/\r\n/g,'\n'), await panel.locator('#connector-guidance').inputValue());
+    for (const token of secrets) assert(!(await page.content()).includes(token));
+    await page.goto(connectorDetails(project,reader.id));
+    assert.match(await panel.innerText(), /只读连接器无需写入/);
+    assert(!/submit_knowledge_commit/.test(await panel.locator('#connector-guidance').inputValue()));
+    await page.getByRole('button',{name:'官方 Skill',exact:true}).click();
+    const skill=page.locator('#official-skill');
+    const shortRead=await copiedText(page,skill,'#skill-guidance');
+    assert.equal(shortRead,await skill.locator('#skill-guidance').inputValue());
+    assert(shortRead.includes('nodicarta_'+reader.id.replaceAll('-','').slice(0,8)));
+    assert.match(shortRead,/read only/i);
+    for (const token of secrets) assert(!shortRead.includes(token));
+    await skill.locator('[data-close]').click();
+    assert.equal((await page.request.get(connectorDetails(other,writer.id))).status(), 404);
+    const anonymous = await fetch(new URL(url,base),{redirect:'manual'});
+    assert.equal(anonymous.status, 302);
+    proof('连接器详情区分发现、读取与写入；可重新复制无令牌的角色指引，校验项目与登录身份');
+}
+
+async function checkAdmin(page, shots, data) {
     const run = randomUUID().slice(0,8);
     const primaryName = '留白设计 · ' + run;
     const project = await createProject(page, primaryName);
     const other = await createProject(page, '品牌资料库 · ' + run);
     const writer = await issue(page, '写入 ' + run, project, 'readWrite');
     const reader = await issue(page, '审阅 ' + run, project, 'readOnly');
+    await checkDiscoveryAndGuidance(page,project,other,writer,reader);
     const codex=writer.as('Codex'), claude=writer.as('Claude Code'), octop=reader.as('Octop');
     const oldLogo=Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect fill="#173630" width="16" height="16"/></svg>');
     const newLogo=Buffer.from(oldLogo.toString().replace('#173630','#cc7056'));
@@ -201,6 +381,13 @@ async function checkAdmin(page, shots) {
     const proposal={...current,requestId:randomUUID(),itemId:decision.itemId,baseVersion:3,validity:old.validity,
         title:old.title,body:'增加留白对照试印',handoff:{state:'open',nextStep:'印刷对照样',pendingApproval:'交付待定'}};
     const draft=await codex.tool('propose_knowledge_change',proposal);
+    const historyPanel=page.locator('#connector-handoff');
+    await page.goto(connectorDetails(project, writer.id, draft.requestId));
+    assert.equal(await historyPanel.locator('[data-handoff-write] [data-outcome]').getAttribute('data-outcome'), 'proposed');
+    assert.equal(await historyPanel.locator('#selected-receipt [data-outcome]').getAttribute('data-outcome'), 'proposed');
+    assert.equal(await historyPanel.locator('[data-outcome=saved]').count(), 0);
+    assert.equal((await page.request.get(connectorDetails(project,reader.id,draft.requestId))).status(),404);
+    assert.equal((await page.request.get(connectorDetails(other,writer.id,draft.requestId))).status(),404);
     await page.goto('/memory?projectId='+project);
     await page.locator('button[data-open$="'+draft.requestId+'"]').click();
     const dialog=page.locator('dialog[open]');
@@ -211,6 +398,41 @@ async function checkAdmin(page, shots) {
     assert.equal((await codex.tool('get_memory_receipt',{requestId:draft.requestId})).outcome,'saved');
     assert((await page.locator('main').innerText()).includes(proposal.handoff.nextStep));
     proof('复核弹窗显示待批准范围，确认后更新回执和待办');
+    await page.goto(connectorDetails(project,writer.id,draft.requestId));
+    const selectedReceipt=historyPanel.locator('#selected-receipt');
+    assert.equal(await selectedReceipt.locator('[data-outcome]').getAttribute('data-outcome'),'saved');
+    assert((await selectedReceipt.getByRole('link',{name:'知识版本 v4'}).getAttribute('href')).includes(decision.itemId));
+    assert.match(await historyPanel.innerText(), /检索知识/);
+    await screenshot(page,shots,'connector-handoff-zh-narrow',350);
+    await page.goto(detail+'?tab=activity&source=connector:'+writer.id);
+    const auditRow=page.locator('tr[data-activity-id]').filter({hasText:'确认候选'}).first();
+    await auditRow.getByRole('button').click();
+    await page.locator('tr.activity-detail:visible').getByRole('link',{name:'核对请求回执'}).click();
+    assert.equal(await selectedReceipt.locator('[data-outcome]').getAttribute('data-outcome'),'saved');
+    proof('从连接器写入、管理员复核活动到同请求的最终回执和具体知识版本，拒绝跨项目、跨连接器查看');
+
+    await codex.tool('submit_knowledge_commit', {...current,body:'不同内容复用请求'}, /idempotency_conflict/);
+    await page.goto(connectorDetails(project,writer.id));
+    const failedWrite=historyPanel.locator('[data-handoff-write]');
+    assert.match(await failedWrite.innerText(), /请求冲突/);
+    assert.equal(await failedWrite.locator('[data-outcome=saved]').count(), 0);
+    assert((await failedWrite.innerText()).includes(current.requestId));
+    await page.goto(connectorDetails(project,reader.id));
+    assert.match(await historyPanel.locator('[data-handoff-write]').innerText(), /权限不足/);
+
+    // Fail only this disposable connector's next read observation. Its business read must still complete.
+    data(`CREATE FUNCTION test_connector_gap() RETURNS trigger LANGUAGE plpgsql AS $f$
+        BEGIN IF NEW.connector_id='${reader.id}' AND NEW.action='knowledge.history' THEN
+        RAISE EXCEPTION 'test capture interruption'; END IF; RETURN NEW; END $f$;
+        CREATE TRIGGER test_connector_gap BEFORE INSERT ON audit_log FOR EACH ROW EXECUTE FUNCTION test_connector_gap();`);
+    try {
+        await octop.tool('get_knowledge_history',{itemId:decision.itemId});
+        await page.goto(connectorDetails(project,reader.id));
+        assert.match(await historyPanel.getByRole('status').innerText(), /活动采集曾中断/);
+    } finally {
+        data('DROP TRIGGER test_connector_gap ON audit_log; DROP FUNCTION test_connector_gap();');
+    }
+    proof('写入失败不会套用同 ID 的旧成功回执，只读写入被拒，采集故障后显示覆盖缺口');
 
     for (const suffix of ['png','jpeg','webp']) {
         const mime='image/'+suffix;
@@ -228,11 +450,65 @@ async function checkAdmin(page, shots) {
     await dialog.locator('button[type=submit]').click();
     await row.getByText('已撤销',{exact:true}).waitFor();
     assert.equal((await codex.request('tools/list',{})).status,401);
+    await page.goto(connectorDetails(project,writer.id));
+    assert.equal(await page.locator('#agent-setup').count(),0,'Revoked connectors cannot offer installation');
     assert.equal((await octop.tool('get_knowledge_history',{itemId:decision.itemId})).items[0].version,4);
     await page.goto('/projects');
     await assertCounts(page,project,{knowledge:2,assets:4,connectors:1});
     proof('撤销独立连接器后失效，原有条目及其他授权保留');
-    return {project,primaryName,connectorId:writer.id,assetId:asset.assetId,oldOriginalSha256:hash(oldLogo)};
+    await checkQuoteDiagnostics(page,shots,project,reader,writer,decision);
+    return {project,primaryName,connectorId:writer.id,readerId:reader.id,assetId:asset.assetId,oldOriginalSha256:hash(oldLogo)};
+}
+
+async function checkQuoteDiagnostics(page, shots, project, reader, writer, decision) {
+    const client=reader.as('Octop');
+    const details=connectorDetails(project,reader.id);
+    const excerpts=page.locator('[data-quote-check]');
+    const missing='private-quote-'+randomUUID();
+    const pinned={itemId:decision.itemId,version:1};
+    const verify=(quotes,error)=>client.tool('verify_knowledge_quotes',{commitId:decision.commitId,quotes},error);
+    const checkLatest=async (text)=>{
+        await page.goto(details);
+        assert((await excerpts.innerText()).includes(text),text);
+        assert(!(await page.content()).includes(missing),'Quote input leaked into the console');
+    };
+
+    await client.tool('get_knowledge_history',pinned);
+    await checkLatest('没有可查的原文核对记录');
+    await verify('小尺寸仍能看清\nLB-1121');
+    await checkLatest('原文全命中 · 2/2');
+    assert((await excerpts.getByRole('link').getAttribute('href')).includes('version=1'));
+    await client.tool('get_knowledge_history',{...pinned,verifyQuotes:['小尺寸仍能看清',missing]});
+    await checkLatest('原文部分命中 · 1/2');
+    await verify('小尺寸仍能看清\nLB-1121\n'+missing);
+    await checkLatest('原文部分命中 · 2/3');
+    await verify(missing);
+    await checkLatest('原文均未命中 · 0/1');
+    await verify('',/invalid_argument/);
+    await client.tool('get_knowledge_history',pinned);
+    await checkLatest('参数无效，未执行核对');
+    assert.equal(await excerpts.getByRole('link').count(),0);
+    await page.goto(connectorDetails(project,writer.id));
+    assert.match(await excerpts.innerText(),/没有可查的原文核对记录/);
+
+    const activity='/projects/'+project+'?tab=activity&source=connector:'+reader.id+'&action=knowledge.verify_quotes';
+    await page.goto(activity);
+    const table=page.locator('.activity-table');
+    for(const expected of ['原文全命中 · 2/2','原文部分命中 · 1/2','原文部分命中 · 2/3','原文均未命中 · 0/1','参数无效，未执行核对']){
+        assert(await table.getByText(expected,{exact:true}).isVisible(),expected+' folded or missing');
+    }
+    const partial=table.locator('tr[data-activity-id]').filter({hasText:'原文部分命中 · 1/2'});
+    await partial.getByRole('button',{name:'查看',exact:true}).click();
+    const copy=table.locator('tr.activity-detail:visible').getByRole('button',{name:'复制诊断摘要'});
+    await copy.click();
+    const summary=await page.evaluate(()=>navigator.clipboard.readText());
+    assert(summary.includes('原文部分命中 · 1/2') && summary.includes('knowledge.verify_quotes'));
+    assert(!summary.includes(missing) && !summary.includes('小尺寸仍能看清'));
+    assert(!(await page.content()).includes(missing) && !(await page.content()).includes('quotes:1/2</dd>'));
+    await page.goto(activity+'&view=errors');
+    assert.equal(await table.locator('tr[data-activity-id]').count(),1,'A quote mismatch must not count as a failed request');
+    await screenshot(page,shots,'quote-check-invalid-zh',390);
+    proof('原文全命中、部分命中、零命中与参数错误区分展示，两种核对入口共用计数，常规读取不覆盖最近核对，诊断与剪贴板均不含原文');
 }
 
 async function checkPageWidths(page, project) {
@@ -268,7 +544,7 @@ async function checkPageWidths(page, project) {
     return measurements;
 }
 
-async function checkLanguages(browser, page, project, shots) {
+async function checkLanguages(browser, page, project, connector, reader, shots) {
     for (const locale of ['en-US','fr-FR','zh-TW']) {
         const fresh = await browser.newContext({baseURL:base, locale});
         try {
@@ -299,6 +575,32 @@ async function checkLanguages(browser, page, project, shots) {
         assert.equal(await page.locator('html').getAttribute('lang'), 'en', url);
         assert(!/[\u3400-\u9fff]/u.test(await page.locator('header.topbar').innerText()), url+' header untranslated');
     }
+    await page.goto(connectorDetails(project,reader));
+    assert.match(await page.locator('[data-quote-check]').innerText(),/Check skipped due to invalid arguments/);
+    await page.goto('/projects/'+project+'?tab=activity&action=knowledge.verify_quotes&source=connector:'+reader);
+    const quoteTable=page.locator('.activity-table');
+    for(const status of ['All excerpts matched · 2/2','Some excerpts matched · 1/2','No excerpts matched · 0/1','Check skipped due to invalid arguments'])
+        assert(await quoteTable.getByText(status,{exact:true}).isVisible());
+    await screenshot(page,shots,'quote-check-outcomes-en',1440);
+    await page.goto(connectorDetails(project,connector));
+    assert.equal(await page.locator('#connector-handoff').getByRole('heading',{name:'Last project read'}).count(),1);
+    assert.equal(await page.locator('#connector-handoff').getByRole('button',{name:'Copy instructions'}).count(),1);
+    await screenshot(page, shots,'connector-handoff-en-wide',1440);
+    await page.getByRole('button',{name:'Official Skill',exact:true}).click();
+    const skill=page.getByRole('dialog',{name:'Official Nodicarta Skill'});
+    assert.equal(await skill.getByRole('link',{name:'Download Skill ZIP'}).count(),1);
+    assert.match(await skill.innerText(),/Check evidence/);
+    const install=await skill.locator('#skill-install').inputValue();
+    assert.match(install,/Install the Nodicarta Skill/);
+    assert.doesNotMatch(install,/Codex|Octop|ncm_/i);
+    assert.doesNotMatch(await skill.innerText(),/Codex|Octop/i);
+    assert.match(await skill.innerText(),/Hand off a change/);
+    assert.match(await skill.innerText(),/Read-only connectors/);
+    await screenshot(page,shots,'official-skill-en-wide',1440);
+    await skill.locator('[data-close]').click();
+    proof('从生成配置与连接器详情重新打开官方 Skill；精简指引按连接器及权限生成，英文下载和示例可用');
+    await checkConnectorSetup(page,project,shots,'en');
+    await page.goto('/account/password');
     await switchLanguage('zh');
     assert.equal(await page.locator('h1').innerText(), '修改密码');
     await switchLanguage('auto');
@@ -306,7 +608,7 @@ async function checkLanguages(browser, page, project, shots) {
     proof('英文与法文浏览器自动显示英文，繁体中文浏览器显示中文；手动英文保留原筛选并跨页面生效，可恢复自动');
 }
 
-async function main({origin,cookies}) {
+async function main({origin,cookies,data}) {
     base = origin;
     const browser = await chromium.launch({channel:'msedge',headless:true});
     try {
@@ -314,9 +616,11 @@ async function main({origin,cookies}) {
         await page.context().addCookies([...cookies].map(([name,value])=>({name,value,url:base})));
         page.setDefaultTimeout(8000);
         const shots = fs.mkdtempSync(path.join(os.tmpdir(),'nodicarta-core-admin-'));
-        const result = await checkAdmin(page,shots);
+        await checkOfficialSkill(page,shots);
+        const result = await checkAdmin(page,shots,data);
         result.layout = await checkPageWidths(page,result.project);
-        await checkLanguages(browser,page,result.project,shots);
+        await checkLanguages(browser,page,result.project,result.connectorId,result.readerId,shots);
+        await checkConnectorSetup(page,result.project,shots,'zh');
         fs.writeFileSync(path.join(shots,'results.json'),JSON.stringify({checkedAt:new Date().toISOString(),browser:browser.version(),checks,...result},null,2));
         console.log('验收产物 '+shots);
     } finally {await browser.close();}

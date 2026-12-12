@@ -81,32 +81,36 @@
 
 ## 开始使用
 
-脉络 Core 2.0.0 在一台持续在线的主机上保存项目决定、依据和共享原件。[Codex 和 Octop 通过 MCP 直连 Core](docs/operations/CORE_REMOTE_MCP.zh-CN.md)。每个智能体单独授权，接手的一端无需持有项目源码。
+脉络 Core 2.1.0 在一台持续在线的主机上保存项目决定、依据和共享原件。每个智能体单独授权，接手的一端无需持有项目源码。
 
 **1. 安装 Core 和数据库。** 准备一台已装好 Docker Engine、Docker Compose 插件和 curl 的 Linux x86-64 主机，运行下面这一条命令。安装器会启动 Core 和 PostgreSQL，自动生成数据库密码并为 Core 配好连接。
 
 ```sh
-(installer=$(mktemp) && trap 'rm -f "$installer"' EXIT && curl -fsSL https://raw.githubusercontent.com/Yafeiml/nodikarta/main/deploy/public/install.sh -o "$installer" && sh "$installer")
+(installer=$(mktemp) && trap 'rm -f "$installer"' EXIT && curl -fsSL https://raw.githubusercontent.com/Yafeiml/nodikarta/v2.1.0/deploy/public/install.sh -o "$installer" && sh "$installer")
 ```
 
 **2. 打开 Core 网页。** 安装完成后，终端会显示网页地址和一次性安装码。在浏览器打开这个地址，输入安装码，创建管理员账号。登录后，点「项目 → 创建项目」。
 
-**3. 接入智能体。** 在「连接器 → 添加连接器」选择项目与权限，为每个智能体分别复制配置和项目指引。负责记录决定的一端使用读写权限，接手查询的一端先用只读权限。
+**3. 给每个智能体授权。** 在「连接器 → 添加连接器」选择项目与权限。负责记录决定的一端使用读写权限，接手查询的一端先用只读权限。令牌只显示一次，请按使用场景选择接入方式。
+
+**只做一个项目，或智能体在云端运行。** [通过远程 MCP 直连 Core](docs/operations/CORE_REMOTE_MCP.zh-CN.md)。可以复制安装指令，也可以手动填写 Streamable HTTP 地址和认证头。不要把令牌发到聊天里。需要 [脉络 Skill](skills/nodicarta/SKILL.md) 时，从 [GitHub 技能目录](https://github.com/Yafeiml/nodikarta/tree/main/skills/nodicarta) 导入，或在「连接器 → 官方 Skill」下载 ZIP。
+
+**一台电脑上有多个项目目录。** 准备 Node.js 22 或更高版本，在 PowerShell 7 或 Unix 终端安装[轻量启动器](launcher/README.zh-CN.md)。
+
+```sh
+npm install -g https://github.com/Yafeiml/nodikarta/releases/download/v2.1.0/nodicarta-2.1.0.tgz && nodicarta setup
+```
+
+启动器默认安装通用 Skill。将终端输出的 `nodicarta mcp` 标准输入输出（stdio）配置加入客户端一次。将下面的示例网址换成你的 Core HTTPS 地址，按提示输入项目令牌，输入时不会显示内容。仅本机回环地址允许用 HTTP 测试。
+
+```sh
+nodicarta login https://your-core.example
+```
+
+每份授权登录一次。进入项目目录，只有一份授权时运行 `nodicarta bind`，有多份时用 `nodicarta projects` 查看项目 ID，再执行 `nodicarta bind <项目ID>`。运行 `nodicarta status` 核对绑定，然后重新连接 MCP。目录未绑定或客户端报告多个根目录时，无法通过启动器访问项目资料。
 
 在一个聊天里作出决定，再到另一个智能体新开聊天，询问改了什么、为什么。到「项目 → 记忆检查」核对保存回执及版本。
 
-### 为智能体安装脉络 Skill
-
-支持从 GitHub 导入 [Agent Skills](https://agentskills.io/specification) 的客户端可使用同一个目录链接。技能包不含凭据，需要单独配置脉络 MCP 连接器。
-
-```
-https://github.com/Yafeiml/nodikarta/tree/main/skills/nodicarta
-```
-
-- 在项目目录运行 `npx skills add Yafeiml/nodikarta --skill nodicarta`。
-- Octop 在「个性化 / 技能 → 导入技能 → 从 URL 导入」粘贴上面的目录链接，保持不覆盖。
-- 为每个智能体绑定自己的项目 MCP 连接器，令牌留在客户端凭据设置中。在新会话用 Codex CLI 的 `$nodicarta` 或 Octop 的 `/nodicarta` 显式调用。
-
 - [Core 部署指南、外部 PostgreSQL 与备份](deploy/public/README.zh-CN.md)
-- [MCP 直连教程和常见问题](docs/operations/CORE_REMOTE_MCP.zh-CN.md) · [Core 源码](src/ProjectHub.Core/)
+- [MCP 接入教程和常见问题](docs/operations/CORE_REMOTE_MCP.zh-CN.md) · [启动器命令](launcher/README.zh-CN.md) · [Core 源码](src/ProjectHub.Core/)
 - [MIT 许可证](LICENSE) · [第三方声明](THIRD-PARTY-NOTICES.md)

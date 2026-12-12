@@ -13,6 +13,7 @@ internal sealed class CoreActivityRequest
     public Guid? RequestId { get; set; }
     public long? ObjectVersion { get; set; }
     public int? MatchCount { get; set; }
+    public QuoteMatchCounts? QuoteMatches { get; set; }
     public string? AccessMode { get; set; }
     public string? Failure { get; set; }
     public bool IsRead { get; set; }
@@ -39,5 +40,23 @@ internal sealed class CoreActivityRequest
                 Client = client is "Codex" or "Octop" or "Claude Code" or "Antigravity" ? client : null };
         }
         return new() { Entry = "admin", IsRead = HttpMethods.IsGet(context.Request.Method), Ip = ip, Trace = context.TraceIdentifier };
+    }
+}
+
+internal readonly record struct QuoteMatchCounts(int Matched, int Total)
+{
+    internal const string Action = "knowledge.verify_quotes";
+    internal bool Valid => Total is >= 1 and <= 12 && Matched >= 0 && Matched <= Total;
+
+    internal string AuditDetail => FormattableString.Invariant($"quotes:{Matched}/{Total}");
+
+    internal static QuoteMatchCounts? FromDetail(string? detail)
+    {
+        const string prefix = "quotes:";
+        if (detail is null || !detail.StartsWith(prefix, StringComparison.Ordinal)) return null;
+        var parts = detail[prefix.Length..].Split('/');
+        if (parts.Length != 2 || !int.TryParse(parts[0], out var matched) || !int.TryParse(parts[1], out var total)) return null;
+        var counts = new QuoteMatchCounts(matched, total);
+        return counts.Valid && counts.AuditDetail == detail ? counts : null;
     }
 }

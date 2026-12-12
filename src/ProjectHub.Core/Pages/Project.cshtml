@@ -8,7 +8,10 @@
 <div class="workspace">
     <nav class="crumb" aria-label="@T("面包屑", "Breadcrumb")"><a asp-page="/Projects">@T("项目", "Projects")</a> / @if(detailed){<a asp-page="/Project" asp-route-id="@p.Id" asp-route-tab="@t">@p.Name</a><span> / @(assets?T("附件详情", "Attachment details"):T("知识详情", "Knowledge details"))</span>}else{<span>@T("项目详情", "Project details")</span>}</nav>
     <header class="page-head"><div><h1>@title</h1>
-    @if(detailed){<div class="meta"><span class="status quiet">@T("版本", "Version") @Model.Version</span>@if(!assets){<span class="status good">@AdminUi.Validity(Model.Detail.GetProperty("validity").GetProperty("status").GetString())</span>}
+    @if(detailed){<div class="meta"><span class="status quiet">@T("版本", "Version") @Model.Version</span>@if(!assets){
+        var status = Model.Detail.GetProperty("validity").GetProperty("status").GetString();
+        <span class="status @(status == "current" ? "good" : "quiet")">@AdminUi.Validity(status)</span>
+    }
         @if (Model.Detail.TryGetProperty("connectorId", out var connector))
         {
             <span>@T("来源连接器", "Source connector") <a asp-page="/Connectors" asp-fragment="@("connector-" + connector.GetGuid())">@Model.Detail.GetProperty("sourceLabel").GetString()</a></span>

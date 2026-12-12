@@ -5,7 +5,7 @@ namespace ProjectHub.Core;
 
 public sealed partial class CoreStore
 {
-    // k is one selected knowledge revision. Restrict all asset lookups to its project and pinned references.
+    // v is one selected knowledge revision. Restrict all asset lookups to its project and pinned references.
     private const string ReadLinkedKnowledgeAssets = """
         CROSS JOIN LATERAL (
             SELECT coalesce(jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
@@ -24,7 +24,7 @@ public sealed partial class CoreStore
             JOIN projecthub.asset_versions a ON (a.project_id,a.asset_id,a.version)=(ref.project_id,ref.asset_id,ref.asset_version)
             CROSS JOIN LATERAL (SELECT max(v.version) AS version FROM projecthub.asset_versions v
                 WHERE v.project_id=ref.project_id AND v.asset_id=ref.asset_id) latest
-            WHERE ref.project_id=k.project_id AND ref.item_id=k.item_id AND ref.knowledge_version=k.version
+            WHERE ref.project_id=v.project_id AND ref.item_id=v.item_id AND ref.knowledge_version=v.version
         ) refs
         """;
 
@@ -49,7 +49,9 @@ public sealed partial class CoreStore
                 r.Role is not ("deliverable" or "used" or "evidence") ||
                 (r.Locator is string locator && (locator.Length > 512 || !IsValidName(locator, 512)))) ||
             refs.Count(r => r.Role == "deliverable") > 1 || refs.Distinct().Count() != refs.Length)
-            throw InvalidInput();
+            throw new MemoryApiError(400, "invalid_argument",
+                "Supply up to 32 distinct assetRefs with assetId, positive version and role used, evidence or deliverable. " +
+                "Use at most one deliverable. Omit a blank locator and limit any locator to 512 characters.");
 
         await using var add = Query(conn, tx, """
             INSERT INTO projecthub.knowledge_asset_refs
@@ -75,15 +77,14 @@ public sealed partial class CoreStore
         if (await exists.ExecuteScalarAsync() is null) throw UnknownResource();
         CaptureObject(assetId, version);
         await using var rows = Query(conn, tx, $$"""
-            SELECT k.record || jsonb_build_object('linkedAssets',refs.files,'versionUseChecks',refs.use_checks,'isCurrent',NOT EXISTS (
-                SELECT 1 FROM projecthub.knowledge_versions newer WHERE newer.project_id=k.project_id
-                    AND newer.item_id=k.item_id AND newer.version>k.version))
-            FROM projecthub.knowledge_asset_refs r JOIN projecthub.knowledge_records k
-                ON k.project_id=r.project_id AND k.item_id=r.item_id AND k.version=r.knowledge_version
+            SELECT v.record || jsonb_build_object('linkedAssets',refs.files,'versionUseChecks',refs.use_checks,
+                'isCurrent',{{ActiveRevision}})
+            FROM projecthub.knowledge_asset_refs r JOIN projecthub.knowledge_records v
+                ON v.project_id=r.project_id AND v.item_id=r.item_id AND v.version=r.knowledge_version
             CROSS JOIN (VALUES(false)) shape(brief)
             {{ReadLinkedKnowledgeAssets}}
             WHERE r.project_id=$1 AND r.asset_id=$2 AND r.asset_version=$3 AND r.role='deliverable'
-            ORDER BY k.created_at DESC,k.item_id,k.version DESC
+            ORDER BY v.created_at DESC,v.item_id,v.version DESC
             """, scope.ProjectId, assetId, version);
         return await ReadListAsync(rows);
     }

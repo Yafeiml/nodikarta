@@ -154,7 +154,10 @@ module.exports = async function checkConnectors({origin, admin, submitForm, data
         assert.match(issued.headers.get('cache-control'), /no-store/);
         const html = await issued.text();
         const token = html.match(/<input id="connector-token"[^>]*value="(ncm_[A-F0-9]{64})"/)?.[1];
-        assert.ok(token && html.includes('streamable_http') && html.includes('bearer_token_env_var'));
+        assert.ok(token && html.includes('Streamable HTTP') && html.includes('mcpServers'));
+        assert.ok(!/octop-config|codex-config|bearer_token_env_var|X-Nodicarta-Client/i.test(html));
+        const prompt=html.match(/<textarea id="agent-setup"[^>]*>([^<]+)<\/textarea>/)?.[1];
+        assert.ok(prompt && prompt.includes(projectId) && prompt.includes(accessMode) && !prompt.includes(token));
         const digest = createHash('sha256').update(token).digest('hex');
         const id = data(`SELECT id FROM connectors WHERE token_digest=decode('${digest}','hex') AND project_id='${projectId}'`);
         assert.match(id, /^[a-f0-9-]{36}$/);
@@ -256,5 +259,12 @@ module.exports = async function checkConnectors({origin, admin, submitForm, data
     assert.equal(receipts.status, 200);
     assert.ok((await receipts.text()).includes(requestId));
     console.log('PASS check, receipt, concurrent replay, activity source filter and attribution after revocation');
+
+    const handoffProject = await project('Handoff pagination QA');
+    await require('./core-assets.cjs').checkHandoffs({
+        writer: await issue(handoffProject,'Handoff writer','readWrite'),
+        reader: await issue(handoffProject,'Handoff reader','readOnly'),
+        foreign,admin,project:handoffProject,otherProject:second
+    });
 };
 module.exports.remote = remote;

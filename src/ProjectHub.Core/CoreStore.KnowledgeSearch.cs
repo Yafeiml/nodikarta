@@ -184,8 +184,7 @@ public sealed partial class CoreStore
         var sql = $$"""
             WITH revisions AS (
                 SELECT v.*, max(version) OVER (PARTITION BY item_id) AS head,
-                    EXISTS (SELECT 1 FROM projecthub.knowledge_versions newer
-                        WHERE newer.project_id=v.project_id AND newer.supersedes_item_id=v.item_id) AS replaced
+                    {{ReplacedItem}} AS replaced
                 FROM projecthub.knowledge_versions v WHERE project_id=$1
             ), ranked AS ({{rank}}), classified AS (
                 SELECT *, version<head OR replaced AS historical,
@@ -225,9 +224,9 @@ public sealed partial class CoreStore
             )
             SELECT CASE WHEN $5 THEN jsonb_build_object('itemId',s.item_id,'commitId',s.commit_id,'version',s.version,
                 'title',s.title,'body',left(s.body,240),'evidence',left(s.evidence,160),'createdAt',s.created_at,
-                'assetRefs',refs.files,'versionUseChecks',refs.use_checks,'validity',k.record->'validity',
+                'assetRefs',refs.files,'versionUseChecks',refs.use_checks,'validity',v.record->'validity',
                 'truncated',length(s.body)>240 OR length(s.evidence)>160 OR refs.shortened)
-                ELSE k.record || jsonb_build_object('linkedAssets',refs.files,'versionUseChecks',refs.use_checks) END
+                ELSE v.record || jsonb_build_object('linkedAssets',refs.files,'versionUseChecks',refs.use_checks) END
                 || jsonb_build_object('isCurrent',NOT s.historical,'latestVersion',s.head,'contextRole',s.context_role,
                                       'handoff',s.handoff,
                                       'matchSource',CASE WHEN s.vector_rank IS NULL THEN 'lexical'
@@ -235,7 +234,7 @@ public sealed partial class CoreStore
                                       'matchStrength',CASE WHEN s.weak OR NOT s.lexical THEN 'weak' ELSE 'strong' END),
                 NOT $5 AND EXISTS (SELECT 1 FROM matches WHERE literal=0 AND position>30)
             FROM selected s
-            JOIN projecthub.knowledge_records k ON k.commit_id=s.commit_id
+            JOIN projecthub.knowledge_records v ON v.commit_id=s.commit_id
             CROSS JOIN (VALUES($5::boolean)) shape(brief)
             {{ReadLinkedKnowledgeAssets}}
             ORDER BY s.position

@@ -28,15 +28,6 @@ public sealed partial class CoreStore
 
     private sealed record VectorMatches(Guid[] Commits, string? Fallback);
 
-    // The provider sees only an eligible project's current records. Superseded decisions
-    // stay discoverable via the historical lexical path and their pinned evidence.
-    private const string ActiveRevision = """
-        NOT EXISTS (SELECT 1 FROM projecthub.knowledge_versions newer
-            WHERE newer.project_id=v.project_id AND newer.item_id=v.item_id AND newer.version>v.version)
-        AND NOT EXISTS (SELECT 1 FROM projecthub.knowledge_versions replacement
-            WHERE replacement.project_id=v.project_id AND replacement.supersedes_item_id=v.item_id)
-        """;
-
     private async Task<VectorMatches> PrepareKnowledgeRecallAsync(ProjectAccess scope, string resource, string? query)
     {
         if (embeddings is not { } provider || !SemanticEnabled(scope.ProjectId)) return new([], "disabled");

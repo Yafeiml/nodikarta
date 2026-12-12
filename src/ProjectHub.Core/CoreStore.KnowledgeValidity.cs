@@ -6,6 +6,18 @@ namespace ProjectHub.Core;
 
 public sealed partial class CoreStore
 {
+    // v is a knowledge revision. Queries that already computed each item's head
+    // only need the replacement check. Supersession applies to the entire item.
+    private const string ReplacedItem = """
+        EXISTS (SELECT 1 FROM projecthub.knowledge_versions replacement
+            WHERE replacement.project_id=v.project_id AND replacement.supersedes_item_id=v.item_id)
+        """;
+    private const string ActiveRevision = $"""
+        NOT EXISTS (SELECT 1 FROM projecthub.knowledge_versions newer
+            WHERE newer.project_id=v.project_id AND newer.item_id=v.item_id AND newer.version>v.version)
+        AND NOT {ReplacedItem}
+        """;
+
     private sealed record KnowledgeHead(long Version, KnowledgeValidity? Validity, bool Replaced, Guid? Predecessor, long? PredecessorVersion);
 
     private static async Task<KnowledgeHead?> ReadKnowledgeHeadAsync(NpgsqlConnection conn, NpgsqlTransaction tx, Guid project, Guid item)

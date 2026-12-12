@@ -1,0 +1,20 @@
+@model ConnectorReceiptView
+@{
+    var receipt = Model.Receipt;
+    var label = receipt.Outcome switch {
+        "saved" => T("已保存", "Saved"), "proposed" => T("已提交待复核", "Submitted for review"),
+        "pending" => T("待处理", "Pending"), "queued" => T("已排队", "Queued"),
+        "running" => T("处理中", "Processing"), "unchanged" => T("无新增", "No changes"),
+        "blocked" => T("已阻止", "Blocked"), "failed" => T("失败", "Failed"), "rejected" => T("已拒绝", "Rejected"),
+        _ => T("结果未知", "Outcome unknown")
+    };
+}
+<div class="connector-receipt" data-outcome="@receipt.Outcome">
+    <div><span class="status @(receipt.Outcome == "saved" ? "good" : "quiet")">@label</span>
+        @if (receipt.Error is {} error) { <span>@AdminUi.Reason(error)</span> }
+        @if (receipt.Outcome == "saved" && receipt.ItemId.HasValue && receipt.Version.HasValue) {
+            <a asp-page="/Project" asp-route-id="@Model.ProjectId" asp-route-objectId="@receipt.ItemId" asp-route-version="@receipt.Version">@T("知识版本", "Knowledge version") v@(receipt.Version)</a>
+        }
+    </div>
+    <div>@T("回执", "Receipt") <code>@receipt.RequestId</code> · <partial name="_Time" model="receipt.UpdatedAt"/></div>
+</div>

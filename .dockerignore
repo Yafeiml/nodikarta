@@ -4,6 +4,11 @@
 !release/
 !release/licenses/
 !release/licenses/*.txt
+!skills/nodicarta/SKILL.md
+!skills/nodicarta/references/recall.md
+!skills/nodicarta/references/sync.md
+!skills/nodicarta/references/handoff.md
+!skills/nodicarta/references/verification.md
 !src/
 !src/ProjectHub.Core/
 !src/ProjectHub.Core/**

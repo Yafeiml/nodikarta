@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
@@ -11,9 +12,11 @@ public sealed class MemoryModel(CoreStore store) : PageModel
     internal List<MemoryProposal> Proposals { get; private set; } = [];
     public int Number { get; private set; }
     public int ReviewPage { get; private set; }
+    public Guid? OpenAfter { get; private set; }
+    public JsonElement Overview { get; private set; }
     public string? Error { get; private set; }
 
-    public async Task<IActionResult> OnGetAsync(Guid projectId, int number = 1, int reviewPage = 1)
+    public async Task<IActionResult> OnGetAsync(Guid projectId, int number = 1, int reviewPage = 1, Guid? openAfter = null)
     {
         if (!ModelState.IsValid || number is < 1 or > 1000000 || reviewPage is < 1 or > 1000000) return BadRequest();
         var owner = AdminSession.OwnerId(User);
@@ -22,6 +25,15 @@ public sealed class MemoryModel(CoreStore store) : PageModel
         Project = project;
         Number = number;
         ReviewPage = reviewPage;
+        OpenAfter = openAfter;
+        try
+        {
+            Overview = await store.GetAdminOverviewAsync(owner, projectId, openAfter);
+        }
+        catch (MemoryApiError error) when (error.Status == 404)
+        {
+            return NotFound();
+        }
         Proposals = await store.PendingProposalsAsync(owner, projectId, (reviewPage - 1) * 10);
         Checks = await store.GetMemoryChecksAsync(owner, projectId, (number - 1) * 30);
         return Page();

@@ -1,4 +1,4 @@
-// Run against the current public stable release: node tools/release/verify_public.mjs 2.0.0
+// Run against the current public stable release: node tools/release/verify_public.mjs 2.1.0
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 
@@ -36,6 +36,18 @@ for await (const chunk of (await get(url)).body) {
 assert.equal(bytes, asset.size);
 assert.equal(hash.digest('hex'), checksum[0]);
 console.log(`Verified ${name} (${bytes} bytes).`);
+
+if (version !== '2.0.0') {
+  const cli = `nodicarta-${version}.tgz`;
+  const download = `https://github.com/${repo}/releases/download/${tag}/${cli}`;
+  const pack = Buffer.from(await (await get(download)).arrayBuffer());
+  const sha = createHash('sha256').update(pack).digest('hex');
+  assert.equal((await (await get(download + '.sha256')).text()).trim(),sha+'  '+cli);
+  const entry = release.assets.find(a => a.name === cli);
+  assert.equal(entry?.size,pack.length);
+  assert.equal(entry.digest,'sha256:'+sha);
+  console.log(`Verified ${cli} (${pack.length} bytes).`);
+}
 
 // Anonymous registry access must work for the image actually documented in this tag.
 const guide = await (await get(`https://raw.githubusercontent.com/${repo}/${tag}/deploy/public/init.sh`)).text();
