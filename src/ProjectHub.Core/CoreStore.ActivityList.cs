@@ -19,7 +19,7 @@ public sealed partial class CoreStore
             LEFT JOIN projecthub.historical_sources successor ON successor.replaces_device_id=d.id
             LEFT JOIN projecthub.historical_sources actor ON actor.id=a.actor_id
             LEFT JOIN projecthub.connectors c ON c.project_id=p.id AND p.owner_id=$1
-                AND c.id=coalesce(a.connector_id,CASE WHEN a.action IN ('connector.created','connector.revoked') THEN a.object_id END)
+                AND c.id=coalesce(a.connector_id,CASE WHEN a.action IN ('connector.created','connector.revoked','connector.permission') THEN a.object_id END)
             CROSS JOIN projecthub.activity_coverage coverage
             WHERE (p.owner_id=$1 OR d.owner_id=$1 OR a.actor_id=$1
                 OR a.is_diagnostic AND a.actor_id IS NULL AND a.project_id IS NULL AND a.device_id IS NULL)

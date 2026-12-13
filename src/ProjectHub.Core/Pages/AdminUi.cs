@@ -20,6 +20,7 @@ public static class AdminUi
     public static string Action(string value) => value switch {
         "connector.discover" => WebText.T("发现 MCP 工具","Discover MCP tools"), "memory.request" => WebText.T("记忆请求","Memory request"),
         "connector.lookup" => WebText.T("读取连接器授权","Read connector access"),
+        "connector.permission" => WebText.T("修改项目权限","Edit project access"),
         "connector.created" => WebText.T("添加连接器","Add connector"), "connector.revoked" => WebText.T("撤销连接器","Revoke connector"),
         "memory.check" => WebText.T("记忆检查","Check memory"), "memory.receipt" => WebText.T("查询回执","Read receipt"),
         "memory.propose" => WebText.T("提议修订","Propose revision"), "memory.confirm" => WebText.T("确认候选","Confirm proposal"),

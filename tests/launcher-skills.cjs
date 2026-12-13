@@ -2,6 +2,7 @@
 'use strict';
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const { t: localized } = require('../launcher/locale.cjs');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -28,6 +29,7 @@ function fixture(t) {
 test('status is read-only, update refreshes only the managed skill, remove leaves siblings intact', t => {
   const {root,target,source,guide,run} = fixture(t);
   assert.equal(run('status'),'missing');
+  assert.match(syncSkill({source,root,action:'status'}).message,localized(/尚未安装/,/is not installed/));
   assert.equal(run('remove'),'missing');
   assert(!fs.existsSync(root));
   assert.equal(run('install'),'installed');
@@ -37,6 +39,7 @@ test('status is read-only, update refreshes only the managed skill, remove leave
   const original = fs.readFileSync(guide);
   assert.deepEqual(original,fs.readFileSync(path.join(source,'SKILL.md')));
   assert.equal(run('install'),'current');
+  assert.match(syncSkill({source,root,action:'status'}).message,localized(/已与随包版本一致/,/is current/));
   fs.appendFileSync(path.join(source,'references','recall.md'),'\nnew guidance');
   assert.equal(run('status'),'outdated');
   assert.equal(run('update'),'updated');
@@ -51,10 +54,10 @@ test('only a byte-identical standalone copy can be adopted and only by an instal
   const {source,target,guide,marker,run} = fixture(t);
   fs.cpSync(source,target,{recursive:true});
   assert.equal(run('status'),'unmanaged');
-  assert.throws(()=>run('remove'),/unmanaged/);
+  assert.throws(()=>run('remove'),localized(/未受管/,/unmanaged/));
   assert(!fs.existsSync(marker));
   fs.appendFileSync(guide,'\nmy edits');
-  for(const action of ['install','update','remove']) assert.throws(()=>run(action),/unmanaged/);
+  for(const action of ['install','update','remove']) assert.throws(()=>run(action),localized(/未受管/,/unmanaged/));
   assert.match(fs.readFileSync(guide,'utf8'),/my edits$/);
   fs.copyFileSync(path.join(source,'SKILL.md'),guide);
   assert.equal(run('install'),'adopted');
@@ -71,7 +74,7 @@ for(const change of ['extra file','extra directory','changed content','missing f
     if(change==='missing file') fs.unlinkSync(guide);
     if(change==='invalid manifest') fs.writeFileSync(marker,'{"hashes":{"../SKILL.md":"x"}}');
     assert.equal(run('status'),'modified');
-    for(const action of ['install','update','remove']) assert.throws(()=>run(action),/modified/);
+    for(const action of ['install','update','remove']) assert.throws(()=>run(action),localized(/修改过/,/modified/));
     assert(fs.existsSync(target));
     if(change==='extra file') assert.equal(fs.readFileSync(path.join(target,'references','notes.txt'),'utf8'),'user');
   });
@@ -79,25 +82,25 @@ for(const change of ['extra file','extra directory','changed content','missing f
 
 test('reject traversal, symlinks at the root, target and nested directories, and linked files', t => {
   const {root,target,source,guide,run} = fixture(t);
-  assert.throws(()=>syncSkill({source,root:root+path.sep+'..',action:'install'}),/traversal/);
+  assert.throws(()=>syncSkill({source,root:root+path.sep+'..',action:'install'}),localized(/上级目录/,/traversal/));
   fs.mkdirSync(path.dirname(root),{recursive:true});
   const type = process.platform==='win32'?'junction':'dir';
   fs.symlinkSync(source,root,type);
-  assert.throws(()=>run('install'),/links/);
+  assert.throws(()=>run('install'),localized(/不含链接/,/links/));
   fs.unlinkSync(root);
   fs.mkdirSync(root);
   fs.symlinkSync(source,target,type);
-  assert.throws(()=>run('remove'),/links/);
+  assert.throws(()=>run('remove'),localized(/不含链接/,/links/));
   fs.unlinkSync(target);
   run('install');
   const refDir=path.join(target,'references');
   fs.renameSync(refDir,path.join(root,'saved'));
   fs.symlinkSync(path.join(source,'references'),refDir,type);
-  assert.throws(()=>run('remove'),/links/);
+  assert.throws(()=>run('remove'),localized(/不含链接/,/links/));
   fs.unlinkSync(refDir);
   fs.renameSync(path.join(root,'saved'),refDir);
   fs.linkSync(guide,path.join(root,'hardlink'));
-  assert.throws(()=>run('remove'),/unlinked/);
+  assert.throws(()=>run('remove'),localized(/未链接/,/unlinked/));
   assert(fs.existsSync(guide));
 });
 
@@ -106,7 +109,7 @@ test('missing bundled resources or a promotion failure keep the last managed cop
   run('install');
   const previous=fs.readFileSync(guide), receipt=fs.readFileSync(marker);
   fs.unlinkSync(path.join(source,'SKILL.md'));
-  assert.throws(()=>run('update'),/Incomplete/);
+  assert.throws(()=>run('update'),localized(/不完整/,/Incomplete/));
   fs.writeFileSync(path.join(source,'SKILL.md'),'new version');
   const rename=fs.renameSync;
   const fail=t.mock.method(fs,'renameSync',(from,to)=>{
@@ -129,7 +132,7 @@ test('an interrupted operation blocks a second swap without touching recovery da
   fs.mkdirSync(lock);
   fs.writeFileSync(path.join(lock,'note'),'recovery');
   fs.appendFileSync(path.join(source,'SKILL.md'),'new release');
-  for(const action of ['install','update','remove']) assert.throws(()=>run(action),/interrupted/);
+  for(const action of ['install','update','remove']) assert.throws(()=>run(action),localized(/已中断/,/interrupted/));
   assert.equal(fs.readFileSync(path.join(lock,'note'),'utf8'),'recovery');
   assert.deepEqual(fs.readFileSync(guide),previous);
 });
@@ -143,7 +146,7 @@ test('edits made while staging are restored instead of being deleted by the swap
     if(from===target) fs.appendFileSync(guide,'my late edit');
     rename(from,to);
   });
-  try { assert.throws(()=>run('update'),/changed during installation/); }
+  try { assert.throws(()=>run('update'),localized(/安装期间 Skill 文件发生变化/,/changed during installation/)); }
   finally { change.mock.restore(); }
   assert.deepEqual(fs.readdirSync(root),['nodicarta']);
   assert.match(fs.readFileSync(guide,'utf8'),/my late edit$/);

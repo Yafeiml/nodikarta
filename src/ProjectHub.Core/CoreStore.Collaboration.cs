@@ -170,7 +170,7 @@ public sealed partial class CoreStore
         await using var conn = await db.OpenConnectionAsync();
         await using var tx = await conn.BeginTransactionAsync();
         const string operation = "asset.publish";
-        var grant = await RequireConnectorAsync(conn, tx, scope.Token, true);
+        var grant = await RequireConnectorAsync(conn, tx, scope, true);
         if (grant.ProjectId != scope.ProjectId || grant.ConnectorId != scope.Connector.ConnectorId)
             throw UnknownResource();
         var principal = grant.ConnectorId;

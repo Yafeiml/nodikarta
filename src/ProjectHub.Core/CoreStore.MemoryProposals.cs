@@ -27,7 +27,7 @@ public sealed partial class CoreStore
     {
         await using var conn = await db.OpenConnectionAsync();
         await using var tx = await conn.BeginTransactionAsync();
-        var grant = await RequireConnectorAsync(conn, tx, scope.Token, true);
+        var grant = await RequireConnectorAsync(conn, tx, scope, true);
         if (scope.ProjectId != grant.ProjectId || scope.Connector.ConnectorId != grant.ConnectorId)
             throw UnknownResource();
         await LockMemoryRequestAsync(conn, tx, grant.ConnectorId, input.RequestId);

@@ -1,6 +1,7 @@
 // node --test tests/launcher-state.cjs
 'use strict';
 const assert = require('node:assert/strict');
+const { t: localized } = require('../launcher/locale.cjs');
 const {randomBytes,randomUUID} = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -52,8 +53,20 @@ function fixture(t) {
     return {state,bridge,folder,root,home,file,login,resolve};
 }
 
+test('a menu confirmation cannot overwrite a binding changed in a second terminal', t => {
+    const {state,bridge,login,folder}=fixture(t);
+    const root=folder('project'),first=login(),second=login();
+    state.bind(root,first.id);
+    const shown=state.load();
+    const fresh=bridge.bind(root,second.id,true);
+    const changed=localized(/登录信息已变更/,/Local logins changed/);
+    assert.throws(()=>state.assertUnchanged(shown),changed);
+    assert.throws(()=>state.bind(root,first.id,true,shown),changed);
+    assert.equal(state.findBinding(state.load(),root).bindingId,fresh.bindingId);
+});
+
 test('an explicit private state directory protects project credentials and preserves the write lock', t => {
-    assert.throws(()=>instance('relative-state'),/absolute/);
+    assert.throws(()=>instance('relative-state'),localized(/绝对路径/,/absolute/));
     const {home,file,state,login}=fixture(t);
     assert.deepEqual(state.load().grants,[]);
     assert(!fs.existsSync(home));
@@ -64,23 +77,55 @@ test('an explicit private state directory protects project credentials and prese
         assert.ok(state.credentials(grant).token===token);
         // A cached decryption must not let changed grant metadata bypass DPAPI.
         for (const patch of [{accessMode:'readWrite'},{projectId:randomUUID()},{url:'https://other.invalid/mcp'}])
-            assert.throws(()=>state.credentials({...grant,...patch}),/protection/);
+            assert.throws(()=>state.credentials({...grant,...patch}),localized(/凭据保护失败/,/protection/));
     } else {
         assert.equal(fs.statSync(home).mode & 0o777,0o700);
         assert.equal(fs.statSync(file).mode & 0o777,0o600);
         fs.chmodSync(file,0o644);
-        assert.throws(()=>state.load(),/Unsafe/);
+        assert.throws(()=>state.load(),localized(/存储位置不安全/,/Unsafe/));
         fs.chmodSync(file,0o600);
         fs.chmodSync(home,0o755);
-        assert.throws(()=>state.load(),/Unsafe/);
+        assert.throws(()=>state.load(),localized(/存储位置不安全/,/Unsafe/));
         fs.chmodSync(home,0o700);
     }
     assert.equal(state.saveLogin(url,token,identity),id);
     const lock=path.join(home,'write.lock');
     fs.writeFileSync(lock,'another process');
-    assert.throws(()=>state.logout(id),/locked/);
+    assert.throws(()=>state.logout(id),localized(/已锁定/,/locked/));
     assert.equal(fs.readFileSync(lock,'utf8'),'another process');
     assert.equal(state.load().grants.length,1);
+});
+
+test('login credentials cannot reach MCP, binding credentials stay separate and stale commits fail',t=>{
+    const {state,folder,file,resolve}=fixture(t);
+    const project={projectId:randomUUID(),name:'Example',accessMode:'readWrite'};
+    const apiKey=key(),loginToken=key().replace('ncm_','ncl_');
+    const account=state.createAccount({url},apiKey,{items:[project],loginToken});
+    assert.ok(state.loginToken(account)===loginToken);
+    assert.throws(()=>state.credentials(account),localized(/不能直接访问 MCP/,/cannot access MCP/));
+    const first=state.load();
+    state.commit(first,data=>{data.grants.push(account);});
+    assert.throws(()=>state.commit(first,()=>{}),localized(/已变更/,/changed/));
+    const snapshot=state.load(),dir=folder('second');
+    const {binding}=state.planBinding(snapshot,dir,account.id,project.projectId);
+    assert.throws(()=>state.sealBinding(account,binding,{...project,token:apiKey}),localized(/独立的目录绑定凭据/,/dedicated/));
+    const childKey=key();
+    const child=state.sealBinding(account,binding,{...project,token:childKey});
+    state.commit(snapshot,data=>{data.bindings.push(child);});
+    const credential=resolve(dir);
+    assert.ok(credential.token===childKey);
+    assert.equal(credential.projectId,project.projectId);
+    assert.ok(!JSON.stringify(credential).includes(loginToken));
+    const persisted=fs.readFileSync(file,'utf8');
+    assert.ok(!persisted.includes(apiKey));
+    if (windows) {
+        assert.ok(!persisted.includes(loginToken)&&!persisted.includes(childKey));
+        assert.throws(()=>state.loginToken({...account,url:'https://other.invalid/mcp'}),localized(/凭据保护失败/,/protection/));
+        const other={...child,bindingId:randomUUID()};
+        assert.throws(()=>state.credentials(state.directoryGrant(account,other)),localized(/凭据保护失败/,/protection/));
+    } else {
+        assert.equal(fs.statSync(file).mode&0o777,0o600);
+    }
 });
 
 test('overlapping roots, nested checkouts, sibling prefixes and ambiguous roots fail closed', t => {
@@ -90,11 +135,11 @@ test('overlapping roots, nested checkouts, sibling prefixes and ambiguous roots 
     const sibling=folder('workspace','设计 A-old');
     for(const broad of [path.parse(root).root,root,home,folder('private state','child')])
         assert.throws(()=>state.bind(broad,id));
-    assert.throws(()=>state.bind('relative',id),/absolute/);
+    assert.throws(()=>state.bind('relative',id),localized(/绝对路径/,/absolute/));
     const binding=state.bind(project,id);
     assert.equal(state.bind(project,id).bindingId,binding.bindingId);
-    assert.throws(()=>state.bind(child,id,true),/Overlapping/);
-    assert.throws(()=>state.bind(path.dirname(project),id,true),/Overlapping/);
+    assert.throws(()=>state.bind(child,id,true),localized(/不能相互嵌套/,/Overlapping/));
+    assert.throws(()=>state.bind(path.dirname(project),id,true),localized(/不能相互嵌套/,/Overlapping/));
     assert.equal(resolve(sibling),null);
     assert.equal(resolve(child).bindingId,binding.bindingId);
     assert.ok(resolve(child).token===token);
@@ -147,8 +192,9 @@ test('rotating a login invalidates every previous binding identity; logout and u
     assert.ok(resolve(a).token===other.token);
     assert.equal(resolve(a).url,'https://second.invalid/mcp');
     state.bind(c,other.id);
-    assert.throws(()=>state.unbind(folder('A','child')));
+    assert.throws(()=>state.unbind(folder('A','child')),localized(/此目录没有独立绑定/,/No binding at this exact root/));
     state.unbind(a);
+    assert.throws(()=>state.unbind(a),localized(/ndct s 查看当前项目的根目录/,/nodicarta status/));
     assert.equal(resolve(a),null);
     assert.ok(resolve(c).token===other.token);
     state.logout(other.id);
@@ -202,11 +248,11 @@ test('private state cannot be redirected using a linked home or hard-linked file
     const {folder,root,home,file,state}=fixture(t);
     const other=folder('outside');
     fs.symlinkSync(other,home,linkType);
-    try { assert.throws(()=>state.load(),/Unsafe/); }
+    try { assert.throws(()=>state.load(),localized(/存储位置不安全/,/Unsafe/)); }
     finally { fs.unlinkSync(home); }
     fs.mkdirSync(home,{mode:0o700});
     fs.writeFileSync(file,'invalid',{mode:0o600});
-    assert.throws(()=>state.load(),/Invalid/);
+    assert.throws(()=>state.load(),localized(/状态无效/,/Invalid/));
     fs.linkSync(file,path.join(root,'shared'));
-    assert.throws(()=>state.load(),/Unsafe/);
+    assert.throws(()=>state.load(),localized(/存储位置不安全/,/Unsafe/));
 });

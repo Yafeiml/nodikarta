@@ -2,21 +2,21 @@
 
 [English](README.md)
 
-本指南适用于 Core 2.1.2。已有安装请先看[备份、升级和还原](#备份升级和还原)。
+本指南适用于 Core 2.2.3。已有安装请先看[备份、升级和还原](#备份升级和还原)。
 
 ## 首次安装
 
-在持续在线的 Linux x86-64 主机上装好 Docker Engine、Docker Compose 插件和 curl 后，运行下面这一条命令安装 Core 2.1.2。精简系统还需安装 iproute2 和 util-linux。以普通账号执行时，安装器会通过 sudo 请求管理员权限。
+在持续在线的 Linux x86-64 主机上装好 Docker Engine、Docker Compose 插件和 curl 后，运行下面这一条命令安装 Core 2.2.3。精简系统还需安装 iproute2 和 util-linux。以普通账号执行时，安装器会通过 sudo 请求管理员权限。
 
 ```sh
-(installer=$(mktemp) && trap 'rm -f "$installer"' EXIT && curl -fsSL https://raw.githubusercontent.com/Yafeiml/nodikarta/v2.1.2/deploy/public/install.sh -o "$installer" && sh "$installer")
+(installer=$(mktemp) && trap 'rm -f "$installer"' EXIT && curl -fsSL https://raw.githubusercontent.com/Yafeiml/nodikarta/v2.2.3/deploy/public/install.sh -o "$installer" && sh "$installer")
 ```
 
 安装器在 `/home/docker/nodicarta` 部署 Core 和 PostgreSQL 18，自动建库，分别生成应用账号和数据库管理员的密码，并把 Core 的连接串写入私有的 `.env` 文件。只有 Core 对宿主机开放端口。如果你想沿用自己的 PostgreSQL，可以直接按[复用已有 PostgreSQL](#复用已有-postgresql) 一节安装。
 
 1. 打开终端显示的**网页地址**。默认端口是 8080。如果主机上只有一个符合条件的可信局域网地址，同一网络的电脑可以直接打开它。如果显示的是 `127.0.0.1`，请在安装 Core 的主机上打开。
 2. 输入终端同时显示的**一次性安装码**，设置管理员账号和密码。安装码有效期为 30 分钟。已有管理员时，再次运行安装器会显示登录地址。
-3. 登录后点「项目 → 创建项目」，再到「连接器 → 添加连接器」。给每个智能体单独选择项目和权限。可以[通过远程 MCP 直连](../../docs/operations/CORE_REMOTE_MCP.zh-CN.md)，也可在智能体所在的电脑上安装[轻量启动器](../../launcher/README.zh-CN.md)，按目录选择项目。
+3. 登录后点「项目 → 创建项目」，再到「连接器 → 添加连接器」。为各智能体单独创建 API 密钥，逐项目设置只读或读写。可以[通过远程 MCP 直连](../../docs/operations/CORE_REMOTE_MCP.zh-CN.md)，也可在智能体所在的电脑上安装[轻量启动器](../../launcher/README.zh-CN.md)，按目录选择项目。
 
 项目记录与附件原件在 `data/postgres/`，网页登录密钥在 `data/keys/`。后续维护命令都在 `/home/docker/nodicarta` 目录执行。如果还未创建管理员，安装码就已过期，可以运行 `sudo docker compose restart core`，再用 `sudo docker compose logs --tail=50 core` 查看新码。
 
@@ -30,7 +30,7 @@
 
 ## 复用已有 PostgreSQL
 
-如果已有 PostgreSQL，要让新安装的 Core 使用它，先将 [v2.1.2 源码中 `deploy/public/`](https://github.com/Yafeiml/nodikarta/tree/v2.1.2/deploy/public) 的内容复制到一个新的长期部署目录。以下命令在这个新目录执行。
+如果已有 PostgreSQL，要让新安装的 Core 使用它，先将 [v2.2.3 源码中 `deploy/public/`](./) 的内容复制到一个新的长期部署目录。以下命令在这个新目录执行。
 
 1. 在已有 PostgreSQL 的管理员 `psql` 交互终端创建专用角色和数据库。`\password` 会提示输入密码，密码不会进入 SQL 命令历史。
 
@@ -75,7 +75,9 @@ docker compose -p nodicarta-restore up -d --no-build
 
 在演练主机上打开 `http://127.0.0.1:18080/`，登录并检查项目、知识历史和一份附件原件。备份时已有连接器的项目还应核对连接器的授权范围。
 
-**升级到 2.1.2**。先完成备份与恢复演练，记录原镜像摘要。已有安装会沿用原来的镜像设置。将部署目录 `.env` 中的 `NODICARTA_CORE_IMAGE` 改为 `ghcr.io/yafeiml/nodikarta-core:2.1.2`，然后执行以下命令。
+**升级到 2.2.3**。先完成备份与恢复演练，记录原镜像摘要。已有安装会沿用原来的镜像设置。将部署目录 `.env` 中的 `NODICARTA_CORE_IMAGE` 改为 `ghcr.io/yafeiml/nodikarta-core:2.2.3`，然后执行以下命令。
+
+若原来使用公开镜像 `ghcr.io/yafeiml/nodikarta-core:2.1.2`，请保留该镜像以便配合升级前数据库回滚。
 
 ```sh
 sudo docker compose pull core
@@ -83,7 +85,9 @@ sudo docker compose up -d --no-build core
 sudo docker compose ps
 ```
 
-登录后台核对项目和历史修订。首次使用远程 MCP 时，为已有项目创建连接器。让只读智能体查询一条已知决定，再到「项目 → 活动记录」核对来源。若迁移后需回滚，将升级前的镜像连接到匹配的恢复专库与密钥，保留新库以便核对后续新增数据。
+登录后台核对项目、历史修订及附件原件。从 Core 2.0.0 或 2.1.2 升级后，原有密钥、单项目权限和撤销状态保持不变。若旧版启动器正在使用某把密钥，请先[迁移旧登录](../../launcher/README.zh-CN.md#迁移旧登录)，再给它增加项目。直连客户端修改授权后，请更新项目指引并重新连接。调用 `list_projects` 核对权限，请智能体查询一条已知决定，再到「项目 → 活动记录」核对来源。
+
+若迁移后需回滚，将升级前的镜像连接到匹配的恢复专库与密钥，保留新库以便核对后续新增数据。
 
 忘记管理员密码时，在运行目录执行以下命令并按提示重设。
 

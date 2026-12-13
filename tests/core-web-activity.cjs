@@ -28,9 +28,9 @@ async function issue(page, label, project, mode) {
     await page.locator('[data-open=create-connector]').click();
     const form=page.locator('dialog[open] form');
     await form.locator('input[name=name]').fill(label);
-    assert.equal(await form.locator('select[name=projectId]').inputValue(),project);
-    assert.equal(await form.locator('select[name=accessMode]').inputValue(),'readOnly');
-    await form.locator('select[name=accessMode]').selectOption(mode);
+    assert.equal(await form.locator('input[name=projectIds]:checked').inputValue(),project);
+    assert.equal(await form.locator('select[name=accessModes]:enabled').inputValue(),'readOnly');
+    await form.locator('select[name=accessModes]:enabled').selectOption(mode);
     assert.equal(await submit(page,'生成连接配置',form),200);
     const token=await page.locator('dialog[open] #connector-token').inputValue();
     secrets.add(token);
@@ -48,7 +48,14 @@ async function issue(page, label, project, mode) {
     const workspace=page.locator('#workspace-launcher');
     assert.equal(await workspace.locator('#launcher-login').inputValue(),'nodicarta login '+base+'/mcp');
     assert.equal(await workspace.locator('#launcher-bind').inputValue(),'nodicarta bind '+project);
-    assert.match(await workspace.locator('#launcher-install').inputValue(),/^npm install -g --ignore-scripts --allow-remote=root https:\/\/github\.com\/Yafeiml\/nodikarta\/releases\/download\/v2\.1\.2\/nodicarta-2\.1\.2\.tgz && nodicarta setup$/);
+    if (await workspace.locator('a[download="nodicarta-2.2.3.tgz"]').count()) {
+        assert.equal(await workspace.locator('#launcher-install').inputValue(),'npm install -g --ignore-scripts ./nodicarta-2.2.3.tgz && nodicarta setup');
+        const packageFile=await page.request.get(base+'/connectors?handler=Launcher');
+        assert.equal(packageFile.status(),200);
+        assert.ok((await packageFile.body()).length > 1000);
+    } else {
+        assert.match(await workspace.locator('#launcher-install').inputValue(),/^npm install -g --ignore-scripts --allow-remote=root https:\/\/github\.com\/Yafeiml\/nodikarta\/releases\/download\/v2\.2\.3\/nodicarta-2\.2\.3\.tgz && nodicarta setup$/);
+    }
     assert.ok(!(await workspace.innerHTML()).includes(token));
     await workspace.locator('[data-close]').click();
     assert.ok(await issued.isVisible());
@@ -99,7 +106,7 @@ async function checkConnectorSetup(page, project, shots, lang) {
     const form=page.locator('#create-connector form');
     const label=en?'Design review':'主开发';
     await form.locator('input[name=name]').fill(label);
-    await form.locator('select[name=accessMode]').selectOption(mode);
+    await form.locator('select[name=accessModes]:enabled').selectOption(mode);
     assert.equal(await submit(page,en?'Generate configuration':'生成连接配置',form),200);
     const dialog=page.locator('#connector-config[open]');
     const token=await dialog.locator('#connector-token').inputValue();
@@ -484,7 +491,7 @@ async function checkAdmin(page, shots, data) {
     await assertCounts(page,project,{knowledge:2,assets:4,connectors:1});
     proof('撤销独立连接器后失效，原有条目及其他授权保留');
     await checkQuoteDiagnostics(page,shots,project,reader,writer,decision);
-    return {project,primaryName,connectorId:writer.id,readerId:reader.id,assetId:asset.assetId,oldOriginalSha256:hash(oldLogo)};
+    return {project,other,primaryName,connectorId:writer.id,readerId:reader.id,assetId:asset.assetId,oldOriginalSha256:hash(oldLogo)};
 }
 
 async function checkQuoteDiagnostics(page, shots, project, reader, writer, decision) {
@@ -635,6 +642,90 @@ async function checkLanguages(browser, page, project, connector, reader, shots) 
     proof('英文与法文浏览器自动显示英文，繁体中文浏览器显示中文；手动英文保留原筛选并跨页面生效，可恢复自动');
 }
 
+async function checkKeyAccess(page, projects, shots) {
+    const [first,second]=projects, label='跨项目助手 '+randomUUID().slice(0,6);
+    await page.goto('/connectors');
+    await page.locator('[data-open=create-connector]').click();
+    const create=page.locator('#create-connector');
+    const grant=(form,id)=>form.locator('[data-grant-project="'+id+'"]');
+    await create.locator('[name=name]').fill(label);
+    await create.locator('button[type=submit]').click();
+    assert.ok(await create.locator('[data-grant-error]').isVisible());
+    await grant(create,first).getByRole('checkbox').check();
+    await grant(create,first).locator('select').selectOption('readWrite');
+    await create.locator('[type=search]').fill(second);
+    assert.ok(await grant(create,first).isHidden());
+    await grant(create,second).getByRole('checkbox').check();
+    assert.equal(await grant(create,second).locator('select').inputValue(),'readOnly');
+    assert.equal(await create.locator('[data-grant-count]').innerText(),'2');
+    await create.locator('[type=search]').clear();
+    await screenshot(page,shots,'multi-project-create-zh',1440);
+    assert.equal(await submit(page,'生成连接配置',create),200);
+    const config=page.locator('#connector-config');
+    const token=await config.locator('#connector-token').inputValue();
+    secrets.add(token);
+    const prompt=await config.locator('#agent-setup').inputValue();
+    const configKey=Object.keys(JSON.parse(await config.locator('#mcp-config').inputValue()).mcpServers)[0];
+    for (const id of ['#agent-setup','#project-instructions','#skill-guidance']) {
+        const text=await page.locator(id).inputValue();
+        assert(!text.includes(token) && !text.includes(label));
+        for(const term of [configKey,'list_projects','projectId']) assert.ok(text.includes(term),term);
+    }
+    const client=remote(base,token);
+    const list=async()=>Object.fromEntries((await client.tool('list_projects',{})).items.map(g=>[g.projectId,g.accessMode]));
+    assert.deepEqual(await list(),{[first]:'readWrite',[second]:'readOnly'});
+    await Promise.all([page.waitForNavigation(),config.locator('[data-close]').click()]);
+    const row=page.locator('tr[data-key-id]').filter({hasText:label});
+    assert.equal(await row.count(),1);
+    assert.equal(await row.locator('[data-grant-id]').count(),2);
+    const key=await row.getAttribute('data-key-id');
+    assert.equal(configKey,'nodicarta_'+key.slice(0,8));
+    assert(!(await page.content()).includes(token));
+    await screenshot(page,shots,'multi-project-keys-zh',1440);
+    await page.goto('/connectors?projectId='+second);
+    assert.equal(await row.locator('[data-grant-id]').count(),1);
+    const secondId=await row.locator('[data-grant-id]').getAttribute('data-grant-id');
+    await page.goto(connectorDetails(second,secondId));
+    assert.equal(await page.locator('#agent-setup').inputValue(),prompt);
+    assert((await page.locator('#connector-handoff').innerText()).includes('X-Nodicarta-Project: '+second));
+    const edit=page.locator('#edit-key[open]');
+    const openEdit=async()=>{
+        await row.getByRole('link',{name:'管理权限'}).click();
+        await edit.waitFor();
+        assert.equal(await edit.locator('[name=keyId]').inputValue(),key);
+    };
+    await openEdit();
+    assert.equal(await edit.locator('[data-grant-count]').innerText(),'2');
+    await screenshot(page,shots,'multi-project-access-zh-narrow',350);
+    assert(await edit.evaluate(el=>el.scrollWidth<=el.clientWidth));
+    await grant(edit,first).locator('select').selectOption('readOnly');
+    await grant(edit,second).getByRole('checkbox').uncheck();
+    const stale=await edit.locator('form').evaluate(el=>Array.from(new FormData(el)));
+    assert.equal(await submit(page,'保存权限',edit),302);
+    await page.waitForURL(url=>!url.searchParams.has('editKey'));
+    assert.deepEqual(await list(),{[first]:'readOnly'});
+    assert.equal((await page.request.post('/connectors?handler=Update',{
+        headers:{'Content-Type':'application/x-www-form-urlencoded'},data:new URLSearchParams(stale).toString()
+    })).status(),409);
+    await openEdit();
+    await grant(edit,second).getByRole('checkbox').check();
+    assert.equal(await submit(page,'保存权限',edit),302);
+    await page.waitForURL(url=>!url.searchParams.has('editKey'));
+    assert.deepEqual(await list(),{[first]:'readOnly',[second]:'readOnly'});
+    assert.equal(await row.locator('[data-grant-id]').count(),2);
+    assert.notEqual(await row.locator('[data-grant-id]').first().getAttribute('data-grant-id'),secondId);
+    await page.goto(connectorDetails(second,secondId));
+    assert.equal(await page.locator('#agent-setup').count(),0);
+    assert((await page.locator('#connector-handoff').innerText()).includes('历史授权'));
+    await row.getByRole('button',{name:'撤销密钥'}).click();
+    const revoke=page.locator('#revoke-'+key+'[open]');
+    assert.equal(await revoke.locator('li').count(),2);
+    assert.equal(await submit(page,'撤销密钥',revoke),302);
+    assert.equal((await client.request('tools/list',{})).status,401);
+    await page.setViewportSize({width:1440,height:900});
+    proof('多项目密钥创建、搜索保留勾选、权限修改、过期编辑拒绝、项目移除与再授权、旧记录保留和整把撤销');
+}
+
 async function main({origin,cookies,data}) {
     base = origin;
     const browser = await chromium.launch({channel:'msedge',headless:true});
@@ -649,6 +740,7 @@ async function main({origin,cookies,data}) {
         result.layout = await checkPageWidths(page,result.project);
         await checkLanguages(browser,page,result.project,result.connectorId,result.readerId,shots);
         await checkConnectorSetup(page,result.project,shots,'zh');
+        await checkKeyAccess(page,[result.project,result.other],shots);
         fs.writeFileSync(path.join(shots,'results.json'),JSON.stringify({checkedAt:new Date().toISOString(),browser:browser.version(),checks,...result},null,2));
         console.log('验收产物 '+shots);
     } finally {await browser.close();}

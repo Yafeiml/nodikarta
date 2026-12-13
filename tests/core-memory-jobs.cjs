@@ -12,8 +12,10 @@ module.exports = async function checkMemoryJobs({origin, owner, data, admin, res
         const digest = createHash('sha256').update(token).digest('hex');
         data(`INSERT INTO projects(id,name,owner_id,request_id) VALUES('${project}','${label}','${owner}',gen_random_uuid())
             ON CONFLICT DO NOTHING;
-            INSERT INTO connectors(id,project_id,name,access_mode,request_id,token_digest)
-            VALUES('${connector}','${project}','${label}','${mode}',gen_random_uuid(),decode('${digest}','hex'));`);
+            INSERT INTO connector_keys(id,owner_id,request_id,token_digest)
+            VALUES('${connector}','${owner}',gen_random_uuid(),decode('${digest}','hex'));
+            INSERT INTO connectors(id,key_id,project_id,name,access_mode,request_id)
+            SELECT id,id,'${project}','${label}','${mode}',request_id FROM connector_keys WHERE id='${connector}';`);
         return {project, connector, ...remote(origin, token)};
     }
     const writer = fixture('Review worker');

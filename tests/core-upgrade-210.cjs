@@ -1,4 +1,4 @@
-// node tests/core-upgrade-210.cjs <published Core 2.0.0 DLL> <candidate Core 2.1.2 DLL>
+// node tests/core-upgrade-210.cjs <published Core 2.0.0 or 2.1.2 DLL> <candidate Core DLL>
 // Both services run in sequence on the fixture's loopback port and disposable database.
 const assert = require('node:assert/strict');
 const {randomUUID} = require('node:crypto');
@@ -7,18 +7,21 @@ const {basename, resolve} = require('node:path');
 const runFixture = require('./core-activity.cjs');
 const {remote} = require('./core-connectors.cjs');
 
-function verifyBuild(file, version) {
+function buildVersion(file) {
     assert.equal(basename(file), 'ProjectHub.Core.dll');
     const deps = JSON.parse(readFileSync(file.replace(/\.dll$/, '.deps.json'), 'utf8'));
-    assert.ok(deps.libraries['ProjectHub.Core/' + version], 'Expected Core ' + version);
+    return Object.keys(deps.libraries).find(k=>k.startsWith('ProjectHub.Core/'))?.split('/')[1];
 }
 
 async function main() {
-    assert.equal(process.argv.length, 4, 'Supply the 2.0.0 and 2.1.2 DLLs in that order.');
+    assert.equal(process.argv.length, 4, 'Supply the old and current Core DLLs in that order.');
     // core-activity reserves the optional second argument for the older schema-10 migration.
     const candidate = resolve(process.argv.pop());
-    verifyBuild(process.argv[2], '2.0.0');
-    verifyBuild(candidate, '2.1.2');
+    const previous = buildVersion(process.argv[2]);
+    assert.ok(['2.0.0','2.1.2'].includes(previous));
+    const current = readFileSync(resolve(__dirname,'../src/ProjectHub.Core/ProjectHub.Core.csproj'),'utf8')
+        .match(/<Version>([^<]+)<\/Version>/)[1];
+    assert.equal(buildVersion(candidate),current);
     await runFixture(async ({origin, admin, submitForm, data, restartBinary}) => {
         assert.equal(data('SELECT max(version) FROM schema_version'), '12');
         const projectRequest = randomUUID();
@@ -69,9 +72,14 @@ async function main() {
         const ledger = () => data(`SELECT count(*) FROM audit_log WHERE connector_id='${writer.id}'
             AND request_id='${change.requestId}' AND action='knowledge.commit' AND result='success'`);
         assert.equal(ledger(), '1');
-        console.log('PASS Core 2.0.0 setup, grants, revocation, two revisions, original and receipt');
+        const legacy = data('SELECT id,project_id,request_id,access_mode,token_digest,revoked_at FROM connectors ORDER BY id');
+        console.log('PASS Core '+previous+' setup, grants, revocation, two revisions, original and receipt');
 
         await restartBinary(candidate);
+        assert.equal(data('SELECT max(version) FROM schema_version'), '13');
+        assert.ok(data(`SELECT c.id,c.project_id,k.request_id,c.access_mode,k.token_digest,k.revoked_at
+            FROM connectors c JOIN connector_keys k ON k.id=c.key_id AND c.id=k.id
+            WHERE NOT k.requires_project ORDER BY c.id`) === legacy, 'Legacy grant data changed during migration');
         const details = '/connectors?projectId=' + projectId + '&connectorId=' + writer.id + '&receiptId=' + change.requestId;
         const page = await admin(details);
         assert.equal(page.status, 200, 'Admin session must survive the upgrade');
@@ -102,7 +110,28 @@ async function main() {
         assert.deepEqual(await receipt(), saved);
         assert.deepEqual(await writer.tool('submit_knowledge_commit', change), saved);
         assert.equal(ledger(), '1');
-        console.log('PASS Core 2.1.2 reuses sign-in, scoped guidance, old grants, revoked access, history, original, receipt and audit');
+        console.log('PASS Core '+current+' reuses sign-in, scoped guidance, old grants, revoked access, history, original, receipt and audit');
+
+        // An existing installation can add a second project without rotating the
+        // first token. A stale client that still omits the selector must stop.
+        const requestId = randomUUID();
+        await submitForm('/projects', {name:'Archive', requestId});
+        const archive = data(`SELECT id FROM projects WHERE request_id='${requestId}'`);
+        const body = new URLSearchParams({__RequestVerificationToken:csrf, keyId:writer.id, keyVersion:1});
+        for (const [id,mode] of [[projectId,'readWrite'],[archive,'readOnly']]) {
+            body.append('projectIds',id);
+            body.append('accessModes',mode);
+        }
+        assert.equal((await admin('/connectors?handler=Update',{method:'POST',body})).status,302);
+        assert.deepEqual((await writer.tool('list_projects',{})).items.map(p=>[p.projectId,p.accessMode]).sort(),
+            [[projectId,'readWrite'],[archive,'readOnly']].sort());
+        await writer.tool('submit_knowledge_commit',change,/invalid_argument/);
+        await writer.tool('submit_knowledge_commit',{...change,projectId:archive},/forbidden/);
+        assert.deepEqual(await writer.tool('submit_knowledge_commit',{...change,projectId}),saved);
+        assert.equal(ledger(),'1');
+        assert.deepEqual((await reader.tool('list_projects',{})).items.map(p=>p.projectId),[projectId]);
+        assert.equal((await revoked.request('tools/list', {})).status,401);
+        console.log('PASS migrated writer gains exactly one read-only project, keeps its original receipt and requires an explicit project');
     });
 }
 

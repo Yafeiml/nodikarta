@@ -93,7 +93,7 @@ builder.Services.AddRateLimiter(options =>
     {
         var request = context.Request;
         var client = context.Connection.RemoteIpAddress?.ToString() ?? "local";
-        if (request.Path.StartsWithSegments("/mcp"))
+        if (request.Path.StartsWithSegments("/mcp") || request.Path.StartsWithSegments("/launcher"))
             return RateLimitPartition.GetFixedWindowLimiter("mcp:" + client,
                 _ => new FixedWindowRateLimiterOptions { PermitLimit = 360, Window = TimeSpan.FromMinutes(1) });
         if (HttpMethods.IsGet(request.Method) && request.Path.StartsWithSegments("/login"))
@@ -156,6 +156,7 @@ app.MapGet("/", async (HttpContext context) =>
 });
 app.MapRazorPages();
 app.MapRemoteMemory();
+app.MapLauncherAccess();
 await app.RunAsync();
 return 0;
 

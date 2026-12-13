@@ -14,7 +14,7 @@
     }
         @if (Model.Detail.TryGetProperty("connectorId", out var connector))
         {
-            <span>@T("来源连接器", "Source connector") <a asp-page="/Connectors" asp-fragment="@("connector-" + connector.GetGuid())">@Model.Detail.GetProperty("sourceLabel").GetString()</a></span>
+            <span>@T("来源连接器", "Source connector") <a asp-page="/Connectors" asp-route-projectId="@p.Id" asp-route-connectorId="@connector.GetGuid()" asp-fragment="connector-handoff">@Model.Detail.GetProperty("sourceLabel").GetString()</a></span>
         }
         else
         {
@@ -81,7 +81,7 @@
                 <td>
                     @if (r.ConnectorId.HasValue)
                     {
-                        <a asp-page="/Connectors" asp-fragment="@("connector-" + r.ConnectorId)">@r.SourceLabel</a>
+                        <a asp-page="/Connectors" asp-route-projectId="@p.Id" asp-route-connectorId="@r.ConnectorId" asp-fragment="connector-handoff">@r.SourceLabel</a>
                         <small>@T("连接器", "Connector")</small>
                     }
                     else

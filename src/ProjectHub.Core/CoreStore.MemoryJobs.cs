@@ -81,7 +81,7 @@ public sealed partial class CoreStore
         var digest = SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { summary, evidence, itemId, baseVersion }));
         await using var conn = await db.OpenConnectionAsync();
         await using var tx = await conn.BeginTransactionAsync();
-        var grant = await RequireConnectorAsync(conn, tx, scope.Token, true);
+        var grant = await RequireConnectorAsync(conn, tx, scope, true);
         if (Activity is { } activity) activity.RequestId = requestId;
         await LockMemoryRequestAsync(conn, tx, grant.ConnectorId, requestId, queue: true);
         await using var status = Query(conn, tx, """

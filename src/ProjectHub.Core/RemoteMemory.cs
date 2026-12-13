@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Unicode;
 using Microsoft.AspNetCore.Http.Features;
 using ModelContextProtocol;
@@ -24,6 +25,8 @@ internal static class RemoteMemory
     {
         services.AddScoped(provider => provider.GetRequiredService<IHttpContextAccessor>().HttpContext!
             .Features.Get<ProjectAccess>() ?? throw new InvalidOperationException("Connector required"));
+        services.AddScoped(provider => provider.GetRequiredService<IHttpContextAccessor>().HttpContext!
+            .Features.Get<ConnectorSession>() ?? throw new InvalidOperationException("Connector required"));
         services.AddMcpServer(options =>
         {
             options.ServerInfo = new() { Name = "nodicarta", Title = "Nodicarta Core",
@@ -46,11 +49,15 @@ internal static class RemoteMemory
                 activity.Action = "connector.discover";
                 activity.IsRead = true;
                 var response = await next(request, ct);
-                var scope = request.Services!.GetRequiredService<ProjectAccess>();
-                if (!request.Services!.GetRequiredService<CoreStore>().ReviewEnabled(scope.ProjectId))
+                var session = request.Services!.GetRequiredService<ConnectorSession>();
+                var store = request.Services!.GetRequiredService<CoreStore>();
+                var writers = session.Grants.Where(g => g.AccessMode == "readWrite").ToList();
+                if (!writers.Any(g => store.ReviewEnabled(g.ProjectId)))
                     response.Tools = response.Tools.Where(t => t.Name != "queue_memory_review").ToList();
-                if (scope.Connector.AccessMode == "readOnly")
+                if (writers.Count==0)
                     response.Tools = response.Tools.Where(t => t.Annotations?.ReadOnlyHint == true).ToList();
+                if (session.RequiresProject)
+                    response.Tools = response.Tools.Select(WithProjectSelector).ToList();
                 activity.MatchCount = response.Tools.Count;
                 return response;
             });
@@ -80,6 +87,17 @@ internal static class RemoteMemory
                 activity.IsRead = activity.Action is not ("knowledge.commit" or "memory.check" or "asset.publish" or "memory.propose" or "memory.review");
                 try
                 {
+                    var http = request.Services!.GetRequiredService<IHttpContextAccessor>().HttpContext!;
+                    var session = request.Services!.GetRequiredService<ConnectorSession>();
+                    if (request.Params is { Name: not "list_projects" } tool)
+                    {
+                        var grant = SelectProject(session,tool.Arguments);
+                        SetActivity(activity,grant);
+                        http.Features.Set(new ProjectAccess(session.Token,grant));
+                        if (!activity.IsRead && grant.AccessMode != "readWrite")
+                            throw new MemoryApiError(403,"forbidden","This project is read-only.");
+                    }
+                    else if (request.Params?.Arguments?.Count>0) throw InvalidProject();
                     if (request.Params is { Name: "get_knowledge_history", Arguments: { } args })
                     {
                         if (args.TryGetValue("verifyQuotes", out var excerpts) && excerpts.ValueKind != JsonValueKind.Null)
@@ -107,6 +125,51 @@ internal static class RemoteMemory
                 }
             });
         });
+    }
+
+    // Tool descriptors are cached by the MCP SDK. Clone before decorating a
+    // response, so a multi-project request never changes a single-project schema.
+    private static Tool WithProjectSelector(Tool tool)
+    {
+        if(tool.Name=="list_projects") return tool;
+        var json=JsonSerializer.SerializeToNode(tool,McpJsonUtilities.DefaultOptions)!.AsObject();
+        var schema=json["inputSchema"]!.AsObject();
+        var properties=schema["properties"]?.AsObject();
+        if(properties==null) schema["properties"]=properties=new JsonObject();
+        properties["projectId"]=new JsonObject
+        {
+            ["type"]="string", ["format"]="uuid",
+            ["description"]="Required. Use the exact projectId from list_projects for the intended project. Ask if unclear."
+        };
+        var required=schema["required"]?.AsArray();
+        if(required==null) schema["required"]=required=new JsonArray();
+        required.Add("projectId");
+        return json.Deserialize<Tool>(McpJsonUtilities.DefaultOptions)!;
+    }
+
+    private static MemoryApiError InvalidProject() =>
+        new(400,"invalid_argument","Use list_projects and pass one exact projectId to each project tool.");
+
+    private static ConnectorAccess SelectProject(ConnectorSession session,IDictionary<string,JsonElement>? args)
+    {
+        if(args!=null && args.TryGetValue("projectId",out var value))
+        {
+            if(value.ValueKind!=JsonValueKind.String || !value.TryGetGuid(out var id) || id==Guid.Empty)
+                throw InvalidProject();
+            var grant=session.Grants.SingleOrDefault(g=>g.ProjectId==id)
+                ?? throw new MemoryApiError(403,"forbidden","Project not authorized.");
+            args.Remove("projectId");
+            return grant;
+        }
+        if(session.RequiresProject || session.Grants.Count!=1) throw InvalidProject();
+        return session.Grants[0];
+    }
+
+    private static void SetActivity(CoreActivityRequest activity,ConnectorAccess grant)
+    {
+        activity.ConnectorId=grant.ConnectorId;
+        activity.ProjectId=grant.ProjectId;
+        activity.AccessMode=grant.AccessMode;
     }
 
     private static void ValidateQuoteArguments(IDictionary<string, JsonElement>? args)
@@ -179,20 +242,27 @@ internal static class RemoteMemory
             }
             if (context.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } size)
                 size.MaxRequestBodySize = 12 * 1024 * 1024;
-            if (!AuthenticationHeaderValue.TryParse(headers.Authorization, out var authorization)
+            if (headers.Authorization.Count!=1 || !AuthenticationHeaderValue.TryParse(headers.Authorization, out var authorization)
                 || !authorization.Scheme.Equals("Bearer", StringComparison.OrdinalIgnoreCase)
                 || authorization.Parameter is not string token
-                || await context.RequestServices.GetRequiredService<CoreStore>().AuthenticateConnectorAsync(token) is not { } grant)
+                || await context.RequestServices.GetRequiredService<CoreStore>().AuthenticateConnectorAsync(token) is not { } session)
             {
                 context.Response.Headers.WWWAuthenticate = "Bearer";
                 context.Response.StatusCode = StatusCodes.Status401Unauthorized;
                 return;
             }
-            context.Features.Set(new ProjectAccess(token, grant));
-            var activity = context.Features.Get<CoreActivityRequest>()!;
-            activity.ConnectorId = grant.ConnectorId;
-            activity.ProjectId = grant.ProjectId;
-            activity.AccessMode = grant.AccessMode;
+            if(headers.TryGetValue("X-Nodicarta-Project",out var selected))
+            {
+                if(selected.Count!=1 || !Guid.TryParseExact(selected[0],"D",out var id)
+                    || session.Grants.SingleOrDefault(g=>g.ProjectId==id) is not { } grant)
+                {
+                    context.Response.StatusCode=StatusCodes.Status403Forbidden;
+                    return;
+                }
+                session=new(token,[grant],false);
+            }
+            context.Features.Set(session);
+            if(session.Grants.Count==1) SetActivity(context.Features.Get<CoreActivityRequest>()!,session.Grants[0]);
             await next();
         }));
         app.MapMcp("/mcp");
@@ -201,11 +271,8 @@ internal static class RemoteMemory
 
 internal sealed class MemoryTools
 {
-    [McpServerTool(Name = "list_projects", ReadOnly = true), Description("Read the authorized project's identity and permission.")]
-    public static object Projects(ProjectAccess scope) => new
-    {
-        items = new[] { new { scope.ProjectId, name = scope.Connector.ProjectName, scope.Connector.AccessMode } }
-    };
+    [McpServerTool(Name = "list_projects", ReadOnly = true), Description("List authorized projects, exact project IDs and per-project permissions. Never assume the first entry is intended.")]
+    public static object Projects(ConnectorSession session) => session.Projects();
 
     [McpServerTool(Name = "get_project_snapshot", ReadOnly = true),
      Description("Start here for project questions and before saving a project decision. Pass the original task. Check truncated entries and their evidence in history.")]

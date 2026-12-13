@@ -87,7 +87,7 @@
   });
   document.addEventListener("close",event=>{
     const dialog=event.target;
-    if (dialog.id === "connector-config") {
+    if (dialog.id === "connector-config" || dialog.id === "edit-key") {
       dialog.replaceChildren();
       location.replace(dialog.dataset.return);
       return;
@@ -97,6 +97,45 @@
   window.addEventListener("pagehide",()=>{
     document.getElementById("connector-config")?.remove();
   });
+
+  for (const form of document.querySelectorAll(".grant-form")) {
+    const search = form.querySelector("input[type=search]");
+    const rows = [...form.querySelectorAll("[data-grant-project]")];
+    const error = form.querySelector("[data-grant-error]");
+    function showMatches() {
+      const needle = search.value.trim().toLowerCase();
+      let matches = 0;
+      for (const row of rows) {
+        const label = row.querySelector("label").textContent.toLowerCase();
+        row.hidden = !label.includes(needle) && !row.dataset.grantProject.includes(needle);
+        if (!row.hidden) matches++;
+      }
+      form.querySelector("[data-no-project]").hidden = matches > 0;
+    }
+    function sync() {
+      // Filtered rows keep their current grants. Only a checked project's
+      // access selector is submitted, in the same order as the project IDs.
+      let count = 0;
+      for (const row of rows) {
+        const checked = row.querySelector("input").checked;
+        row.querySelector("select").disabled = !checked;
+        if (checked) count++;
+      }
+      form.querySelector("[data-grant-count]").textContent = count;
+      return count > 0 && count <= 256;
+    }
+    search.addEventListener("input", showMatches);
+    search.addEventListener("keydown", e=>{ if(e.key === "Enter") e.preventDefault(); });
+    form.addEventListener("change", ()=>{ error.hidden = sync(); });
+    form.addEventListener("submit", e=>{
+      if (!sync()) {
+        e.preventDefault();
+        error.hidden = false;
+        search.focus();
+      }
+    });
+    sync();
+  }
 
   // Group consecutive equivalent reads within the visible page; each receipt remains individually accessible.
   function foldReads() {

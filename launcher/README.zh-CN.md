@@ -8,11 +8,35 @@
 
 需要 Node.js 22 及以上版本和 npm。Windows 还需要 PowerShell 7（`pwsh.exe`）保护凭据。在 PowerShell 7 或兼容的 Unix 终端执行：
 
+从 Core 后台「连接器 → 目录绑定」下载启动器。在下载目录中执行下面的命令。
+
 ```sh
-npm install -g --ignore-scripts --allow-remote=root https://github.com/Yafeiml/nodikarta/releases/download/v2.1.2/nodicarta-2.1.2.tgz && nodicarta setup
+npm install -g --ignore-scripts ./nodicarta-2.2.3.tgz && nodicarta setup
 ```
 
-命令只在本次安装中允许直接下载指定安装包，并跳过安装脚本。如果本机策略禁止从 URL 安装，请从发行页下载安装包和对应的 SHA-256 文件，核对哈希后运行 `npm install -g --ignore-scripts ./nodicarta-2.1.2.tgz && nodicarta setup`。
+启动器 2.2.3 的帮助、提示和错误信息跟随操作系统的显示语言。中文环境使用简体中文，其他语言使用英语。Linux 按 `LC_ALL`、`LC_MESSAGES`、`LANG` 的顺序确定语言。命令名、项目名称和 MCP 数据保持原样。
+
+## 数字菜单
+
+在项目目录输入 `ndct` 或 `nodicarta`，输入序号并按回车。向导显示本机绑定，选 **3** 可向 Core 核实当前权限。
+
+- **1** 登录 Core。已有登录时，选 **2** 直接从授权项目中选择，无需复制 ID。替换绑定会先显示原项目和新项目，按回车保留原绑定。
+- **4** 查看项目和目录。**5** 只解绑当前根目录。**6** 选择一份登录并解除它的所有绑定。确认前会列出受影响的目录。
+- **7** 检查或更新 Skill。**8** 查看命令。**9** 查看 MCP 配置。**0** 或在主菜单直接回车退出。
+
+完成操作后自动回到菜单。修改绑定后重新连接 MCP。也可继续直接运行简写和完整命令。输入 `ndct h` 查看帮助，`ndct h u` 查看解绑示例。通过管道调用或重定向输出时，无参数只显示帮助。
+
+| 简写 | 完整命令 | 作用 |
+|---|---|---|
+| `ndct l` | `nodicarta login` | 登录 Core |
+| `ndct p` | `nodicarta projects` | 查看项目、登录和绑定 |
+| `ndct b` | `nodicarta bind` | 绑定当前目录 |
+| `ndct s` | `nodicarta status` | 核对当前项目和权限 |
+| `ndct u` | `nodicarta unbind` | 仅解绑当前根目录 |
+| `ndct o` | `nodicarta logout` | 注销指定登录，解除其全部绑定 |
+| `ndct k u` | `nodicarta skill update` | 同步随包 Skill |
+
+在交互终端中，`ndct b` 遇到多个候选时会列出项目、登录 ID 和权限，输入序号选择，按回车取消。脚本中请使用 `ndct b 项目ID`，同一项目有多份授权时加 `--login 登录ID`。用命令直接改绑时须传入 `--replace`，使用向导时按提示确认即可。
 
 默认把随包 Skill 安装到 `~/.agents/skills/nodicarta`，并输出不含凭据的 MCP 配置。将输出合并到客户端的**用户私有配置**一次。客户端格式不同时，按输出的程序和参数添加名称为 `nodicarta` 的 stdio 服务，等效命令为 `nodicarta mcp`。不要固定启动目录，也不要保留重复指向这些项目的全局直连入口。
 
@@ -23,12 +47,20 @@ npm install -g --ignore-scripts --allow-remote=root https://github.com/Yafeiml/n
 
 ## 登录与绑定
 
-1. 在 Core 的「连接器 → 添加连接器」中选定一个项目和所需权限，关闭前复制令牌。建议为不同智能体单独签发，以便分别撤销。
+1. 在 Core 的「连接器 → 添加连接器」勾选一个或多个项目，逐项选择只读或读写。为各智能体单独签发 API 密钥，方便分别撤销。关闭弹窗前复制密钥。
 2. 在电脑上打开终端，进入**要绑定的项目根目录**。运行 `nodicarta login`，按提示输入自己的 Core 地址。也可以从「连接器 → 目录绑定」复制带地址的登录命令，例如 `nodicarta login https://core.example.org`。
-3. 在隐藏提示处粘贴项目令牌。不要把令牌写进命令行、项目文件或聊天。登录后核对项目、权限和目录。出现 `[Y/n]` 时按回车绑定，输入 `n` 则只保存登录。已有其他绑定时，启动器不会自动覆盖。
-4. 运行 `nodicarta status` 核对结果。每份授权单独登录一次。如需稍后绑定或将同一项目绑定到另一个独立目录，在目标目录用 `nodicarta projects` 查看登录 ID，再执行 `nodicarta bind 登录ID`。只有一份登录时可直接用 `nodicarta bind`。
+3. 在隐藏提示处粘贴 API 密钥。不要把密钥写进命令行、项目文件或聊天。先核对权限和当前目录。**有多个项目时输入序号绑定，回车跳过。** 只有一个项目时，在 `[Y/n]` 处按回车绑定，输入 `n` 跳过。
+4. 其他目录可以共用这次登录。在目标目录运行 `nodicarta projects` 刷新授权列表，再执行 `nodicarta bind 项目ID`，填入完整项目 ID。若多个登录均可访问该项目，用 `nodicarta bind 项目ID --login 登录ID` 指定。只有一个可选项目且登录唯一时可直接运行 `nodicarta bind`。在各目录执行 `nodicarta status` 核对。
+
+Core 2.2.0 用 API 密钥换取启动器登录凭据。启动器保存登录凭据和 API 密钥的指纹。同一登录下，每个目录分别领取仅限一个项目的独立凭据，stdio 连接只使用当前目录的凭据。
 
 从该目录重连 MCP，让智能体调用 `list_projects`，将项目 ID、权限和 Core 对照。再到第二个项目和一个未绑定的目录分别测试。未绑定时应只看到 `nodicarta_status`。终端的 status 验证当前终端目录。开启写入前还要核对智能体实际使用的工作区。
+
+## 迁移旧登录
+
+为 2.1.2 的旧密钥增加项目前，先升级 Core 和启动器。运行 `nodicarta projects`，逐个执行 `nodicarta migrate 登录ID`。只有一份旧登录时可省略 ID。迁移会保留原目录，为每个目录换发独立凭据。密钥须仍只授权原项目，权限和已绑定目录都未变化。条件不符时保留原本机状态，核对权限和目录后再试。
+
+重新连接 MCP，逐目录核对绑定。现在可以到「连接器 → 管理权限」增加项目，运行 `nodicarta projects` 刷新列表后绑定新目录。如果旧密钥已增加项目，请用这把密钥重新登录并核对绑定。
 
 ## 自托管地址
 
@@ -50,8 +82,9 @@ npm install -g --ignore-scripts --allow-remote=root https://github.com/Yafeiml/n
 
 子目录继承绑定，嵌套的 Git、Mercurial、Subversion 仓库会阻断继承。绑定不能互相嵌套。请使用真实路径，避免目录链接。原目录被重建后需重新确认绑定。无法向 Core 核对授权时停止访问。切换工作区、修改绑定或授权后需重连。提交中断时先按请求编号查询回执。
 
-- 在绑定根目录执行 `nodicarta unbind`，目录已删除时可用 `nodicarta unbind 原路径`。确认需要改绑时执行 `nodicarta bind ID --replace`。
-- `nodicarta login 地址 --replace` 更新这台 Core 上同一项目的本地授权，使用它的其他绑定也会随之更新。旧令牌需在 Core 撤销。
-- `nodicarta logout 登录ID` 清除该登录和相关绑定。要让令牌本身失效，请到 Core 撤销连接器。卸载前按需移除受管 Skill、退出登录，再执行 `npm uninstall -g nodicarta` 并移除客户端配置。
+- 更改某个项目的权限（包括降为只读）或移除该项目时，对应的目录凭据立即失效，其他项目不受影响。项目仍获授权或重新授权后，核对 ID，在各受影响目录执行 `nodicarta bind 项目ID --login 登录ID --replace`，重连 MCP 并用 `nodicarta status` 检查。
+- 在绑定根目录执行 `nodicarta unbind` 仅解除该目录的绑定。目录已删除时可用 `nodicarta unbind 原路径`。要改绑其他项目，核对目标后执行 `nodicarta bind 项目ID --replace`。
+- 更换密钥时执行 `nodicarta login 地址 --replace --login 登录ID`。新密钥须覆盖这份登录下所有已绑定的项目。核验各目录后，到 Core 撤销旧密钥。
+- `nodicarta logout 登录ID` 会注销这份登录并使其全部目录凭据失效。要让 API 密钥和它的所有登录失效，在 Core 点击「撤销密钥」。卸载前可按需移除受管 Skill、退出登录，再执行 `npm uninstall -g nodicarta` 并移除客户端配置。
 
-Windows 状态位于 `%LOCALAPPDATA%\Nodicarta\Launcher`，令牌由当前用户的 DPAPI 加密。其他系统使用 `~/.nodicarta` 私有目录（0700），令牌保存在仅当前用户可读写的文件（0600）中。不要把状态目录放入仓库或同步盘。目录绑定用于防止误选项目。能以同一系统账户任意执行命令的程序仍有该账户的权限，互不信任的智能体应使用不同系统账户。
+Windows 状态位于 `%LOCALAPPDATA%\Nodicarta\Launcher`，令牌由当前用户的 DPAPI 加密。其他系统使用 `~/.nodicarta` 私有目录（0700），凭据保存在仅当前用户可读写的文件（0600）中。不要把状态目录放入仓库或同步盘。目录绑定用于防止误选项目。能以同一系统账户任意执行命令的程序仍有该账户的权限，互不信任的智能体应使用不同系统账户。

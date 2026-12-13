@@ -44,7 +44,7 @@
   宣传推广要取用最新的品牌标志、海报与产品配图，运营与客服需要查阅定稿文档。纯文本的记忆工具带不走文件，也分不清“某张图只是传到了文件夹里”和“这是团队正式拍板采用的版本”。脉络把决定、依据与原件版本锚定在一起，远端主机无需翻找聊天记录，就能直接查清缘由并下载对应的原件。
 
 - **每个智能体按职责获得权限**<br>
-  每个连接器只授权一个项目。客服智能体拿到只读权限就能查决定和依据，无需持有源码，也无法改写项目记录。负责整理资料的智能体可以通过独立的读写连接器保存已确认的变更，或将尚未确定的内容提交给项目负责人复核。
+  客服可以用一把 API 密钥查阅两个产品的资料。负责第一个产品的编辑用另一把密钥，在第一个项目里保存决定，在第二个项目里只读。一个项目可以授权给多个智能体，权限分别设置。
 
 ---
 
@@ -81,33 +81,33 @@
 
 ## 开始使用
 
-脉络 Core 2.1.2 在一台持续在线的主机上保存项目决定、依据和共享原件。每个智能体单独授权，接手的一端无需持有项目源码。
+脉络 Core 2.2.3 在一台持续在线的主机上保存项目决定、依据和共享原件。每个智能体单独授权，接手的一端无需持有项目源码。
 
 **1. 安装 Core 和数据库。** 准备一台已装好 Docker Engine、Docker Compose 插件和 curl 的 Linux x86-64 主机，运行下面这一条命令。安装器会启动 Core 和 PostgreSQL，自动生成数据库密码并为 Core 配好连接。
 
 ```sh
-(installer=$(mktemp) && trap 'rm -f "$installer"' EXIT && curl -fsSL https://raw.githubusercontent.com/Yafeiml/nodikarta/v2.1.2/deploy/public/install.sh -o "$installer" && sh "$installer")
+(installer=$(mktemp) && trap 'rm -f "$installer"' EXIT && curl -fsSL https://raw.githubusercontent.com/Yafeiml/nodikarta/v2.2.3/deploy/public/install.sh -o "$installer" && sh "$installer")
 ```
 
 **2. 打开 Core 网页。** 安装完成后，终端会显示网页地址和一次性安装码。在浏览器打开这个地址，输入安装码，创建管理员账号。登录后，点「项目 → 创建项目」。
 
-**3. 给每个智能体授权。** 在「连接器 → 添加连接器」选择项目与权限。负责记录决定的一端使用读写权限，接手查询的一端先用只读权限。令牌只显示一次，请按使用场景选择接入方式。
+**3. 给每个智能体授权。** 在「连接器 → 添加连接器」勾选一个或多个项目，逐项设置只读或读写。API 密钥只显示一次，请在关闭弹窗前存入客户端密钥设置。以后可通过「管理权限」增减项目或调整权限，沿用原密钥。
 
-**只做一个项目，或智能体在云端运行。** [通过远程 MCP 直连 Core](docs/operations/CORE_REMOTE_MCP.zh-CN.md)。可以复制安装指令，也可以手动填写 Streamable HTTP 地址和认证头。不要把令牌发到聊天里。需要 [脉络 Skill](skills/nodicarta/SKILL.md) 时，从 [GitHub 技能目录](https://github.com/Yafeiml/nodikarta/tree/main/skills/nodicarta) 导入，或在「连接器 → 官方 Skill」下载 ZIP。
+**Octop 等云端智能体。** [通过远程 MCP 直连 Core](docs/operations/CORE_REMOTE_MCP.zh-CN.md#连接两个智能体)。填写 Streamable HTTP 地址和认证头，密钥不要发到聊天里。涉及多个项目时，先调用 `list_projects`，再为每次项目操作传入目标 `projectId`。需要 [脉络 Skill](skills/nodicarta/SKILL.md) 时，从 [GitHub 技能目录](https://github.com/Yafeiml/nodikarta/tree/main/skills/nodicarta) 导入，或在「连接器 → 官方 Skill」下载 ZIP。
 
-**一台电脑上有多个项目目录。** 准备 Node.js 22 或更高版本，在 PowerShell 7 或 Unix 终端安装[轻量启动器](launcher/README.zh-CN.md)。
-
-```sh
-npm install -g --ignore-scripts --allow-remote=root https://github.com/Yafeiml/nodikarta/releases/download/v2.1.2/nodicarta-2.1.2.tgz && nodicarta setup
-```
-
-启动器默认安装通用 Skill。将终端输出的 `nodicarta mcp` 标准输入输出（stdio）配置加入客户端一次。然后在**要绑定的项目根目录**运行下面的命令。
+**一台电脑上有多个项目目录。** 准备 Node.js 22 或更高版本，在 PowerShell 7 或 Unix 终端安装[轻量启动器](launcher/README.zh-CN.md)。运行下方命令即可安装或更新启动器和受管 Skill。
 
 ```sh
-nodicarta login
+npm install -g --ignore-scripts --allow-remote=root https://github.com/Yafeiml/nodikarta/releases/download/v2.2.3/nodicarta-2.2.3.tgz && nodicarta setup
 ```
 
-按提示输入自己的 Core 地址，再在隐藏输入框中粘贴项目令牌。公网必须使用 HTTPS。使用[可信局域网的 HTTP 地址](launcher/README.zh-CN.md#自托管地址)时，请先核对地址并确认明文传输风险。核对项目、权限和目录后，按回车绑定。每个项目分别登录一次，运行 `nodicarta status` 检查结果，再重新连接 MCP。
+将安装命令输出的 `nodicarta mcp` 标准输入输出（stdio）配置加入客户端一次。在**要绑定的项目目录**运行以下命令。
+
+```sh
+ndct
+```
+
+输入序号并按回车。首次使用选 **1**，填写 Core 地址，在隐藏提示处粘贴 API 密钥，按序号选择项目。公网使用 HTTPS，[可信局域网的 HTTP 地址](launcher/README.zh-CN.md#自托管地址)需先确认明文传输风险。已有登录时选 **2**，直接给当前目录绑定或切换项目。每个目录都有独立凭据。选 **3** 核对权限，选 **0** 退出向导。绑定变更后重新连接 MCP。
 
 在一个聊天里作出决定，再到另一个智能体新开聊天，询问改了什么、为什么。到「项目 → 记忆检查」核对保存回执及版本。
 

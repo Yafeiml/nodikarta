@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
-    <Version>2.1.2</Version>
+    <Version>2.2.3</Version>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
@@ -10,6 +10,7 @@
     <PackageReference Include="ModelContextProtocol.AspNetCore" Version="2.4.0" />
   </ItemGroup>
   <ItemGroup>
+    <Content Include="launcher-dist/nodicarta-$(Version).tgz" Condition="Exists('launcher-dist/nodicarta-$(Version).tgz')" CopyToPublishDirectory="PreserveNewest" />
     <EmbeddedResource Include="../../skills/nodicarta/SKILL.md" LogicalName="nodicarta/SKILL.md" />
     <EmbeddedResource Include="../../skills/nodicarta/references/recall.md" LogicalName="nodicarta/references/recall.md" />
     <EmbeddedResource Include="../../skills/nodicarta/references/sync.md" LogicalName="nodicarta/references/sync.md" />

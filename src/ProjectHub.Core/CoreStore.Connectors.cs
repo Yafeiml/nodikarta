@@ -5,7 +5,8 @@ namespace ProjectHub.Core;
 
 internal sealed record ConnectorAccess(Guid ConnectorId, Guid ProjectId, string ProjectName, string Name, string AccessMode);
 public sealed record ManagedConnector(Guid Id, Guid ProjectId, string ProjectName, string Name, string AccessMode,
-    DateTimeOffset CreatedAt, DateTimeOffset? RevokedAt, DateTimeOffset? LastUsedAt);
+    DateTimeOffset CreatedAt, DateTimeOffset? RevokedAt, DateTimeOffset? LastUsedAt, Guid KeyId, long KeyVersion, bool RequiresProject);
+public sealed record ConnectorPermission(Guid ProjectId, string AccessMode);
 internal sealed record ConnectorOffer(Guid Id, string Token);
 
 public sealed partial class CoreStore
@@ -28,44 +29,148 @@ public sealed partial class CoreStore
             WHERE connector_id IS NOT NULL;
         """;
 
-    internal async Task<ConnectorOffer?> IssueConnectorAsync(Guid ownerId, long sessionVersion, Guid projectId,
-        string name, string accessMode, Guid requestId)
-    {
-        if (!IsValidName(name, 120) || accessMode is not ("readOnly" or "readWrite") ||
-            projectId == Guid.Empty || requestId == Guid.Empty)
-            throw new ArgumentException();
 
-        var id = Guid.NewGuid();
-        var token = "ncm_" + Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-        await using var conn = await db.OpenConnectionAsync();
-        await using var tx = await conn.BeginTransactionAsync();
-        await RequireOwnerSessionAsync(conn, tx, ownerId, sessionVersion);
-        // A replay of the issue form must neither mint an extra credential nor reveal a previous one.
-        await using var issue = Query(conn, tx, """
-            INSERT INTO projecthub.connectors(id,project_id,name,access_mode,request_id,token_digest)
-            SELECT $1,id,$2,$3,$4,$5 FROM projecthub.projects WHERE owner_id=$6 AND id=$7
-            ON CONFLICT(request_id) DO NOTHING
-            """, id, name.Trim(), accessMode, requestId, TokenDigest(token), ownerId, projectId);
-        if (await issue.ExecuteNonQueryAsync() != 1) return null;
-        await AuditAsync(conn, tx, ownerId, "connector.created", projectId,
-            objectId: id, requestId: requestId, detail: accessMode);
-        await tx.CommitAsync();
-        return new(id, token);
+    // The old connector id remains the source of every historical record. One
+    // key now owns independent grants; removing and re-adding creates a new one.
+    private const string ProjectKeysSchema = """
+        CREATE TABLE projecthub.connector_keys (
+            id uuid PRIMARY KEY,
+            owner_id uuid NOT NULL REFERENCES projecthub.owner_account(id),
+            request_id uuid NOT NULL UNIQUE,
+            token_digest bytea UNIQUE,
+            version bigint NOT NULL DEFAULT 1,
+            requires_project boolean NOT NULL DEFAULT false,
+            revoked_at timestamptz,
+            CHECK ((token_digest IS NULL) = (revoked_at IS NOT NULL))
+        );
+        INSERT INTO projecthub.connector_keys(id,owner_id,request_id,token_digest,revoked_at)
+            SELECT c.id,p.owner_id,c.request_id,c.token_digest,c.revoked_at
+            FROM projecthub.connectors c JOIN projecthub.projects p ON p.id=c.project_id;
+        ALTER TABLE projecthub.connectors ADD COLUMN key_id uuid REFERENCES projecthub.connector_keys(id);
+        UPDATE projecthub.connectors SET key_id=id;
+        ALTER TABLE projecthub.connectors ALTER COLUMN key_id SET NOT NULL, DROP COLUMN token_digest;
+        CREATE UNIQUE INDEX active_project_grant ON projecthub.connectors(key_id,project_id) WHERE revoked_at IS NULL;
+        CREATE TABLE projecthub.launcher_logins (
+            id uuid PRIMARY KEY, key_id uuid NOT NULL REFERENCES projecthub.connector_keys(id),
+            token_digest bytea NOT NULL UNIQUE, created_at timestamptz NOT NULL DEFAULT clock_timestamp()
+        );
+        CREATE INDEX launcher_key ON projecthub.launcher_logins(key_id);
+        CREATE TABLE projecthub.launcher_bindings (
+            login_id uuid NOT NULL REFERENCES projecthub.launcher_logins(id) ON DELETE CASCADE,
+            binding_id uuid NOT NULL, connector_id uuid NOT NULL REFERENCES projecthub.connectors(id),
+            token_digest bytea NOT NULL UNIQUE, created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+            PRIMARY KEY(login_id,binding_id)
+        );
+        CREATE INDEX launcher_grant ON projecthub.launcher_bindings(connector_id);
+        """;
+
+    private static void ValidatePermissions(IReadOnlyList<ConnectorPermission> permissions)
+    {
+        if (permissions.Count is 0 or > 256 ||
+            permissions.Any(p => p.ProjectId == Guid.Empty || p.AccessMode is not ("readOnly" or "readWrite")) ||
+            permissions.Select(p => p.ProjectId).Distinct().Count() != permissions.Count)
+            throw new ArgumentException();
     }
 
-    internal async Task<bool> RevokeConnectorAsync(Guid ownerId, long sessionVersion, Guid connectorId)
+    private static async Task<bool> OwnsAllAsync(NpgsqlConnection conn, NpgsqlTransaction tx, Guid owner,
+        IReadOnlyList<ConnectorPermission> permissions)
+    {
+        await using var count = Query(conn, tx, """
+            SELECT count(*) FROM projecthub.projects WHERE owner_id=$1 AND id=ANY($2)
+            """, owner, permissions.Select(p => p.ProjectId).ToArray());
+        return (long)(await count.ExecuteScalarAsync())! == permissions.Count;
+    }
+
+    private async Task AddGrantAsync(NpgsqlConnection conn, NpgsqlTransaction tx, Guid owner, Guid key,
+        Guid grant, string name, ConnectorPermission permission, Guid requestId)
+    {
+        await using var create = Query(conn, tx, """
+            INSERT INTO projecthub.connectors(id,key_id,project_id,name,access_mode,request_id)
+            VALUES ($1,$2,$3,$4,$5,$6)
+            """, grant,key,permission.ProjectId,name,permission.AccessMode,requestId);
+        await create.ExecuteNonQueryAsync();
+        await AuditAsync(conn, tx, owner, "connector.created", permission.ProjectId,
+            objectId:grant,requestId:requestId,detail:permission.AccessMode);
+    }
+
+    internal async Task<ConnectorOffer?> IssueConnectorAsync(Guid ownerId, long sessionVersion,
+        string name, IReadOnlyList<ConnectorPermission> permissions, Guid requestId)
+    {
+        if (!IsValidName(name,120) || requestId == Guid.Empty) throw new ArgumentException();
+        ValidatePermissions(permissions);
+        var key = Guid.NewGuid();
+        var token = NewSecret("ncm_");
+        await using var conn = await db.OpenConnectionAsync();
+        await using var tx = await conn.BeginTransactionAsync();
+        await RequireOwnerSessionAsync(conn,tx,ownerId,sessionVersion);
+        if (!await OwnsAllAsync(conn,tx,ownerId,permissions)) return null;
+        await using var create = Query(conn, tx, """
+            INSERT INTO projecthub.connector_keys(id,owner_id,request_id,token_digest,requires_project)
+            VALUES($1,$2,$3,$4,$5) ON CONFLICT(request_id) DO NOTHING
+            """, key,ownerId,requestId,TokenDigest(token),permissions.Count>1);
+        if (await create.ExecuteNonQueryAsync()!=1) return null;
+        for (var i=0;i<permissions.Count;i++)
+            await AddGrantAsync(conn,tx,ownerId,key,i==0?key:Guid.NewGuid(),name.Trim(),permissions[i],
+                i==0?requestId:Guid.NewGuid());
+        await tx.CommitAsync();
+        return new(key,token);
+    }
+
+    internal Task<bool> RevokeConnectorAsync(Guid ownerId, long sessionVersion, Guid connectorId) =>
+        ChangeGrantsAsync(ownerId,sessionVersion,connectorId,null,null);
+
+    internal Task<bool> UpdateConnectorAsync(Guid ownerId, long sessionVersion, Guid keyId, long keyVersion,
+        IReadOnlyList<ConnectorPermission> permissions)
+    {
+        ValidatePermissions(permissions);
+        return ChangeGrantsAsync(ownerId,sessionVersion,keyId,keyVersion,permissions);
+    }
+
+    private async Task<bool> ChangeGrantsAsync(Guid owner, long sessionVersion, Guid key, long? version,
+        IReadOnlyList<ConnectorPermission>? permissions)
     {
         await using var conn = await db.OpenConnectionAsync();
         await using var tx = await conn.BeginTransactionAsync();
-        await RequireOwnerSessionAsync(conn, tx, ownerId, sessionVersion);
-        await using var revoke = Query(conn, tx, """
-            UPDATE projecthub.connectors c SET token_digest=NULL,revoked_at=clock_timestamp()
-            FROM projecthub.projects p
-            WHERE c.id=$1 AND c.project_id=p.id AND p.owner_id=$2 AND c.revoked_at IS NULL
-            RETURNING c.project_id
-            """, connectorId, ownerId);
-        if (await revoke.ExecuteScalarAsync() is not Guid projectId) return false;
-        await AuditAsync(conn, tx, ownerId, "connector.revoked", projectId, objectId: connectorId);
+        await RequireOwnerSessionAsync(conn,tx,owner,sessionVersion);
+        if (permissions!=null && !await OwnsAllAsync(conn,tx,owner,permissions)) return false;
+        await using var update = Query(conn, tx, """
+            UPDATE projecthub.connector_keys SET version=version+1,
+                token_digest=CASE WHEN $4 THEN NULL ELSE token_digest END,
+                revoked_at=CASE WHEN $4 THEN clock_timestamp() ELSE NULL END,
+                requires_project=requires_project OR $5
+            WHERE id=$1 AND owner_id=$2 AND revoked_at IS NULL AND ($3::bigint IS NULL OR version=$3)
+            """, key,owner,version,permissions==null,permissions?.Count>1);
+        if(await update.ExecuteNonQueryAsync()!=1) return false;
+        var grants=await ActiveGrantsAsync(conn,tx,key);
+        if(grants.Count==0) return false;
+        var next=permissions?.ToDictionary(p=>p.ProjectId) ?? [];
+        foreach(var g in grants)
+        {
+            next.Remove(g.ProjectId,out var wanted);
+            if(wanted?.AccessMode==g.AccessMode) continue;
+            await using var edit=Query(conn,tx,"""
+                UPDATE projecthub.connectors SET access_mode=coalesce($2::text,access_mode),
+                    revoked_at=CASE WHEN $2 IS NULL THEN clock_timestamp() ELSE NULL END WHERE id=$1
+                """,g.ConnectorId,wanted?.AccessMode);
+            await edit.ExecuteNonQueryAsync();
+            // Changing rights never broadens an existing local directory credential.
+            await using var invalidate=Query(conn,tx,"DELETE FROM projecthub.launcher_bindings WHERE connector_id=$1",g.ConnectorId);
+            await invalidate.ExecuteNonQueryAsync();
+            await AuditAsync(conn,tx,owner,wanted==null?"connector.revoked":"connector.permission",
+                g.ProjectId,objectId:g.ConnectorId,detail:wanted?.AccessMode);
+        }
+        if (permissions==null)
+        {
+            await using var clear=Query(conn,tx,"DELETE FROM projecthub.launcher_logins WHERE key_id=$1",key);
+            await clear.ExecuteNonQueryAsync();
+        }
+        else if(next.Count>0)
+        {
+            // A stale session must not silently start operating on another project.
+            await using var mark=Query(conn,tx,"UPDATE projecthub.connector_keys SET requires_project=true WHERE id=$1",key);
+            await mark.ExecuteNonQueryAsync();
+            foreach(var p in next.Values) await AddGrantAsync(conn,tx,owner,key,Guid.NewGuid(),grants[0].Name,p,Guid.NewGuid());
+        }
         await tx.CommitAsync();
         return true;
     }
@@ -75,8 +180,8 @@ public sealed partial class CoreStore
         await using var cmd = AdminQuery("""
             SELECT c.id,c.project_id,p.name,c.name,c.access_mode,c.created_at,c.revoked_at,
                 (SELECT max(a.occurred_at) FROM projecthub.audit_log a
-                 WHERE a.connector_id=c.id AND a.result='success' AND a.entry='mcp')
-            FROM projecthub.connectors c JOIN projecthub.projects p ON p.id=c.project_id
+                 WHERE a.connector_id=c.id AND a.result='success' AND a.entry='mcp'),c.key_id,k.version,k.requires_project
+            FROM projecthub.connectors c JOIN projecthub.connector_keys k ON k.id=c.key_id JOIN projecthub.projects p ON p.id=c.project_id
             WHERE p.owner_id=$1 AND ($2::uuid IS NULL OR c.project_id=$2)
             ORDER BY c.revoked_at IS NOT NULL,c.created_at DESC,c.id
             """, owner, projectId);
@@ -85,39 +190,87 @@ public sealed partial class CoreStore
         while (await reader.ReadAsync())
             connectors.Add(new(reader.GetGuid(0), reader.GetGuid(1), reader.GetString(2), reader.GetString(3),
                 reader.GetString(4), reader.GetDateTime(5), reader.IsDBNull(6) ? null : reader.GetDateTime(6),
-                reader.IsDBNull(7) ? null : reader.GetDateTime(7)));
+                reader.IsDBNull(7) ? null : reader.GetDateTime(7),reader.GetGuid(8),reader.GetInt64(9),reader.GetBoolean(10)));
         return connectors;
     }
 
-    internal async Task<ConnectorAccess?> AuthenticateConnectorAsync(string token)
-    {
-        if (token.Length != 68 || !token.StartsWith("ncm_", StringComparison.Ordinal)) return null;
-        await using var conn = await db.OpenConnectionAsync();
-        await using var tx = await conn.BeginTransactionAsync();
-        return await ReadConnectorAsync(conn, tx, token);
-    }
+    private static string NewSecret(string prefix) => prefix+Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+    private static bool ValidToken(string token,string prefix) =>
+        token.Length==68 && token.StartsWith(prefix,StringComparison.Ordinal) && token.AsSpan(4).IndexOfAnyExcept("0123456789abcdefABCDEF")<0;
 
-    private static async Task<ConnectorAccess?> ReadConnectorAsync(NpgsqlConnection conn, NpgsqlTransaction tx, string token)
+    private static async Task<List<ConnectorAccess>> ActiveGrantsAsync(NpgsqlConnection conn, NpgsqlTransaction tx,
+        Guid key, Guid? grant=null)
     {
-        await using var cmd = Query(conn, tx, """
+        await using var cmd=Query(conn,tx,"""
             SELECT c.id,c.project_id,p.name,c.name,c.access_mode FROM projecthub.connectors c
             JOIN projecthub.projects p ON p.id=c.project_id
-            WHERE c.token_digest=$1 AND c.revoked_at IS NULL FOR SHARE OF c
-            """, TokenDigest(token));
-        await using var reader = await cmd.ExecuteReaderAsync();
-        return await reader.ReadAsync()
-            ? new(reader.GetGuid(0), reader.GetGuid(1), reader.GetString(2), reader.GetString(3), reader.GetString(4))
-            : null;
+            JOIN projecthub.connector_keys k ON k.id=c.key_id AND k.owner_id=p.owner_id
+            WHERE c.key_id=$1 AND c.revoked_at IS NULL AND ($2::uuid IS NULL OR c.id=$2)
+            ORDER BY c.created_at,c.id FOR SHARE OF c
+            """,key,grant);
+        var grants=new List<ConnectorAccess>();
+        await using var reader=await cmd.ExecuteReaderAsync();
+        while(await reader.ReadAsync())
+            grants.Add(new(reader.GetGuid(0),reader.GetGuid(1),reader.GetString(2),reader.GetString(3),reader.GetString(4)));
+        return grants;
     }
 
-    // Keep the grant locked until the operation commits, even if the same token passed the HTTP check.
-    private static async Task<ConnectorAccess> RequireConnectorAsync(NpgsqlConnection conn, NpgsqlTransaction tx,
-        string token, bool write)
+    private static async Task<(Guid Id,bool Explicit)?> KeyAsync(NpgsqlConnection conn,NpgsqlTransaction tx,string token)
     {
-        var access = await ReadConnectorAsync(conn, tx, token)
-            ?? throw new MemoryApiError(401, "unauthenticated", "连接器凭据无效或已撤销。");
-        if (write && access.AccessMode != "readWrite")
-            throw new MemoryApiError(403, "forbidden", "此连接器只有该项目的只读权限。");
+        if(!ValidToken(token,"ncm_")) return null;
+        await using var find=Query(conn,tx,"""
+            SELECT id,requires_project FROM projecthub.connector_keys
+            WHERE token_digest=$1 AND revoked_at IS NULL FOR SHARE
+            """,TokenDigest(token));
+        await using var row=await find.ExecuteReaderAsync();
+        return await row.ReadAsync() ? (row.GetGuid(0),row.GetBoolean(1)) : null;
+    }
+
+    internal async Task<ConnectorSession?> AuthenticateConnectorAsync(string token)
+    {
+        if(!ValidToken(token,"ncm_")) return null;
+        await using var conn=await db.OpenConnectionAsync();
+        await using var tx=await conn.BeginTransactionAsync();
+        return await SessionAsync(conn,tx,token);
+    }
+
+    private static async Task<ConnectorSession?> SessionAsync(NpgsqlConnection conn,NpgsqlTransaction tx,string token,
+        Guid? expectedGrant=null)
+    {
+        var key=await KeyAsync(conn,tx,token);
+        if(key!=null)
+        {
+            var grants=await ActiveGrantsAsync(conn,tx,key.Value.Id,expectedGrant);
+            return grants.Count==0 ? null : new(token,grants,key.Value.Explicit);
+        }
+        // Lock the key before its sessions/bindings, in the same order as a
+        // permission edit. A child token can never be used to mint another.
+        await using var lockKey=Query(conn,tx,"""
+            SELECT k.id FROM projecthub.launcher_bindings b
+            JOIN projecthub.launcher_logins l ON l.id=b.login_id
+            JOIN projecthub.connector_keys k ON k.id=l.key_id
+            WHERE b.token_digest=$1 AND k.revoked_at IS NULL FOR SHARE OF k
+            """,TokenDigest(token));
+        if(await lockKey.ExecuteScalarAsync() is not Guid keyId) return null;
+        await using var bind=Query(conn,tx,"""
+            SELECT b.connector_id FROM projecthub.launcher_logins l
+            JOIN projecthub.launcher_bindings b ON b.login_id=l.id
+            WHERE l.key_id=$1 AND b.token_digest=$2 FOR SHARE OF l,b
+            """,keyId,TokenDigest(token));
+        if(await bind.ExecuteScalarAsync() is not Guid id || expectedGrant.HasValue && id!=expectedGrant) return null;
+        var grant=await ActiveGrantsAsync(conn,tx,keyId,id);
+        return grant.Count==1 ? new(token,grant,false) : null;
+    }
+
+    private static async Task<ConnectorAccess> RequireConnectorAsync(NpgsqlConnection conn,NpgsqlTransaction tx,
+        ProjectAccess scope,bool write)
+    {
+        var session=await SessionAsync(conn,tx,scope.Token,scope.Connector.ConnectorId);
+        var access=session?.Grants.SingleOrDefault();
+        if (access==null || access.ProjectId!=scope.ProjectId)
+            throw new MemoryApiError(401,"unauthenticated","连接器凭据无效或已撤销。");
+        if (write && (access.AccessMode!="readWrite" || scope.Connector.AccessMode!="readWrite"))
+            throw new MemoryApiError(403,"forbidden","此连接器只有该项目的只读权限。");
         return access;
     }
 }

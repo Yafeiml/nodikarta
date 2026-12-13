@@ -36,7 +36,7 @@ public sealed partial class CoreStore
 
     private async Task<Guid> RequireReaderAsync(NpgsqlConnection conn, NpgsqlTransaction tx, ProjectAccess scope)
     {
-        var grant = await RequireConnectorAsync(conn, tx, scope.Token, false);
+        var grant = await RequireConnectorAsync(conn, tx, scope, false);
         if (grant.ProjectId != scope.ProjectId || grant.ConnectorId != scope.Connector.ConnectorId)
             throw UnknownResource();
         return grant.ConnectorId;
@@ -102,7 +102,7 @@ public sealed partial class CoreStore
     {
         await using var conn = await db.OpenConnectionAsync();
         await using var tx = await conn.BeginTransactionAsync();
-        var grant = await RequireConnectorAsync(conn, tx, scope.Token, false);
+        var grant = await RequireConnectorAsync(conn, tx, scope, false);
         return await ReceiptAsync(conn, tx, grant.ConnectorId, requestId);
     }
 
@@ -112,7 +112,7 @@ public sealed partial class CoreStore
             outcome is not ("pending" or "unchanged" or "blocked" or "failed")) throw InvalidInput();
         await using var conn = await db.OpenConnectionAsync();
         await using var tx = await conn.BeginTransactionAsync();
-        var grant = await RequireConnectorAsync(conn, tx, scope.Token, true);
+        var grant = await RequireConnectorAsync(conn, tx, scope, true);
         if (Activity is { } activity) activity.RequestId = requestId;
         await LockMemoryRequestAsync(conn, tx, grant.ConnectorId, requestId);
         await using var mark = Query(conn, tx, """
@@ -138,7 +138,7 @@ public sealed partial class CoreStore
         if (Activity is { } activity) activity.RequestId = input.RequestId;
         await using var conn = await db.OpenConnectionAsync();
         await using var tx = await conn.BeginTransactionAsync();
-        var grant = await RequireConnectorAsync(conn, tx, scope.Token, true);
+        var grant = await RequireConnectorAsync(conn, tx, scope, true);
         await LockMemoryRequestAsync(conn, tx, grant.ConnectorId, input.RequestId);
         await using var reserve = Query(conn, tx, """
             INSERT INTO projecthub.memory_checks AS c(project_id,connector_id,request_id,title,outcome,fingerprint)

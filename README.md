@@ -44,7 +44,7 @@ Running development, promotion, support, and testing across multiple hosts aroun
   Promotion agents need current brand marks, posters, and product visuals; operations and support need approved guides and reference files. Plain-text memory leaves files behind, and cannot tell the difference between "a file sitting in a folder" and "the exact version approved for this release." Nodicarta binds decisions, supporting evidence, and versioned originals together, so an authorized host without source code can trace why a file was chosen and download the exact original it needs.
 
 - **Give each agent the access its role requires**<br>
-  Every connector belongs to one project. A support agent can read decisions and evidence without a copy of the source code. A read-only connector keeps it from changing the project's records. An author with a separate read/write connector can save a confirmed change or submit a proposal for review.
+  Give a support agent read-only access to both products. Give the editor a separate API key to record decisions for the first product and read the second. Each project can have several keys, and each key can have different permissions in each project.
 
 ---
 
@@ -81,33 +81,33 @@ Today, you can self-host Nodicarta to run multiple projects across your own devi
 
 ## Getting Started
 
-Nodicarta Core 2.1.2 keeps decisions, evidence and shared originals on an always-on host. Each agent gets its own project permission and can use project knowledge without a source checkout.
+Nodicarta Core 2.2.3 keeps decisions, evidence and shared originals on an always-on host. Each agent gets its own project permission and can use project knowledge without a source checkout.
 
 **1. Install Core and its database.** On a Linux x86-64 machine with Docker Engine, the Docker Compose plugin and curl installed, run this command. It starts Core and PostgreSQL, generates the database credentials and connects Core to its database.
 
 ```sh
-(installer=$(mktemp) && trap 'rm -f "$installer"' EXIT && curl -fsSL https://raw.githubusercontent.com/Yafeiml/nodikarta/v2.1.2/deploy/public/install.sh -o "$installer" && sh "$installer")
+(installer=$(mktemp) && trap 'rm -f "$installer"' EXIT && curl -fsSL https://raw.githubusercontent.com/Yafeiml/nodikarta/v2.2.3/deploy/public/install.sh -o "$installer" && sh "$installer")
 ```
 
 **2. Open your Core web page.** When installation finishes, the terminal prints the web address and a one-time setup code. Open that address, enter the code and create your administrator account. Sign in and choose **Projects → Create project**.
 
-**3. Give each agent access.** Under **Connectors → Add connector**, choose the project and permissions. Give the agent recording decisions read/write access and start readers with read-only access. Each token appears only once. Choose how the agent will connect.
+**3. Give each agent access.** In **Connectors → Add connector**, select one or more projects and set read-only or read/write access for each. Save the API key in the client’s private settings before closing the dialog. You can change the projects and permissions under **Manage access** without replacing the key.
 
-**One project or a hosted agent.** [Connect directly over remote MCP](docs/operations/CORE_REMOTE_MCP.md). Copy the setup prompt or use the Streamable HTTP URL and authorization header. Keep the token out of chat. You can add the optional [Nodicarta Skill](skills/nodicarta/SKILL.md) from the [GitHub directory](https://github.com/Yafeiml/nodikarta/tree/main/skills/nodicarta) or download the ZIP under **Connectors → Official Skill**.
+**Hosted agents such as Octop.** [Connect directly over remote MCP](docs/operations/CORE_REMOTE_MCP.md#connect-two-agents). Use the Streamable HTTP URL and authorization header. Keep the key out of chat. For multiple projects, call `list_projects` and pass the chosen `projectId` to each project tool. You can add the optional [Nodicarta Skill](skills/nodicarta/SKILL.md) from the [GitHub directory](https://github.com/Yafeiml/nodikarta/tree/main/skills/nodicarta) or download the ZIP under **Connectors → Official Skill**.
 
-**Several project folders on one computer.** With Node.js 22 or later, install the [lightweight launcher](launcher/README.md) in PowerShell 7 or a Unix shell.
-
-```sh
-npm install -g --ignore-scripts --allow-remote=root https://github.com/Yafeiml/nodikarta/releases/download/v2.1.2/nodicarta-2.1.2.tgz && nodicarta setup
-```
-
-Setup installs the Skill by default. Add the printed `nodicarta mcp` stdio configuration to your client once. Then run this command **in the project folder you want to bind**.
+**Several project folders on one computer.** With Node.js 22 or later, install the [lightweight launcher](launcher/README.md) in PowerShell 7 or a Unix shell. Run this command to install or update the launcher and its managed Skill.
 
 ```sh
-nodicarta login
+npm install -g --ignore-scripts --allow-remote=root https://github.com/Yafeiml/nodikarta/releases/download/v2.2.3/nodicarta-2.2.3.tgz && nodicarta setup
 ```
 
-Enter your Core address, then paste the project token at the hidden prompt. Public servers require HTTPS. For [HTTP on a trusted LAN](launcher/README.md#self-hosted-addresses), verify the address and confirm the plaintext warning first. Check the project, permission and directory, then press Enter to bind. Sign in once per project, check `nodicarta status` and reconnect MCP.
+Add the printed `nodicarta mcp` stdio configuration to your client once. In **the folder you want to bind**, run the following command.
+
+```sh
+ndct
+```
+
+Enter a number and press Enter. Choose **1** to sign in with your Core URL and API key, then select a project. The key stays hidden. Public servers require HTTPS. For [HTTP on a trusted LAN](launcher/README.md#self-hosted-addresses), confirm the plaintext warning first. If you're signed in, choose **2** to bind this folder or switch projects. Each folder gets its own credential. Choose **3** to verify access and **0** to exit. Reconnect MCP after a binding change.
 
 Make a decision in one chat. In another client, start a new chat and ask what changed and why. Check the saved revision under **Project → Memory checks**.
 

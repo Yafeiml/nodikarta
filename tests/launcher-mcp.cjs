@@ -117,6 +117,24 @@ test('unbound sessions have no project tools and cannot choose a path in argumen
     assert.ok(f.resolutions.every(r=>r.roots===null));
 });
 
+test('a directory cannot forward project overrides or launcher credentials',async t=>{
+    const f=await fixture(t);
+    const keys=['projectId','ProjectID','PROJECTID'];
+    for (const key of keys)
+        assert.equal((await f.one('tools/call',call('get_project_snapshot',{[key]:randomUUID()}))).result.isError,true);
+    assert.equal(f.requests.length,0);
+    for (const secret of [token(),token().replace('ncm_','ncl_')]) {
+        const result=(await f.one('tools/call',call('get_project_snapshot',{task:secret}))).result;
+        assert.equal(result.isError,true);
+        assert.ok(!JSON.stringify(result).includes(secret));
+    }
+    assert.ok(f.requests.every(r=>r.params.name==='list_projects'));
+    await assert.rejects(identify({...f.grant,token:token().replace('ncm_','ncl_')}));
+    const result=(await f.one('tools/call',call('list_projects'))).result;
+    assert.deepEqual(result.structuredContent,{items:[f.project]});
+    assert.deepEqual(JSON.parse(result.content[0].text),result.structuredContent);
+});
+
 test('roots require exactly one local file URI and never fall back to the working directory',async t=>{
     const f=await fixture(t,true);
     const roots=async list=>{
@@ -172,7 +190,7 @@ test('a local rebind during Core verification blocks the pending write',async t=
     f.onIdentity=()=>{f.binding={...f.grant,bindingId:randomUUID()};};
     const result=await f.one('tools/call',call('submit_knowledge_commit'));
     assert.equal(result.result.isError,true);
-    assert.match(result.result.content[0].text,/Reconnect/);
+    assert.match(result.result.content[0].text,/Reconnect|重新连接/);
     assert.deepEqual(f.requests.map(r=>r.params.name),['list_projects']);
 });
 

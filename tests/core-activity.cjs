@@ -119,7 +119,7 @@ async function main(webCheck) {
             const original = record();
             await stop();
             await start();
-            assert.ok(Number(data('SELECT max(version) FROM schema_version'))>=12);
+            assert.ok(Number(data('SELECT max(version) FROM schema_version'))>=13);
             const current = record();
             for (const key of ['itemId','commitId','version','title','body','evidence','validity','assetRefs','createdAt'])
                 assert.deepEqual(current[key], original[key], key);
@@ -133,8 +133,10 @@ async function main(webCheck) {
             const id=randomUUID();
             const token='ncm_'+randomBytes(32).toString('hex').toUpperCase();
             const digest=createHash('sha256').update(token).digest('hex');
-            data(`INSERT INTO connectors(id,project_id,name,access_mode,request_id,token_digest)
-                VALUES('${id}','${project}','${name}','${mode}',gen_random_uuid(),decode('${digest}','hex'))`);
+            data(`INSERT INTO connector_keys(id,owner_id,request_id,token_digest)
+                VALUES('${id}','${owner}',gen_random_uuid(),decode('${digest}','hex'));
+                INSERT INTO connectors(id,key_id,project_id,name,access_mode,request_id)
+                SELECT id,id,'${project}','${name}','${mode}',request_id FROM connector_keys WHERE id='${id}'`);
             return {id, token, as: headers=>remote(origin,token,headers)};
         };
         const writer=connector('Writer & tests','readWrite');

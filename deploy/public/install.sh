@@ -26,7 +26,7 @@ src=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
 dir=${NODICARTA_INSTALL_DIR:-/home/docker/nodicarta}
 bind=${NODICARTA_BIND_ADDRESS:-}
 port=${NODICARTA_PORT:-8080}
-image=${NODICARTA_CORE_IMAGE:-ghcr.io/yafeiml/nodikarta-core:2.1.2}
+image=${NODICARTA_CORE_IMAGE:-ghcr.io/yafeiml/nodikarta-core:2.2.3}
 # For an existing stack Compose must read its own credentials, port and database topology.
 unset NODICARTA_CORE_IMAGE NODICARTA_BIND_ADDRESS NODICARTA_PORT NODICARTA_DATABASE \
     NODICARTA_DB_PASSWORD NODICARTA_POSTGRES_PASSWORD NODICARTA_LOCAL_HTTP NODICARTA_PUBLIC_URL \
@@ -71,7 +71,7 @@ private_address() {
 # Verify both the pinned deployment bundle and local copies.
 bundle_files() {
     cat <<'HASHES'
-0ce175d272efb90c4c8d83cc4588b94c76945bd88904e5a1b8d6452ffb1b81fc  init.sh
+a921886e732115181d6c223413198c6e7c55940c5d454cb913a4121f6dcbdd98  init.sh
 a21e080e1872c546f90f1e315dc5e0c0fc69693073041f7b77975d2995e9a62a  compose.yaml
 0f4f361eaaf4d184d6b7920f63ff9df157f9d1f69f982a07ad1b74c9a89ce755  compose.postgres.yaml
 7c7e9884a3857d592d8b94277086ccebb2d30d6689f7ee49bd78f64e4f598cdc  compose.external-network.yaml
@@ -127,7 +127,7 @@ else
        printf '%s\n' "$published" | tr ',' '\n' | awk -v ip="$bind" -v p="$port" '{sub(/^ +/,""); split($0,b,"->"); if (b[2] ~ /\/tcp$/ && (b[1]==ip ":" p || b[1]=="0.0.0.0:" p || b[1]=="[::]:" p)) found=1} END{exit !found}'; then
         die "Port $bind:$port is already in use. Set NODICARTA_PORT to a free port and rerun."
     fi
-    base=https://raw.githubusercontent.com/Yafeiml/nodikarta/v2.1.2/deploy/public
+    base=https://raw.githubusercontent.com/Yafeiml/nodikarta/v2.2.3/deploy/public
     bundle_files > "$stage/SHA256SUMS"
     while read -r hash file; do
         case "$src" in

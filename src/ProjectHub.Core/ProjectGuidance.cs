@@ -11,7 +11,7 @@ internal static class ProjectGuidance
         For missingLines, retry only the corrected phrases once on the same commitId. Omit any still
         unverified detail and explain the gap. Only matchedText confirms literal matches.
         If the tool is unavailable, fails, or you need other revisions, read get_knowledge_history
-        using only itemId. Avoid repeated retries. A literal match alone does not establish approval. If results
+        using itemId and, when required, projectId. Avoid repeated retries. A literal match alone does not establish approval. If results
         are thin, search_project_knowledge with specific names or synonyms. Follow currentDecision for present
         work. For past work, use the evidence and exact asset version adopted then. A published file does not
         prove adoption. Check open handoffs and later resolutions. For a full list of pending work, follow
@@ -42,14 +42,19 @@ internal static class ProjectGuidance
         Report a pending review, failed attempt or unknown outcome accurately. Do not ask for a routine save command.
         """;
 
-    internal const string ServerInstructions = "Nodicarta is the shared memory of the authorized project.\n"
-        + Read + "\n\nThe following applies only to a writable connector. Read-only clients retrieve only.\n" + Write;
+    internal const string ServerInstructions = "Nodicarta is shared project memory. Call list_projects first. When projectId is required, include the selected ID with each call. Ask the user if the intended project is ambiguous. Never guess or search across projects to resolve ambiguity. Respect each project's own accessMode.\n"
+        + Read + "\n\nThe following applies only to projects with readWrite access. For readOnly retrieve only.\n" + Write;
+
+    private const string SelectProject = "Call list_projects first. Match exactly one authorized project to the user's task. " +
+        "Ask if unclear. Pass its projectId to every other tool, including history, assets and receipts. " +
+        "Do not probe other projects. Check accessMode each time. For readOnly retrieve only. ";
 
     // Keep the private binding separate from the portable, public skill.
-    public static string WithSkill(string key, string accessMode) =>
+    public static string WithSkill(string key, string accessMode, bool requiresProject = false) =>
         $"For this project use the nodicarta skill with the {key} MCP connector only. " +
         "Load it for project questions and decisions, even for a short handoff. " +
-        (accessMode == "readWrite"
+        (requiresProject ? SelectProject + "Only for readWrite, check existing records and save confirmed changes before replying. Verify the receipt."
+        : accessMode == "readWrite"
             ? "Check existing records and save confirmed changes before replying. Verify the receipt."
             : "Read only.") +
         " For exact names, places and codes prefer verify_knowledge_quotes over verifyQuotes. " +
@@ -60,8 +65,10 @@ internal static class ProjectGuidance
         "Distinguish cited sources from inspected originals. " +
         "Respect local-only requests.";
 
-    public static string For(string key, string accessMode) =>
-        $"## Nodicarta project memory\n\nUse the {key} MCP tools for this project. " + Read + "\n\n" +
-        (accessMode == "readWrite" ? Write :
+    public static string For(string key, string accessMode, bool requiresProject = false) =>
+        $"## Nodicarta project memory\n\nUse the {key} MCP tools for this project. " +
+        (requiresProject ? SelectProject + "\n\n" : "") + Read + "\n\n" +
+        (requiresProject ? "Only apply the following to the selected project if its accessMode is readWrite.\n" + Write :
+        accessMode == "readWrite" ? Write :
             "This connection is read-only. If the project or its evidence is unavailable, explain the gap. Never invent a project answer.");
 }

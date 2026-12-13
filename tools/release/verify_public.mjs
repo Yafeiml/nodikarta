@@ -1,4 +1,4 @@
-// Run against the current public stable release: node tools/release/verify_public.mjs 2.1.2
+// Run against the current public stable release: node tools/release/verify_public.mjs 2.2.3
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 

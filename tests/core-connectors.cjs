@@ -159,7 +159,8 @@ module.exports = async function checkConnectors({origin, admin, submitForm, data
         const prompt=html.match(/<textarea id="agent-setup"[^>]*>([^<]+)<\/textarea>/)?.[1];
         assert.ok(prompt && prompt.includes(projectId) && prompt.includes(accessMode) && !prompt.includes(token));
         const digest = createHash('sha256').update(token).digest('hex');
-        const id = data(`SELECT id FROM connectors WHERE token_digest=decode('${digest}','hex') AND project_id='${projectId}'`);
+        const id = data(`SELECT c.id FROM connectors c JOIN connector_keys k ON k.id=c.key_id
+            WHERE k.token_digest=decode('${digest}','hex') AND c.project_id='${projectId}'`);
         assert.match(id, /^[a-f0-9-]{36}$/);
         assert.ok(!(await (await admin('/connectors')).text()).includes(token));
         return {id, token, ...remote(origin, token)};
