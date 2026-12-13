@@ -77,6 +77,25 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
             context.RejectPrincipal();
             await context.HttpContext.SignOutAsync();
         };
+    })
+    // The default authorization scheme remains owner-only. Member cookies are
+    // accepted solely on pages that explicitly request this separate scheme.
+    .AddCookie(MemberSession.Scheme, options =>
+    {
+        options.LoginPath = "/login";
+        options.Cookie.Name = "Nodicarta.Member";
+        options.Cookie.HttpOnly = true;
+        options.Cookie.SameSite = SameSiteMode.Lax;
+        options.Cookie.SecurePolicy = cookieSecurity;
+        options.ExpireTimeSpan = TimeSpan.FromHours(8);
+        options.SlidingExpiration = false;
+        options.Events.OnValidatePrincipal = async context =>
+        {
+            var principal = context.Principal!;
+            if (await store.MemberSessionValidAsync(MemberSession.Id(principal),MemberSession.Version(principal))) return;
+            context.RejectPrincipal();
+            await context.HttpContext.SignOutAsync(MemberSession.Scheme);
+        };
     });
 builder.Services.AddAuthorization();
 builder.Services.AddAntiforgery(options => options.Cookie.SecurePolicy = cookieSecurity);
@@ -99,8 +118,13 @@ builder.Services.AddRateLimiter(options =>
         if (HttpMethods.IsGet(request.Method) && request.Path.StartsWithSegments("/login"))
             return RateLimitPartition.GetFixedWindowLimiter("challenge:" + client,
                 _ => new FixedWindowRateLimiterOptions { PermitLimit = 90, Window = TimeSpan.FromMinutes(1) });
+        if (HttpMethods.IsPost(request.Method) && request.Path.StartsWithSegments("/member") &&
+            !string.Equals(request.Query["handler"], "Password", StringComparison.OrdinalIgnoreCase))
+            return RateLimitPartition.GetFixedWindowLimiter("member:" + client,
+                _ => new FixedWindowRateLimiterOptions { PermitLimit = 60, Window = TimeSpan.FromMinutes(1) });
         if (!HttpMethods.IsPost(request.Method) || !(
             request.Path.StartsWithSegments("/login") || request.Path.StartsWithSegments("/setup") ||
+            request.Path.StartsWithSegments("/join") || request.Path.StartsWithSegments("/member") ||
             request.Path.StartsWithSegments("/account/password")))
             return RateLimitPartition.GetNoLimiter("other");
         return RateLimitPartition.GetFixedWindowLimiter("admin:" + client,
@@ -151,6 +175,7 @@ app.UseAuthorization();
 app.MapGet("/", async (HttpContext context) =>
 {
     var path = context.User.Identity?.IsAuthenticated == true ? "/projects" :
+        (await context.AuthenticateAsync(MemberSession.Scheme)).Succeeded ? "/member" :
         await store.IsInstalledAsync() ? "/login" : "/setup";
     context.Response.Redirect(path);
 });
@@ -162,6 +187,26 @@ return 0;
 
 namespace ProjectHub.Core
 {
+    internal static class MemberSession
+    {
+        public const string Scheme = "TeamMember";
+        public static Guid Id(ClaimsPrincipal user) => Guid.Parse(user.FindFirstValue(ClaimTypes.NameIdentifier)!);
+        public static long Version(ClaimsPrincipal user) =>
+            long.Parse(user.FindFirstValue("session_version")!,CultureInfo.InvariantCulture);
+
+        public static Task SignInAsync(HttpContext context,MemberIdentity member)
+        {
+            var identity=new ClaimsIdentity(new[]
+            {
+                new Claim(ClaimTypes.NameIdentifier,member.Id.ToString()),
+                new Claim(ClaimTypes.Name,member.Username),
+                new Claim("account_kind","member"),
+                new Claim("session_version",member.SessionVersion.ToString(CultureInfo.InvariantCulture))
+            }, Scheme);
+            return context.SignInAsync(Scheme,new ClaimsPrincipal(identity));
+        }
+    }
+
     internal static class AdminSession
     {
         public static Guid OwnerId(ClaimsPrincipal principal) =>

@@ -1,0 +1,72 @@
+@page "/apis"
+@model ApiCatalogModel
+@{
+    ViewData["Title"] = T("接口清单","API catalog");
+    var states = new Dictionary<string,string> {
+        ["all"]=T("全部状态","All states"), ["draft"]=T("待审核","Pending"),
+        ["live"]=T("已上线","Released"), ["retired"]=T("已停用","Retired")
+    };
+}
+<div class="workspace catalog">
+    <header class="page-head">
+        <div>
+            <h1>@ViewData["Title"]</h1>
+            <p class="muted">@T("仅内部成员可查。核对实际发布版本后，再将接口标为已上线。","For internal use. Verify the deployed release before marking a contract as released.")</p>
+        </div>
+        @if(Model.ProjectId.HasValue){<a class="button-link" asp-page="/Project" asp-route-id="@Model.ProjectId">@T("返回项目","Back to project")</a>}
+    </header>
+    <section class="panel">
+        <form method="get" class="panel-head">
+            <select name="projectId" aria-label="@T("项目","Project")">
+                <option value="">@T("全部项目","All projects")</option>
+                @foreach(var p in Model.Projects){<option value="@p.ProjectId" selected="@(Model.ProjectId==p.ProjectId)">@p.Name</option>}
+            </select>
+            <select name="filter" aria-label="@T("状态","State")">
+                @foreach(var state in states){<option value="@state.Key" selected="@(Model.Filter==state.Key)">@state.Value</option>}
+            </select>
+            <input type="search" name="q" maxlength="200" value="@Model.Query" placeholder="@T("搜索用途、方法或路径","Purpose, method or path")" aria-label="@T("搜索接口","Find API")">
+            <button class="secondary" type="submit">@T("筛选","Filter")</button>
+        </form>
+        @if(Model.Definitions.Count==0){
+            <div class="empty">
+                <h3>@T("没有匹配的记录","No matching records")</h3>
+                <p>@T("请让内部研发智能体调用 propose_api_change 提交接口定义。无需上传源码。","Use propose_api_change from a development agent to submit a contract without source code.")</p>
+            </div>
+        } else {
+            <div class="table-scroll" role="region" aria-label="@ViewData["Title"]" tabindex="0"><table class="stack-on-mobile"><thead><tr><th scope="col">@T("项目","Project")</th>
+                <th scope="col">@T("接口与用途","Endpoint and purpose")</th>
+                <th scope="col">@T("状态","State")</th><th scope="col">@T("操作","Action")</th></tr></thead><tbody>
+            @foreach(var row in Model.Definitions.Take(25)){
+                <tr>
+                    <td data-label="@T("项目","Project")"><a asp-page="/Project" asp-route-id="@row.ProjectId">@row.ProjectName</a>
+                        <small><partial name="_Time" model="row.Created"/></small></td>
+                    <td data-label="@T("接口与用途","Endpoint and purpose")"><code class="api-contract"><span>@row.Method</span> @row.Route</code><p>@row.Purpose</p>
+                        <details><summary>@row.Release · v@(row.Version)</summary>
+                            <p>@T("请求字段","Request fields") <code>@(row.Parameters.Length>0?row.Parameters:"—")</code></p>
+                            <p>@T("响应字段","Response fields") <code>@(row.Returns.Length>0?row.Returns:"—")</code></p>
+                        </details></td>
+                    <td data-label="@T("状态","State")"><span class="status @(row.State=="live"?"good":"quiet")">@states[row.State]</span></td>
+                    <td data-label="@T("操作","Action")">
+                    @if(row.State is "draft" or "live"){
+                        <form asp-page-handler="Review" method="post" class="stack">
+                            <input type="hidden" name="projectId" value="@row.ProjectId">
+                            <input type="hidden" name="id" value="@row.Id">
+                            @if(row.State=="draft"){
+                                <button type="submit" name="decision" value="release" class="primary">@T("确认上线","Mark released")</button>
+                                <button type="submit" name="decision" value="discard" class="secondary">@T("弃用草稿","Discard")</button>
+                            } else {
+                                <button type="submit" name="decision" value="retire" class="secondary">@T("停用","Retire")</button>
+                            }
+                        </form>
+                    }
+                    </td>
+                </tr>
+            }
+            </tbody></table></div>
+            <nav class="pager">
+                @if(Model.Number>1){<a asp-route-projectId="@Model.ProjectId" asp-route-filter="@Model.Filter" asp-route-q="@Model.Query" asp-route-number="@(Model.Number-1)">@T("上一页","Previous")</a>}
+                @if(Model.Definitions.Count>25){<a asp-route-projectId="@Model.ProjectId" asp-route-filter="@Model.Filter" asp-route-q="@Model.Query" asp-route-number="@(Model.Number+1)">@T("下一页","Next")</a>}
+            </nav>
+        }
+    </section>
+</div>

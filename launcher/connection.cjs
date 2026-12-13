@@ -54,12 +54,28 @@ function directLanRequest(endpoint,options) {
 const keyPattern=/^ncm_[0-9a-f]{64}$/i;
 const loginPattern=/^ncl_[0-9a-f]{64}$/i;
 const idPattern=/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+// Treat both the response and any previously cached label as untrusted.
+// Older servers provide neither field. Do not infer identity from a grant.
+function keyIdentity({keyId,keyName}) {
+    if (typeof keyId!=='string' || !idPattern.test(keyId) || /^0{8}(-0{4}){3}-0{12}$/.test(keyId) ||
+        typeof keyName!=='string' || !keyName.trim() || keyName.length>120 ||
+        /[\x00-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069]|nc[mlfiu]_[0-9a-f]{64}/i.test(keyName)) return null;
+    return {keyId:keyId.toLowerCase(),keyName:keyName.trim()};
+}
+
 function project(item) {
     if (typeof item?.projectId!=='string'||!idPattern.test(item.projectId)||
-        typeof item.name!=='string'||!item.name.trim()||/nc[ml]_[0-9a-f]{64}/i.test(item.name)||
-        !['readWrite','readOnly'].includes(item.accessMode)) throw Error(t('项目身份信息无效。','Invalid project identity.'));
-    return {projectId:item.projectId.toLowerCase(),name:item.name,accessMode:item.accessMode};
+        typeof item.name!=='string'||!item.name.trim()||/nc[mlfiu]_[0-9a-f]{64}/i.test(item.name)||
+        !['readWrite','readOnly'].includes(item.accessMode)||
+        item.audience!==undefined && (item.accessMode!=='readOnly'||!['published','support'].includes(item.audience)))
+        throw Error(t('项目身份信息无效。','Invalid project identity.'));
+    const {projectId,name,accessMode,audience}=item;
+    return {projectId:projectId.toLowerCase(),name,accessMode,...(audience?{audience}:{})};
 }
+
+// Core omits audience for internal grants, including pre-3.0 records.
+const sameAccess=(a,b)=>a.accessMode===b.accessMode && a.audience===b.audience;
 
 // Keep provisioning separate from JSON-RPC. Only allow the protocol's own
 // arguments on the wire. In particular, no local paths or state objects.
@@ -85,8 +101,8 @@ async function provision(target,action,token,{projectId,bindingId}={}) {
         await res.body?.cancel();
         if (action==='login' && res.status===404) return null;
         if (res.status===401 && ['unbind','logout'].includes(action)) return;
-        const message=res.status===401?t('登录已失效，请运行 ndct l 重新登录。','Core rejected this login. Sign in again.'):
-            res.status===403?t('当前登录未获该项目的访问权限。','The project is not authorized for this login.'):
+        const message=res.status===401?t('授权已失效，请用 ndct l 添加有效密钥。','Core rejected this authorization. Add a valid key with ndct l.'):
+            res.status===403?t('当前密钥未获该项目的访问权限。','This key has no access to this project.'):
             res.status===409?t('绑定冲突，请核对当前目录后重试。','Binding conflict. Check the current directory and retry.'):
             t('Core 未能完成启动器请求。','Core could not complete this launcher request.');
         throw Object.assign(Error(message),{status:res.status});
@@ -102,16 +118,21 @@ async function provision(target,action,token,{projectId,bindingId}={}) {
         if (action==='login'||action==='projects') {
             const items=data.items.map(project);
             if (new Set(items.map(p=>p.projectId)).size!==items.length) throw Error();
-            if (action==='projects') return items;
-            if (!loginPattern.test(data.loginToken)) throw Error();
-            return {items,loginToken:data.loginToken};
+            const identity=keyIdentity(data);
+            if (!identity && (data.keyId!==undefined || data.keyName!==undefined)) throw Error();
+            if (action==='projects') {
+                if (target.keyId && identity && identity.keyId!==target.keyId) throw Error();
+                return {items,...identity};
+            }
+            if (typeof data.loginToken!=='string'||!loginPattern.test(data.loginToken)) throw Error();
+            return {items,...identity,loginToken:data.loginToken};
         }
         if (action==='bind') {
             if (!keyPattern.test(data.token)||data.projectId!==projectId) throw Error();
             return {...project(data),token:data.token};
         }
         if (data.ok!==true) throw Error();
-    } catch { throw Error(t('Core 返回的启动器信息无效，请核对登录状态后重试。','Invalid launcher response from Core. Check the current login before retrying.')); }
+    } catch { throw Error(t('Core 返回的启动器信息无效，请核对密钥授权后重试。','Invalid launcher response from Core. Check key access before retrying.')); }
 }
 
-module.exports={coreAddress,checkConnection,directLanRequest,provision,keyPattern,loginPattern};
+module.exports={coreAddress,checkConnection,directLanRequest,provision,keyIdentity,keyPattern,loginPattern,project,sameAccess};

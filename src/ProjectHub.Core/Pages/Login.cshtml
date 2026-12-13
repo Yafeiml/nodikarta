@@ -1,7 +1,7 @@
 @page "/login"
 @model LoginModel
 @{
-    ViewData["Title"] = T("管理员登录","Administrator sign-in");
+    ViewData["Title"] = T("登录","Sign in");
 }
 <section class="auth-card" aria-labelledby="login-title">
     <h1 id="login-title">@ViewData["Title"]</h1>
@@ -15,7 +15,7 @@
     }
     <form method="post" class="stack">
         <div class="field">
-            <label for="username">@T("管理员账号","Administrator username")</label>
+            <label for="username">@T("账号","Username")</label>
             <input id="username" name="username" value="@Model.Username" required maxlength="64" autocomplete="username" spellcheck="false">
         </div>
         <div class="field">
@@ -36,9 +36,10 @@
     <form method="post" id="refresh-login-captcha" asp-page-handler="Refresh">
         <input type="hidden" name="challengeId" value="@Model.Captcha.Id">
     </form>
+    <p><a asp-page="/MemberJoin">@T("使用邀请码加入团队","Join with an invitation code")</a></p>
     <details class="recovery">
         <summary>@T("忘记密码？","Forgot your password?")</summary>
-        <p>@T("请部署者进入 Core 容器终端重设原账号的密码，再使用新密码登录。","The deployment administrator can reset your password from the Core container terminal.")</p>
+        <p>@T("成员请联系管理员重新邀请。管理员可在 Core 容器终端重置密码。","Members can request a new invitation. The administrator can reset their password from the Core container terminal.")</p>
     </details>
 </section>
 <script defer src="~/login.js" asp-append-version="true"></script>

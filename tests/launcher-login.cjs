@@ -4,11 +4,41 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const os=require('node:os');
 const path=require('node:path');
-const {randomBytes}=require('node:crypto');
+const {randomBytes,randomUUID}=require('node:crypto');
 const {spawnSync}=require('node:child_process');
-const {coreAddress,checkConnection}=require('../launcher/connection.cjs');
+const {coreAddress,checkConnection,project}=require('../launcher/connection.cjs');
 const {identify}=require('../launcher/mcp.cjs');
-const {t,resolveLanguage}=require('../launcher/locale.cjs');
+const {t,resolveLanguage,accessLabel}=require('../launcher/locale.cjs');
+
+test('project labels distinguish each audience without changing legacy labels',()=>{
+    const read={projectId:randomUUID(),name:'Sample',accessMode:'readOnly'};
+    const write={...read,accessMode:'readWrite'};
+    assert.deepEqual(project(read),read);
+    assert.equal(accessLabel(read),t('只读','Read only'));
+    assert.equal(accessLabel(write,true),t('读写','readWrite'));
+    for (const [audience,label] of [['published',t('仅已发布','Published only')],['support',t('客服','Support')]]) {
+        const item=project({...read,audience});
+        assert.equal(accessLabel(item),label);
+        assert.equal(accessLabel(item,true),label);
+        assert.throws(()=>project({...write,audience}));
+    }
+    for (const audience of ['unknown',null,[]]) assert.throws(()=>project({...read,audience}));
+});
+
+test('menu groups only the same project on the same Core and preserves every login',()=>{
+    const {groupProjects,resolveFolder}=require('../launcher/guide.cjs');
+    const choice=(url,projectId,accessMode)=>({account:{url},item:{name:'Sample',projectId,accessMode}});
+    assert.deepEqual(groupProjects([
+        choice('https://one.example/mcp','a','readOnly'),
+        choice('https://one.example/mcp','b','readOnly'),
+        choice('https://one.example/mcp','a','readWrite'),
+        choice('https://two.example/mcp','a','readOnly')
+    ]),[[0,2],[1],[3]]);
+    const name='中文 path';
+    assert.equal(resolveFolder('"'+name+'"'),path.resolve(name));
+    assert.equal(resolveFolder("'"+name+"'"),path.resolve(name));
+    assert.throws(()=>resolveFolder('""'));
+});
 
 function inspect(args,env={}) {
     // A file cannot be used as a state directory. Help must not touch it.
@@ -47,7 +77,7 @@ test('native help follows the OS without reading a login or executing a command'
     assert.match(reference,t(/常用命令/,/Quick reference/));
     assert.match(reference,/nodicarta unbind[\s\S]*nodicarta logout/);
     assert.match(inspect(['help','unbind']),t(/目录已删除/,/other bindings are preserved/));
-    assert.match(inspect(['logout','-h']),t(/退出该登录/,/Remove one login and all its bindings/));
+    assert.match(inspect(['logout','-h']),t(/移除本机密钥/,/Remove a local key and all its bindings/));
     if (process.platform==='win32'||process.platform==='darwin') {
         for (const locale of ['zh_CN','en_GB','fr_FR','C.UTF-8'])
             assert.equal(inspect(['--help'],{LC_ALL:locale,LC_MESSAGES:locale,LANG:locale}),reference);

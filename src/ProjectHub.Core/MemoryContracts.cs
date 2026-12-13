@@ -4,10 +4,10 @@ namespace ProjectHub.Core;
 
 internal sealed record ConnectorSession(string Token, IReadOnlyList<ConnectorAccess> Grants, bool RequiresProject)
 {
-    public object Projects() => new { items = Grants.Select(g => new { g.ProjectId, name = g.ProjectName, g.AccessMode }).ToArray() };
+    public object Projects() => new { items = Grants.Select(g=>g.ProjectInfo()).ToArray() };
 }
 
-internal sealed record ProjectAccess(string Token, ConnectorAccess Connector)
+internal sealed record ProjectAccess(string Token, ConnectorAccess Connector, byte[]? CustomerDigest=null, byte[]? LegacyReceiptDigest=null)
 {
     public Guid ProjectId => Connector.ProjectId;
 }

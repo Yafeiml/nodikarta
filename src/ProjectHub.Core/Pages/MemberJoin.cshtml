@@ -1,0 +1,27 @@
+@page "/join"
+@model MemberJoinModel
+@{
+    ViewData["Title"]=T("加入团队","Join the team");
+}
+<section class="auth-card" aria-labelledby="join-title">
+    <h1 id="join-title">@ViewData["Title"]</h1>
+    <p class="intro">@T("使用管理员提供的账号和一次性邀请码，设置自己的登录密码。","Enter the username and invitation code from your administrator and choose a password.")</p>
+    @if(Model.Error is not null){ <p class="notice error" role="alert">@Model.Error</p> }
+    <form method="post" class="stack">
+        <label class="field">@T("账号","Username")
+            <input name="username" value="@Model.Username" required maxlength="64" autocomplete="username"/>
+        </label>
+        <label class="field">@T("邀请码","Invitation code")
+            <input name="code" required type="password" maxlength="68" autocomplete="one-time-code"/>
+        </label>
+        <label class="field">@T("密码","Password")
+            <input name="password" type="password" required minlength="12" maxlength="128" autocomplete="new-password"/>
+            <small>@T("使用 12 至 128 个字符。","Use 12 to 128 characters.")</small>
+        </label>
+        <label class="field">@T("确认密码","Confirm password")
+            <input name="confirmPassword" type="password" required minlength="12" maxlength="128" autocomplete="new-password"/>
+        </label>
+        <button type="submit" class="primary">@T("加入团队","Join team")</button>
+    </form>
+    <a asp-page="/Login" class="button-link">@T("返回登录","Back to sign-in")</a>
+</section>

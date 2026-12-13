@@ -9,12 +9,12 @@
       : menu.dataset.multiple.replace("{0}",String(chosen.length));
   });
   document.addEventListener("click",event=>{
-    document.querySelectorAll(".filter-menu[open],.language-picker[open]").forEach(menu=>{
+    document.querySelectorAll(".filter-menu[open],[data-shell-menu][open]").forEach(menu=>{
       if(!menu.contains(event.target)) menu.open=false;
     });
   });
   document.addEventListener("keydown",event=>{
-    const menu=event.target.closest(".filter-menu[open],.language-picker[open]");
+    const menu=event.target.closest(".filter-menu[open],[data-shell-menu][open]");
     if(menu && event.key==="Escape") {
       menu.open=false;
       menu.querySelector("summary").focus();
@@ -98,6 +98,18 @@
     document.getElementById("connector-config")?.remove();
   });
 
+  // Keep one confirmation in flight. The server also checks the key version
+  // in case a form was duplicated or a browser resubmits an earlier POST.
+  document.addEventListener("submit", event=>{
+    if (!event.target.matches("form[data-rotate-key]")) return;
+    const button=event.target.querySelector("button[type=submit]");
+    if (button.disabled) event.preventDefault();
+    else button.disabled=true;
+  });
+  window.addEventListener("pageshow",()=>{
+    document.querySelectorAll("form[data-rotate-key] button[type=submit]").forEach(button=>button.disabled=false);
+  });
+
   for (const form of document.querySelectorAll(".grant-form")) {
     const search = form.querySelector("input[type=search]");
     const rows = [...form.querySelectorAll("[data-grant-project]")];
@@ -126,7 +138,11 @@
     }
     search.addEventListener("input", showMatches);
     search.addEventListener("keydown", e=>{ if(e.key === "Enter") e.preventDefault(); });
-    form.addEventListener("change", ()=>{ error.hidden = sync(); });
+    form.addEventListener("change", e=>{
+      // Name/search blur happens before the click. Avoid moving the dialog
+      // under the pointer by reporting an empty selection only on submit.
+      if (e.target.matches('input[name="projectIds"]') && sync()) error.hidden=true;
+    });
     form.addEventListener("submit", e=>{
       if (!sync()) {
         e.preventDefault();

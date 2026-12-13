@@ -15,6 +15,7 @@ import re
 import secrets
 import select
 import socket
+import struct
 import subprocess
 import tempfile
 import termios
@@ -24,7 +25,11 @@ from pathlib import Path
 
 
 LAN = "192.168.50.10"
-TOKEN = "ncm_" + secrets.token_hex(32)
+# Mixed-case ends make accidental case normalization visible on every run.
+TOKEN = "ncm_aB3c" + secrets.token_hex(28) + "DF4e"
+SECOND_TOKEN = "ncm_9FCa" + secrets.token_hex(28) + "eB15"
+KEY_HINT = "ncm_aB3c••••DF4e"
+SECOND_HINT = "ncm_9FCa••••eB15"
 CORE = r"""
 const http = require('node:http');
 const secret=prefix=>prefix+require('node:crypto').randomBytes(32).toString('hex');
@@ -78,7 +83,7 @@ lines.on('close',()=>server.close());
 
 
 @contextmanager
-def core(host, mode="single"):
+def core(host, mode="single", token=TOKEN):
     with subprocess.Popen(["node", "-e", CORE, host, mode], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           text=True) as proc:
         def exchange(value):
@@ -88,7 +93,7 @@ def core(host, mode="single"):
             return int(proc.stdout.readline())
 
         try:
-            port = exchange(TOKEN)
+            port = exchange(token)
             yield f"http://{host}:{port}", lambda: exchange("count")
         finally:
             proc.kill()
@@ -99,12 +104,19 @@ def controlling_terminal():
     fcntl.ioctl(0, termios.TIOCSCTTY, 0)
 
 
-def login(cli, directory, env, dialog, *args, success=True, command="login"):
+def login(cli, directory, env, dialog, *args, success=True, command="login", size=None):
     """Interact only after the corresponding prompt arrives. Never log the transcript."""
     master, terminal = pty.openpty()
+    original = termios.tcgetattr(master)
+
+    def resize(rows, columns):
+        fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", rows, columns, 0, 0))
+
     output = b""
     offset = 0
     try:
+        if size:
+            resize(*size)
         argv = ["node", cli] if command is None else ["node", cli, command, *args]
         proc = subprocess.Popen(argv, cwd=directory, env=env,
                                 stdin=terminal, stdout=terminal, stderr=terminal,
@@ -115,7 +127,8 @@ def login(cli, directory, env, dialog, *args, success=True, command="login"):
 
     def read():
         nonlocal output
-        assert select.select([master], [], [], max(0, deadline - time.monotonic()))[0], timeout_message
+        remaining = deadline - time.monotonic()
+        assert remaining > 0 and select.select([master], [], [], remaining)[0], timeout_message
         try:
             chunk = os.read(master, 4096)
         except OSError as exc:
@@ -123,7 +136,9 @@ def login(cli, directory, env, dialog, *args, success=True, command="login"):
                 return False
             raise
         output += chunk
-        assert TOKEN[:16].encode() not in output, "Token leaked to terminal"
+        assert len(output) < 1024 * 1024, "Excessive PTY redraws"
+        for key in (TOKEN, SECOND_TOKEN):
+            assert key[:16].encode() not in output and key[8:-4].encode() not in output, "Token leaked to terminal"
         assert not re.search(rb"nc[ml]_[0-9a-f]{64}", output, re.I), "Credential leaked to terminal"
         return bool(chunk)
 
@@ -133,13 +148,24 @@ def login(cli, directory, env, dialog, *args, success=True, command="login"):
             while marker.encode() not in output[offset:]:
                 assert read(), f"Launcher exited before {marker}"
             offset = output.index(marker.encode(), offset) + len(marker.encode())
-            if answer.startswith(TOKEN):
+            if isinstance(answer, tuple):
+                resize(*answer)
+                continue
+            if answer.startswith((TOKEN, SECOND_TOKEN)):
                 assert not termios.tcgetattr(master)[3] & termios.ECHO, "Input echo still enabled"
             os.write(master, answer.encode())
         timeout_message = "PTY timed out waiting for exit"
         while read():
             pass
         assert proc.wait(timeout=5) == (0 if success else 1), "Unexpected launcher exit status"
+        if size:
+            restored = termios.tcgetattr(master)
+            mode = termios.ECHO | termios.ICANON | termios.ISIG
+            assert restored[3] & mode == original[3] & mode, "Terminal left in raw mode"
+            for enter, leave in [(b"\x1b[?25l", b"\x1b[?25h"), (b"\x1b[?1049h", b"\x1b[?1049l"),
+                                 (b"\x1b[?2004h", b"\x1b[?2004l")]:
+                if enter in output:
+                    assert output.rfind(leave) > output.rfind(enter), "Terminal display not restored"
         return output.decode("utf-8")
     finally:
         os.close(master)
@@ -186,7 +212,7 @@ def check(cli, host):
         file = root / "state" / "state.json"
         env = dict(PATH=os.environ["PATH"], LANG="C", HOME=tmp, NODICARTA_HOME=str(file.parent))
         ask = ("Core URL", url + "\r")
-        hidden = "connector token (hidden)"
+        hidden = "API key (hidden)"
         approve = [("[y/N]", "y\r")] if host == LAN else []
         if host == LAN:
             for answer in ("\r", "n\r"):
@@ -200,7 +226,7 @@ def check(cli, host):
         login(cli, workspace, env, [ask, *approve, (hidden, "\x03")], success=False)
         assert count() == 0 and not file.exists()
         result = login(cli, workspace, env, [ask, *approve, (hidden, TOKEN + "\r"), ("[Y/n]", "n\r")])
-        assert all(label in result for label in ("Signed in", "Demo Garden", "readWrite"))
+        assert all(label in result for label in ("API key added", "Local key ID", KEY_HINT, "Demo Garden", "readWrite"))
         state = json.loads(file.read_text())
         assert len(state["grants"]) == 1 and not state["bindings"]
         login(cli, workspace, env, [*approve, (hidden, TOKEN + "\r"), ("[Y/n]", "\r")], url + "/mcp")
@@ -212,7 +238,7 @@ def check(cli, host):
                 dialog = [("Core 地址", other + "\r"), ("[y/N]", "是\r"),
                           ("输入隐藏", TOKEN + "\r"), ("[Y/n]", "是\r")]
                 result = login(cli, workspace, dict(env, LANG="zh_CN.UTF-8"), dialog, "--replace", success=False)
-                assert all(part in result for part in ("明文", other, "登录成功", "读写", "未更改目录绑定"))
+                assert all(part in result for part in ("明文", other, "已添加密钥", "读写", "未更改目录绑定"))
                 after = json.loads(file.read_text())
                 assert requests() > 0 and len(after["grants"]) == 2
                 assert after["bindings"] == state["bindings"]
@@ -235,7 +261,7 @@ def check_multi(cli):
         workspace.mkdir()
         file = root / "state" / "state.json"
         env = dict(PATH=os.environ["PATH"], LANG="C", HOME=tmp, NODICARTA_HOME=str(file.parent))
-        hidden = ("connector token (hidden)",TOKEN + "\r")
+        hidden = ("API key (hidden)", TOKEN + "\r")
         skip = ("Project number", "\r")
         login(cli, workspace, env, [hidden, skip], url)
         before = json.loads(file.read_text())
@@ -265,8 +291,8 @@ def check_messages(cli):
         english = dict(env, LC_ALL="fr_FR.UTF-8")
         result = login(cli, workspace, env, [("输入隐藏", TOKEN + "\r"),
                                               ("项目序号", "2\r")], url, command="l")
-        assert all(text in result for text in ("登录成功", "登录 ID", "读写", "只读"))
-        assert all(text not in result for text in ("readOnly", "readWrite", "Signed in"))
+        assert all(text in result for text in ("已添加密钥", "本机密钥 ID", KEY_HINT, "读写", "只读"))
+        assert all(text not in result for text in ("readOnly", "readWrite", "Signed in", "登录 ID", "API key added"))
         assert "常用命令" in login(cli, workspace, env, [], command="h")
         assert "Quick reference" in login(cli, workspace, english, [], command="h")
         assert "只读" in login(cli, workspace, env, [], command="p")
@@ -293,69 +319,186 @@ def check_menu(cli):
         workspace = Path(tmp) / "menu project"
         workspace.mkdir()
         file = Path(tmp) / "state" / "state.json"
-        env = dict(PATH=os.environ["PATH"], LANG="C", HOME=tmp, NODICARTA_HOME=str(file.parent))
+        env = dict(PATH=os.environ["PATH"], LANG="C", HOME=tmp, NODICARTA_HOME=str(file.parent),
+                   TERM="xterm-256color", NO_COLOR="1")
         chinese = dict(env, LC_ALL="zh_CN.UTF-8")
+        current = ("Choose a folder", "1\r")
+        other = ("Choose a folder", "2\r")
+        first = ("Project number to bind", "1\r")
+        second = ("Project number to bind", "2\r")
+        unbind = "Folder number to unbind"
 
         def menu(*steps, language=env, directory=workspace):
             marker = "请选择操作" if language is chinese else "Choose an action"
             dialog = [(marker, step + "\r") if isinstance(step, str) else step for step in steps]
-            return login(cli, directory, language, dialog, command=None)
+            result = login(cli, directory, language, dialog, command=None)
+            assert not re.search(r"\x1b\[[0-9;:]*m", result), "NO_COLOR ignored"
+            return result
 
         # Each action must return to the menu. A failed status check must not
         # leave an error exit code when the user later exits normally.
         result = menu("99", "b", "p", "3", "5", "6", "h", "7", ("[y/N]", "\r"), "9", "0")
-        assert all(s in result for s in ("Choose a listed number or letter", "No local logins",
+        assert all(s in result for s in ("Choose a listed number or letter", "No API keys",
                                          "Unbound workspace", "Quick reference", '"mcpServers"'))
         result = menu("4", "8", "", language=chinese)
-        assert "本机尚未登录" in result and "常用命令" in result
-        menu("l", ("Core URL", url + "\r"), ("connector token (hidden)", "\x03"))
+        assert "本机尚未添加密钥" in result and "常用命令" in result
+        menu("l", ("Core URL", url + "\r"), ("API key (hidden)", "\x03"))
         skill = Path(tmp) / ".agents/skills/nodicarta"
         assert count() == 0 and not file.exists() and not skill.exists()
         menu("k", ("[y/N]", "是\r"), "q", language=chinese)
         assert (skill / "SKILL.md").is_file()
-        print("PASS no-argument TTY menu, invalid option, no login, help and normal exit")
+        print("PASS no-argument TTY menu, NO_COLOR, invalid option, no login, help and normal exit")
 
-        result = menu("1", ("Core URL", url + "\r"), ("connector token (hidden)", TOKEN + "\r"),
-                      ("Project number to bind", "1\r"), "s", "q")
-        assert "Signed in" in result and "Verified by Core" in result
+        result = menu("1", ("Core URL", url + "\r"), ("API key (hidden)", TOKEN + "\r"),
+                      current, first, "s", "q")
+        assert "API key added" in result and "Verified by Core" in result
         original = json.loads(file.read_text())
-        assert len(original["bindings"]) == 1 and TOKEN not in file.read_text()
+        assert len(original["bindings"]) == 1 and original["bindings"][0]["root"] == str(workspace)
+        assert original["grants"][0]["keyHint"] == KEY_HINT
+        assert TOKEN not in file.read_text()
         check_stdio(cli, workspace, env)
+
+        # Both simulated servers use the same project names and IDs. A binding
+        # under one API key must not mark the other key's project as bound.
+        with core("127.0.0.1", "multi", SECOND_TOKEN) as (another, _):
+            menu("l", ("Core URL", another + "\r"), ("API key (hidden)", SECOND_TOKEN + "\r"),
+                 ("Choose a folder", "\r"), "q")
+            assert SECOND_TOKEN not in file.read_text()
+            inventory = Path(tmp) / "unbound"
+            inventory.mkdir()
+            for language, bound, unbound in [(env, "Bound", "Unbound"), (chinese, "已绑定", "未绑定")]:
+                listing = menu("4", "q", language=language, directory=inventory)
+                assert KEY_HINT in listing and SECOND_HINT in listing
+                primary, secondary = listing.split(KEY_HINT, 1)[1].split(SECOND_HINT, 1)
+                for section, expected in [(primary, bound), (secondary, unbound)]:
+                    assert any("Demo Garden" in line and expected in line for line in section.splitlines())
+                    assert any("Second Garden" in line and unbound in line for line in section.splitlines())
+                assert str(workspace) in primary and str(workspace) not in secondary
+            menu("6", ("Key number", "2\r"), ("[y/N]", "y\r"), "q")
+            assert json.loads(file.read_text()) == original
+            check_stdio(cli, workspace, env)
+            print("PASS menu 4 shows each masked key, authorized projects and independent binding states")
+
+        missing = Path(tmp) / "missing"
+        result = menu("2", ("Choose a folder", "0\r"), "b", other, ("Folder path", "\r"),
+                      "2", other, ("Folder path", str(missing) + "\r"), "q")
+        assert "Project number to bind" not in result and not missing.exists()
+        assert json.loads(file.read_text()) == original
 
         child = workspace / "drafts"
         child.mkdir()
-        result = menu("u", "b", "s", "q", directory=child)
-        assert "[y/N]" not in result and str(workspace) in result and "Verified by Core" in result
-        result = menu("b", ("Project number to bind", "\r"), "2", ("Project number to bind", "2\r"),
-                      ("[y/N]", "\r"), "u", ("[y/N]", "n\r"), "q")
+        result = menu("b", current, "u", (unbind, "\r"), "s", "q", directory=child)
+        assert "Project number to bind" not in result and "[y/N]" not in result
+        assert str(workspace) in result and "Verified by Core" in result
+        menu("5", (unbind, "1\r"), ("[y/N]", "n\r"), "q", directory=child)
+        assert json.loads(file.read_text()) == original
+        print("PASS skipped or missing folders and inherited access cannot change the parent binding")
+
+        # Start inside a bound tree, then explicitly operate on a separate
+        # workspace. Switching or unbinding must act on the chosen root only.
+        sibling = Path(tmp) / "z 中文 项目"
+        sibling.mkdir()
+        draft = sibling / "draft.txt"
+        draft.write_text("keep")
+        menu("2", ("选择目录", "2\r"), ("目录路径", str(sibling) + "\r"),
+             ("项目序号", "2\r"), "q", language=chinese, directory=child)
+        paired = json.loads(file.read_text())
+        assert {b["root"] for b in paired["bindings"]} == {str(workspace), str(sibling)}
+        check_stdio(cli, child, env)
+        check_stdio(cli, sibling, env, ("Second Garden", "readOnly"))
+        menu("b", other, ("Folder path", str(sibling) + "\r"), first, ("[y/N]", "\r"), "q", directory=child)
+        assert json.loads(file.read_text()) == paired
+        menu("5", ("解绑序号", "2\r"), ("[y/N]", "是\r"), "q", language=chinese, directory=child)
+        assert json.loads(file.read_text()) == original and draft.read_text() == "keep"
+        check_stdio(cli, child, env)
+        print("PASS bind another Unicode folder with spaces, decline its replacement and unbind only that folder")
+
+        result = menu("b", current, ("Project number to bind", "\r"), "2", current, second,
+                      ("[y/N]", "\r"), "u", (unbind, "1\r"), ("[y/N]", "n\r"), "q")
         assert "Demo Garden" in result and "Second Garden" in result
         assert json.loads(file.read_text()) == original
         check_stdio(cli, workspace, env)
 
-        result = menu("b", ("项目序号", "2\r"), ("[y/N]", "是\r"), "3", "q", language=chinese)
+        result = menu("b", ("选择目录", "1\r"), ("项目序号", "2\r"), ("[y/N]", "是\r"), "3", "q", language=chinese)
         assert "Core 已确认项目权限" in result and "只读" in result
         switched = json.loads(file.read_text())
         assert len(switched["bindings"]) == 1 and switched["bindings"] != original["bindings"]
         check_stdio(cli, workspace, env, ("Second Garden", "readOnly"))
         print("PASS menu hidden login, skipped and declined changes, confirmed switch and scoped MCP")
 
-        menu("6", ("Login number", "1\r"), ("[y/N]", "\r"), "q")
+        menu("6", ("Key number", "1\r"), ("[y/N]", "\r"), "q")
         assert json.loads(file.read_text()) == switched
-        result = menu("5", ("[y/N]", "y\r"), "s", "0")
+        result = menu("5", (unbind, "1\r"), ("[y/N]", "y\r"), "s", "0")
         assert "Directory unbound" in result and "Unbound workspace" in result
         unbound = json.loads(file.read_text())
         assert not unbound["bindings"] and len(unbound["grants"]) == 1
-        result = menu("o", ("登录序号", "1\r"), ("[y/N]", "是\r"), "p", "q", language=chinese)
-        assert "本机尚未登录" in result and not json.loads(file.read_text())["grants"]
-        print("PASS menu unbind keeps the login, logout requires separate confirmation")
+        result = menu("o", ("输入密钥序号", "1\r"), ("[y/N]", "是\r"), "p", "q", language=chinese)
+        assert "本机尚未添加密钥" in result and not json.loads(file.read_text())["grants"]
+        print("PASS menu unbind keeps the key, key removal requires separate confirmation")
 
         with core("127.0.0.1") as (single, _):
-            menu("l", ("Core 地址", single + "\r"), ("输入隐藏", TOKEN + "\r"), ("[Y/n]", "否\r"),
-                 "2", ("项目序号", "\r"), "q", language=chinese)
+            result = menu("l", ("Core 地址", single + "\r"), ("输入隐藏", TOKEN + "\r"), ("选择目录", "\r"),
+                          "2", ("选择目录", "1\r"), ("项目序号", "\r"), "q", language=chinese)
+            assert "已添加密钥" in result
             assert not json.loads(file.read_text())["bindings"]
-            menu("b", ("Project number to bind", "1\r"), "")
+            menu("b", current, first, "")
             check_stdio(cli, workspace, env)
             print("PASS Chinese menu login and explicit selection for a single authorized project")
+
+
+def check_tui(cli):
+    """Exercise the interactive renderer with a real terminal size and VT key sequences."""
+    with tempfile.TemporaryDirectory() as tmp, core("127.0.0.1", "multi") as (url, count):
+        workspace = Path(tmp) / "设计 workspace"
+        workspace.mkdir()
+        file = Path(tmp) / "state" / "state.json"
+        env = dict(PATH=os.environ["PATH"], LANG="C.UTF-8", HOME=tmp, NODICARTA_HOME=str(file.parent),
+                   TERM="xterm-256color")
+        home, folders, projects = "Choose an action", "Choose a folder", "Project number to bind"
+        esc, up, down = "\x1b", "\x1b[A", "\x1b[B"
+
+        def menu(*steps, language=env):
+            transcript = login(cli, workspace, language, steps, command=None, size=(36, 120))
+            assert re.search(r"\x1b\[[0-9;:]*m", transcript), "Expected styled terminal output"
+            return transcript
+
+        # An actual SIGWINCH should trigger both redraws without keyboard input.
+        result = menu((home, (22, 56)), (home, (36, 120)), (home, "/help\r"),
+                      ("Quick reference", esc), (home, "q\r"))
+        assert "Nodicarta" in result and "ndct" in result
+        menu((home, "/xyz"), ("No matching commands", esc), (home, esc))
+        menu(("请选择操作", "8\r"), ("常用命令", "\r"), ("请选择操作", esc),
+             language=dict(env, LANG="zh_CN.UTF-8"))
+        menu((home, "\x03"))
+        plain = login(cli, workspace, dict(env, TERM="dumb"), [(home, "\r")],
+                      command=None, size=(36, 120))
+        assert "\x1b[" not in plain
+        print("PASS interactive resize, /help, numeric shortcut, English and Chinese, terminal restoration and dumb fallback")
+
+        menu((home, down + up + "\r"), ("Core URL", esc), (home, esc))
+        menu((home, "l\r"), ("Core URL", url + "\r"), ("API key (hidden)", TOKEN + esc), (home, esc))
+        menu((home, "1\r"), ("Core URL", url + "\r"), ("API key (hidden)", "\x03"))
+        assert not file.exists() and count() == 0
+        menu((home, "l\r"), ("Core URL", url + "\r"), ("API key (hidden)", TOKEN + "\r"),
+             (folders, esc), (home, "0\r"))
+        state = json.loads(file.read_text())
+        assert len(state["grants"]) == 1 and state["grants"][0]["keyHint"] == KEY_HINT
+        assert TOKEN not in file.read_text() and not state["bindings"]
+        print("PASS interactive arrow navigation, alias, hidden input, Esc and Ctrl+C before login, folder cancellation")
+
+        menu((home, "b\r"), (folders, down + "\r"), ("Folder path", esc), (home, esc))
+        menu((home, "2\r"), (folders, "\r"), (projects, esc), (home, esc))
+        menu((home, "10\r"), ("Key number", esc), (home, esc))
+        assert json.loads(file.read_text()) == state
+        result = menu((home, down + "\r"), (folders, down + up + "\r"), (projects, down + "\r"),
+                      ("Reconnect MCP", esc), (home, esc))
+        assert KEY_HINT in result and "Second Garden" in result
+        check_stdio(cli, workspace, env, ("Second Garden", "readOnly"))
+        bound = json.loads(file.read_text())
+        menu((home, "u\r"), ("Folder number to unbind", "\r"), ("[y/N]", esc), (home, esc))
+        menu((home, "6\r"), ("Key number", "\r"), ("[y/N]", esc), (home, esc))
+        assert json.loads(file.read_text()) == bound
+        print("PASS interactive folder and project selectors, two-digit action, scoped MCP and cancelled removal")
 
 
 if __name__ == "__main__":
@@ -371,5 +514,6 @@ if __name__ == "__main__":
     check_multi(options.cli.resolve(strict=True))
     check_messages(options.cli.resolve(strict=True))
     check_menu(options.cli.resolve(strict=True))
+    check_tui(options.cli.resolve(strict=True))
     if options.lan:
         check(options.cli.resolve(strict=True), LAN)

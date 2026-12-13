@@ -1,4 +1,4 @@
-// node tests/core-upgrade-210.cjs <published Core 2.0.0 or 2.1.2 DLL> <candidate Core DLL>
+// node tests/core-upgrade-210.cjs <published 2.x or schema 14/15 preview DLL> <candidate Core DLL>
 // Both services run in sequence on the fixture's loopback port and disposable database.
 const assert = require('node:assert/strict');
 const {randomUUID} = require('node:crypto');
@@ -18,12 +18,14 @@ async function main() {
     // core-activity reserves the optional second argument for the older schema-10 migration.
     const candidate = resolve(process.argv.pop());
     const previous = buildVersion(process.argv[2]);
-    assert.ok(['2.0.0','2.1.2'].includes(previous));
+    assert.ok(['2.0.0','2.1.2','2.2.6','3.0.0'].includes(previous));
     const current = readFileSync(resolve(__dirname,'../src/ProjectHub.Core/ProjectHub.Core.csproj'),'utf8')
         .match(/<Version>([^<]+)<\/Version>/)[1];
     assert.equal(buildVersion(candidate),current);
     await runFixture(async ({origin, admin, submitForm, data, restartBinary}) => {
-        assert.equal(data('SELECT max(version) FROM schema_version'), '12');
+        const original=data('SELECT max(version) FROM schema_version');
+        if (previous==='3.0.0') assert.ok(['14','15'].includes(original));
+        else assert.equal(original, previous==='2.2.6'?'13':'12');
         const projectRequest = randomUUID();
         await submitForm('/projects', {name:'Catalog', requestId:projectRequest});
         const projectId = data(`SELECT id FROM projects WHERE request_id='${projectRequest}'`);
@@ -72,11 +74,48 @@ async function main() {
         const ledger = () => data(`SELECT count(*) FROM audit_log WHERE connector_id='${writer.id}'
             AND request_id='${change.requestId}' AND action='knowledge.commit' AND result='success'`);
         assert.equal(ledger(), '1');
-        const legacy = data('SELECT id,project_id,request_id,access_mode,token_digest,revoked_at FROM connectors ORDER BY id');
+        let priorFeedback;
+        if (previous==='3.0.0') {
+            const invite=await admin('/team?handler=Save',{method:'POST',body:new URLSearchParams({
+                __RequestVerificationToken:csrf,username:'Carry', ['access_'+projectId]:'published'
+            })});
+            assert.equal(invite.status,200);
+            const response=await post('Create',{name:'Desk',requestId:randomUUID(),projectIds:projectId,accessModes:'support'});
+            assert.equal(response.status,200);
+            const bearer=(await response.text()).match(/id="connector-token"[^>]*value="(ncm_[A-F0-9]{64})"/)?.[1];
+            assert.ok(bearer);
+            const support=remote(origin,bearer);
+            const submit=summary=>support.tool('submit_feedback',{requestId:randomUUID(),summary});
+            const {feedbackId,receiptSecret}=await submit('Cannot print.');
+            await submit('cannot  print');
+            const legacyDesk=remote(origin,bearer,{'X-Nodicarta-Receipt':receiptSecret});
+            const before=await support.tool('get_feedback_status',{feedbackId,receiptSecret});
+            priorFeedback={before,status:()=>legacyDesk.tool('get_feedback_status',{feedbackId}),
+                check:async()=>{
+                    await support.tool('get_feedback_status',{feedbackId},/forbidden/);
+                    await legacyDesk.tool('list_my_feedback',{},/forbidden/);
+                    await legacyDesk.tool('submit_feedback',{requestId:randomUUID(),summary:'New ticket'},/forbidden/);
+                    const issued=await submit('Another print issue');
+                    assert.equal(issued.receiptSecret,undefined);
+                    await legacyDesk.tool('get_feedback_status',{feedbackId:issued.feedbackId},/not_found/);
+                }};
+        }
+        const legacy = data(['2.2.6','3.0.0'].includes(previous)
+            ? 'SELECT c.id,c.project_id,k.request_id,c.access_mode,k.token_digest,k.revoked_at FROM connectors c JOIN connector_keys k ON k.id=c.key_id AND c.id=k.id WHERE NOT k.requires_project ORDER BY c.id'
+            : 'SELECT id,project_id,request_id,access_mode,token_digest,revoked_at FROM connectors ORDER BY id');
         console.log('PASS Core '+previous+' setup, grants, revocation, two revisions, original and receipt');
 
         await restartBinary(candidate);
-        assert.equal(data('SELECT max(version) FROM schema_version'), '13');
+        assert.equal(data('SELECT max(version) FROM schema_version'), '16');
+        if (priorFeedback) {
+            assert.deepEqual(await priorFeedback.status(),priorFeedback.before);
+            const grouped=await writer.tool('list_feedback_groups',{});
+            assert.deepEqual(grouped.items.map(row=>row.reports),[2]);
+            assert.equal(data("SELECT e.audience FROM team_effective_projects e JOIN team_members m ON m.id=e.member_id WHERE m.username='Carry'"),'published');
+            assert.equal(data('SELECT count(*) FROM access_groups'),'0');
+            await priorFeedback.check();
+            console.log('PASS previous team grants, existing support receipt and grouping of earlier feedback');
+        }
         assert.ok(data(`SELECT c.id,c.project_id,k.request_id,c.access_mode,k.token_digest,k.revoked_at
             FROM connectors c JOIN connector_keys k ON k.id=c.key_id AND c.id=k.id
             WHERE NOT k.requires_project ORDER BY c.id`) === legacy, 'Legacy grant data changed during migration');

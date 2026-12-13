@@ -18,10 +18,11 @@ public sealed partial class CoreStore
             LEFT JOIN projecthub.historical_sources d ON d.id=a.device_id
             LEFT JOIN projecthub.historical_sources successor ON successor.replaces_device_id=d.id
             LEFT JOIN projecthub.historical_sources actor ON actor.id=a.actor_id
+            LEFT JOIN projecthub.team_members member ON member.id=a.actor_id AND member.owner_id=$1
             LEFT JOIN projecthub.connectors c ON c.project_id=p.id AND p.owner_id=$1
-                AND c.id=coalesce(a.connector_id,CASE WHEN a.action IN ('connector.created','connector.revoked','connector.permission') THEN a.object_id END)
+                AND c.id=coalesce(a.connector_id,CASE WHEN a.action IN ('connector.created','connector.revoked','connector.permission','connector.rotated') THEN a.object_id END)
             CROSS JOIN projecthub.activity_coverage coverage
-            WHERE (p.owner_id=$1 OR d.owner_id=$1 OR a.actor_id=$1
+            WHERE (p.owner_id=$1 OR d.owner_id=$1 OR a.actor_id=$1 OR member.id IS NOT NULL
                 OR a.is_diagnostic AND a.actor_id IS NULL AND a.project_id IS NULL AND a.device_id IS NULL)
                 AND ($2::uuid IS NULL OR a.project_id=$2) AND ($3::uuid IS NULL OR a.device_id=$3)
                 AND CASE $4 WHEN 'important' THEN (NOT a.is_diagnostic AND a.action<>'device.tokens_rotated' OR a.result<>'success')
@@ -56,7 +57,7 @@ public sealed partial class CoreStore
         if (view is not ("all" or "important" or "reads" or "errors" or "security")) view = "all";
         await using var cmd = db.CreateCommand($$"""
             SELECT a.id,a.occurred_at,a.action,a.result,a.project_id,a.device_id,a.actor_id,a.object_id,a.request_id,
-                d.label,coalesce(actor.label,CASE WHEN a.actor_id=owner.id THEN owner.username END),a.client_name,a.client_version,a.entry,host(a.source_ip),
+                d.label,coalesce(actor.label,member.username,CASE WHEN a.actor_id=owner.id THEN owner.username END),a.client_name,a.client_version,a.entry,host(a.source_ip),
                 a.trace_id,a.detail,successor.id,a.object_version,a.match_count,a.origin_at,a.is_replay,c.id,c.name
             {{ActivityScope}}
                 AND (cardinality($5::text[]) = 0 OR lower({{ActivityClient}}) = ANY($5)) AND (cardinality($6::text[]) = 0 OR a.action = ANY($6))

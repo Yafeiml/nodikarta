@@ -29,7 +29,7 @@ async function issue(page, label, project, mode) {
     const form=page.locator('dialog[open] form');
     await form.locator('input[name=name]').fill(label);
     assert.equal(await form.locator('input[name=projectIds]:checked').inputValue(),project);
-    assert.equal(await form.locator('select[name=accessModes]:enabled').inputValue(),'readOnly');
+    assert.equal(await form.locator('select[name=accessModes]:enabled').inputValue(),'published');
     await form.locator('select[name=accessModes]:enabled').selectOption(mode);
     assert.equal(await submit(page,'生成连接配置',form),200);
     const token=await page.locator('dialog[open] #connector-token').inputValue();
@@ -48,13 +48,13 @@ async function issue(page, label, project, mode) {
     const workspace=page.locator('#workspace-launcher');
     assert.equal(await workspace.locator('#launcher-login').inputValue(),'nodicarta login '+base+'/mcp');
     assert.equal(await workspace.locator('#launcher-bind').inputValue(),'nodicarta bind '+project);
-    if (await workspace.locator('a[download="nodicarta-2.2.3.tgz"]').count()) {
-        assert.equal(await workspace.locator('#launcher-install').inputValue(),'npm install -g --ignore-scripts ./nodicarta-2.2.3.tgz && nodicarta setup');
+    if (await workspace.locator('a[download="nodicarta-3.0.0.tgz"]').count()) {
+        assert.equal(await workspace.locator('#launcher-install').inputValue(),'npm install -g --ignore-scripts ./nodicarta-3.0.0.tgz && nodicarta setup');
         const packageFile=await page.request.get(base+'/connectors?handler=Launcher');
         assert.equal(packageFile.status(),200);
         assert.ok((await packageFile.body()).length > 1000);
     } else {
-        assert.match(await workspace.locator('#launcher-install').inputValue(),/^npm install -g --ignore-scripts --allow-remote=root https:\/\/github\.com\/Yafeiml\/nodikarta\/releases\/download\/v2\.2\.3\/nodicarta-2\.2\.3\.tgz && nodicarta setup$/);
+        assert.match(await workspace.locator('#launcher-install').inputValue(),/^npm install -g --ignore-scripts --allow-remote=root https:\/\/github\.com\/Yafeiml\/nodikarta\/releases\/download\/v3\.0\.0\/nodicarta-3\.0\.0\.tgz && nodicarta setup$/);
     }
     assert.ok(!(await workspace.innerHTML()).includes(token));
     await workspace.locator('[data-close]').click();
@@ -174,6 +174,17 @@ async function checkConnectorSetup(page, project, shots, lang) {
     assert.ok(!(await page.content()).includes(token));
     assert.equal(await page.locator('#agent-setup').inputValue(),prompt);
     await page.setViewportSize({width:1440,height:900});
+    if (en) {
+        const rotation=page.getByRole('dialog',{name:'Rotate this API key?'});
+        await row.getByRole('button',{name:'Rotate key',exact:true}).click();
+        assert.match(await rotation.innerText(),/will stop working immediately/);
+        assert.equal(await rotation.locator('li').count(),1);
+        await screenshot(page,shots,'rotate-key-en-narrow',350);
+        assert(await rotation.evaluate(el=>el.scrollWidth<=el.clientWidth));
+        await rotation.getByRole('button',{name:'Cancel'}).click();
+        assert.equal((await fromJson.request('tools/list',{})).status,200);
+        await page.setViewportSize({width:1440,height:900});
+    }
     proof('MCP '+lang+' · one-line prompt without secret, header, JSON, live list_projects, scoped details, client-neutral, wide and narrow');
 }
 
@@ -480,7 +491,7 @@ async function checkAdmin(page, shots, data) {
 
     await page.goto('/connectors?projectId='+project);
     const row=page.locator('[data-connector-id="'+writer.id+'"]');
-    await row.locator('[data-open]').click();
+    await row.getByRole('button',{name:'撤销密钥',exact:true}).click();
     await dialog.locator('button[type=submit]').click();
     await row.getByText('已撤销',{exact:true}).waitFor();
     assert.equal((await codex.request('tools/list',{})).status,401);
@@ -545,6 +556,50 @@ async function checkQuoteDiagnostics(page, shots, project, reader, writer, decis
     proof('原文全命中、部分命中、零命中与参数错误区分展示，两种核对入口共用计数，常规读取不覆盖最近核对，诊断与剪贴板均不含原文');
 }
 
+async function checkWorkspaceNavigation(page,project,shots) {
+    const paths=['/projects','/feedback','/publications','/apis','/team','/connectors'];
+    const mobile=page.locator('.mobile-menu');
+    const account=page.locator('.account-picker');
+    for(const width of [1440,390]){
+        const compact=width<600;
+        await page.setViewportSize({width,height:840});
+        await page.goto('/projects');
+        const nav=page.locator(compact?'.mobile-menu .admin-nav':'.side-rail .admin-nav');
+        assert.equal(await mobile.isVisible(),compact);
+        if(compact) {
+            await mobile.locator('summary').click();
+            await screenshot(page,shots,'workspace-navigation-narrow',width);
+            await page.keyboard.press('Escape');
+            assert(!await nav.isVisible());
+            assert(await mobile.locator('summary').evaluate(el=>el===document.activeElement));
+        }
+        assert.deepEqual(await nav.locator('a').evaluateAll(links=>links.map(link=>new URL(link.href).pathname)),paths);
+        for(const route of paths){
+            if(compact) await mobile.locator('summary').click();
+            await nav.locator('a[href="'+route+'"]').click();
+            await page.waitForURL(url=>url.pathname===route);
+            assert.equal(await nav.locator('[aria-current=page]').getAttribute('href'),route);
+            assert(await page.locator('main h1').isVisible());
+            assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),route+' at '+width);
+        }
+        await account.locator('summary').click();
+        assert(await account.locator('form button').isVisible());
+        await account.locator('a[href="/account/password"]').click();
+        await page.waitForURL('**/account/password');
+        await page.goto('/projects/'+project);
+        await screenshot(page,shots,'project-navigation-'+width,width);
+        for (const route of ['/feedback','/publications','/apis','/memory']){
+            const link=page.locator('.tabs a[href^="'+route+'?"]');
+            const address=new URL(await link.getAttribute('href'),base);
+            assert.equal(address.searchParams.get('projectId'),project);
+            assert.equal((await page.goto(address.href)).status(),200);
+            assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),route+' project at '+width);
+            await page.goto('/projects/'+project);
+        }
+    }
+    proof('工作区桌面和移动导航、Esc 恢复焦点、账户菜单、项目范围链接及新页面宽度');
+}
+
 async function checkPageWidths(page, project) {
     const measurements = [];
     for (const width of [1440, 1120, 390]) {
@@ -586,7 +641,7 @@ async function checkLanguages(browser, page, project, connector, reader, shots) 
             await loginPage.goto('/login');
             const chinese = locale.startsWith('zh');
             assert.equal(await loginPage.locator('html').getAttribute('lang'), chinese ? 'zh-CN' : 'en', locale);
-            assert.equal(await loginPage.locator('h1').innerText(), chinese ? '管理员登录' : 'Administrator sign-in', locale);
+            assert.equal(await loginPage.locator('h1').innerText(), chinese ? '登录' : 'Sign in', locale);
             assert.equal(await loginPage.locator('#captcha').getAttribute('maxlength'), '4');
             assert.match(await loginPage.locator('.app-footer').innerText(), /Core v\d+\.\d+\.\d+/);
         } finally { await fresh.close(); }
@@ -642,6 +697,63 @@ async function checkLanguages(browser, page, project, connector, reader, shots) 
     proof('英文与法文浏览器自动显示英文，繁体中文浏览器显示中文；手动英文保留原筛选并跨页面生效，可恢复自动');
 }
 
+async function checkRotation(page,row,key,oldClient,configKey,shots) {
+    const rotate=row.getByRole('button',{name:'轮转密钥',exact:true});
+    await rotate.click();
+    const dialog=page.locator('#rotate-'+key+'[open]');
+    assert.equal(await dialog.locator('.entity-name code').innerText(),key.slice(0,8));
+    assert.equal(await dialog.locator('li').count(),2,'Project filter must not hide other affected grants');
+    assert.match(await dialog.innerText(),/立即失效/);
+    assert.match(await dialog.innerText(),/仅显示一次/);
+    await screenshot(page,shots,'rotate-key-zh-wide',1440);
+    await screenshot(page,shots,'rotate-key-zh-narrow',350);
+    assert(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth));
+    await dialog.getByRole('button',{name:'取消'}).click();
+    assert.equal((await oldClient.request('tools/list',{})).status,200);
+    await rotate.click();
+    const form=dialog.locator('form');
+    const action=await form.getAttribute('action');
+    const fields=await form.evaluate(el=>Array.from(new FormData(el)));
+    const post=async values=>page.request.post(action,{
+        headers:{'Content-Type':'application/x-www-form-urlencoded'},
+        data:new URLSearchParams(values).toString()
+    });
+    assert.equal((await post(fields.filter(([key])=>key!=='__RequestVerificationToken'))).status(),400);
+    assert.equal((await post([...fields,['keyId',key]])).status(),400);
+    assert.equal((await oldClient.request('tools/list',{})).status,200);
+    const [response]=await Promise.all([
+        page.waitForResponse(r=>r.request().method()==='POST' && new URL(r.url()).searchParams.get('handler')==='Rotate'),
+        dialog.getByRole('button',{name:'确认轮转'}).click()
+    ]);
+    assert.equal(response.status(),200);
+    assert.match(response.headers()['cache-control'],/no-store/);
+    const receipt=page.locator('#connector-config[open]');
+    const token=await receipt.locator('#connector-token').inputValue();
+    secrets.add(token);
+    assert.ok(/^ncm_[A-F0-9]{64}$/.test(token));
+    assert.match(await receipt.innerText(),/密钥已轮转/);
+    assert.match(await receipt.innerText(),/10 更换密钥/);
+    assert.equal(await receipt.locator('li').count(),2);
+    assert.equal(await receipt.locator('#connector-token').getAttribute('type'),'password');
+    assert(!page.url().includes(token) && !(await receipt.innerText()).includes(token));
+    assert(!(await receipt.locator('#agent-setup').inputValue()).includes(token));
+    const settings=JSON.parse(await receipt.locator('#mcp-config').inputValue());
+    assert.ok(settings.mcpServers[configKey].headers.Authorization==='Bearer '+token);
+    assert.equal((await oldClient.request('tools/list',{})).status,401);
+    const replay=await post(fields);
+    assert.equal(replay.status(),409);
+    assert(!(await replay.text()).includes('id="connector-token"'));
+    const client=remote(base,token);
+    assert.equal((await client.request('tools/list',{})).status,200);
+    await Promise.all([page.waitForNavigation(),receipt.locator('[data-close]').click()]);
+    await page.reload();
+    assert.equal(await page.locator('#connector-token').count(),0);
+    assert(!(await page.content()).includes(token));
+    assert.equal(await row.getAttribute('data-key-id'),key);
+    proof('轮转前核对全部授权，取消保留原密钥，确认后旧密钥失效，新密钥只显示一次，拒绝重放');
+    return client;
+}
+
 async function checkKeyAccess(page, projects, shots) {
     const [first,second]=projects, label='跨项目助手 '+randomUUID().slice(0,6);
     await page.goto('/connectors');
@@ -649,6 +761,12 @@ async function checkKeyAccess(page, projects, shots) {
     const create=page.locator('#create-connector');
     const grant=(form,id)=>form.locator('[data-grant-project="'+id+'"]');
     await create.locator('[name=name]').fill(label);
+    const firstBox=grant(create,first).getByRole('checkbox');
+    await firstBox.click();
+    assert.ok(await firstBox.isChecked());
+    assert.ok(await create.locator('[data-grant-error]').isHidden());
+    await firstBox.uncheck();
+    assert.ok(await create.locator('[data-grant-error]').isHidden());
     await create.locator('button[type=submit]').click();
     assert.ok(await create.locator('[data-grant-error]').isVisible());
     await grant(create,first).getByRole('checkbox').check();
@@ -656,7 +774,8 @@ async function checkKeyAccess(page, projects, shots) {
     await create.locator('[type=search]').fill(second);
     assert.ok(await grant(create,first).isHidden());
     await grant(create,second).getByRole('checkbox').check();
-    assert.equal(await grant(create,second).locator('select').inputValue(),'readOnly');
+    assert.equal(await grant(create,second).locator('select').inputValue(),'published');
+    await grant(create,second).locator('select').selectOption('readOnly');
     assert.equal(await create.locator('[data-grant-count]').innerText(),'2');
     await create.locator('[type=search]').clear();
     await screenshot(page,shots,'multi-project-create-zh',1440);
@@ -671,7 +790,7 @@ async function checkKeyAccess(page, projects, shots) {
         assert(!text.includes(token) && !text.includes(label));
         for(const term of [configKey,'list_projects','projectId']) assert.ok(text.includes(term),term);
     }
-    const client=remote(base,token);
+    let client=remote(base,token);
     const list=async()=>Object.fromEntries((await client.tool('list_projects',{})).items.map(g=>[g.projectId,g.accessMode]));
     assert.deepEqual(await list(),{[first]:'readWrite',[second]:'readOnly'});
     await Promise.all([page.waitForNavigation(),config.locator('[data-close]').click()]);
@@ -685,6 +804,9 @@ async function checkKeyAccess(page, projects, shots) {
     await page.goto('/connectors?projectId='+second);
     assert.equal(await row.locator('[data-grant-id]').count(),1);
     const secondId=await row.locator('[data-grant-id]').getAttribute('data-grant-id');
+    client=await checkRotation(page,row,key,client,configKey,shots);
+    assert.deepEqual(await list(),{[first]:'readWrite',[second]:'readOnly'});
+    assert.equal(await row.locator('[data-grant-id]').getAttribute('data-grant-id'),secondId);
     await page.goto(connectorDetails(second,secondId));
     assert.equal(await page.locator('#agent-setup').inputValue(),prompt);
     assert((await page.locator('#connector-handoff').innerText()).includes('X-Nodicarta-Project: '+second));
@@ -721,6 +843,8 @@ async function checkKeyAccess(page, projects, shots) {
     const revoke=page.locator('#revoke-'+key+'[open]');
     assert.equal(await revoke.locator('li').count(),2);
     assert.equal(await submit(page,'撤销密钥',revoke),302);
+    await page.waitForLoadState();
+    assert.equal(await row.locator('[data-open^="rotate-"]').count(),0);
     assert.equal((await client.request('tools/list',{})).status,401);
     await page.setViewportSize({width:1440,height:900});
     proof('多项目密钥创建、搜索保留勾选、权限修改、过期编辑拒绝、项目移除与再授权、旧记录保留和整把撤销');
@@ -737,6 +861,7 @@ async function main({origin,cookies,data}) {
         await checkLauncherAddresses(page);
         await checkOfficialSkill(page,shots);
         const result = await checkAdmin(page,shots,data);
+        await checkWorkspaceNavigation(page,result.project,shots);
         result.layout = await checkPageWidths(page,result.project);
         await checkLanguages(browser,page,result.project,result.connectorId,result.readerId,shots);
         await checkConnectorSetup(page,result.project,shots,'zh');

@@ -14,14 +14,17 @@ const url = 'https://example.invalid/mcp';
 
 // Load independent instances to model a running bridge and a separate CLI.
 // Neither sees the actual user profile or any real credentials.
-function instance(home) {
+function instance(home,entry='../launcher/state.cjs') {
     const env = process.env.NODICARTA_HOME;
     const id = require.resolve('../launcher/state.cjs');
+    const moduleId = require.resolve(entry);
     delete require.cache[id];
+    delete require.cache[moduleId];
     process.env.NODICARTA_HOME = home;
-    try { return require(id); }
+    try { return require(moduleId); }
     finally {
         delete require.cache[id];
+        delete require.cache[moduleId];
         if (env === undefined) delete process.env.NODICARTA_HOME;
         else process.env.NODICARTA_HOME = env;
     }
@@ -59,7 +62,7 @@ test('a menu confirmation cannot overwrite a binding changed in a second termina
     state.bind(root,first.id);
     const shown=state.load();
     const fresh=bridge.bind(root,second.id,true);
-    const changed=localized(/登录信息已变更/,/Local logins changed/);
+    const changed=localized(/授权信息已变更/,/Local keys changed/);
     assert.throws(()=>state.assertUnchanged(shown),changed);
     assert.throws(()=>state.bind(root,first.id,true,shown),changed);
     assert.equal(state.findBinding(state.load(),root).bindingId,fresh.bindingId);
@@ -76,7 +79,7 @@ test('an explicit private state directory protects project credentials and prese
         assert.ok(!fs.readFileSync(file,'utf8').includes(token),'Token was not protected on disk');
         assert.ok(state.credentials(grant).token===token);
         // A cached decryption must not let changed grant metadata bypass DPAPI.
-        for (const patch of [{accessMode:'readWrite'},{projectId:randomUUID()},{url:'https://other.invalid/mcp'}])
+        for (const patch of [{accessMode:'readWrite'},{audience:'published'},{projectId:randomUUID()},{url:'https://other.invalid/mcp'}])
             assert.throws(()=>state.credentials({...grant,...patch}),localized(/凭据保护失败/,/protection/));
     } else {
         assert.equal(fs.statSync(home).mode & 0o777,0o700);
@@ -94,6 +97,65 @@ test('an explicit private state directory protects project credentials and prese
     assert.throws(()=>state.logout(id),localized(/已锁定/,/locked/));
     assert.equal(fs.readFileSync(lock,'utf8'),'another process');
     assert.equal(state.load().grants.length,1);
+});
+
+test('mixed project audiences survive binding and cannot change during automatic key replacement',async t=>{
+    const {state,home,folder,resolve}=fixture(t);
+    const logins=instance(home,'../launcher/logins.cjs');
+    const read={projectId:randomUUID(),name:'Internal',accessMode:'readOnly'};
+    const published={...read,projectId:randomUUID(),name:'Public',audience:'published'};
+    const support={...read,projectId:randomUUID(),name:'Help',audience:'support'};
+    const catalog={keyId:randomUUID(),keyName:'Mixed',items:[read,published,support]};
+    const requests=[];
+    let binding;
+    t.mock.method(globalThis,'fetch',async (endpoint,{body})=>{
+        const action=endpoint.pathname.split('/').pop();
+        requests.push(action);
+        const {id,projectId}=JSON.parse(body);
+        if (action==='login') return Response.json({...catalog,loginToken:key().replace('ncm_','ncl_')});
+        if (action==='projects') return Response.json(catalog);
+        if (action==='bind') {
+            binding=catalog.items.find(p=>p.projectId===projectId);
+            return Response.json({...binding,token:key()});
+        }
+        if (action==='mcp') return Response.json({jsonrpc:'2.0',id,result:{structuredContent:{items:[binding]}}});
+        if (action==='logout'||action==='unbind') return Response.json({ok:true});
+        throw Error('Unexpected request');
+    });
+    const account=await logins.exchange(state.load(),{url},key());
+    assert.deepEqual(account.items,catalog.items);
+    const dir=folder('published');
+    await logins.bind(dir,published.projectId,account.id);
+    assert.equal(resolve(dir).audience,'published');
+    const snapshot=state.load(),old=state.choose(snapshot,account.id);
+    for (const audience of [undefined,'support']) {
+        const changed={...published,audience};
+        catalog.items[1]=changed;
+        assert.match(logins.bindingStatus(snapshot,old,changed),localized(/权限已变更/,/access changed/));
+        const start=requests.length;
+        await assert.rejects(logins.rotate(snapshot,old,key()),localized(/保留原有绑定/,/preserve/));
+        await assert.rejects(logins.exchange(snapshot,{url},key(),{replace:true,loginId:old.id}),localized(/保留原有绑定/,/preserve/));
+        assert.deepEqual(requests.slice(start),['login','logout','login','logout']);
+        assert.deepEqual(state.load(),snapshot);
+    }
+    await logins.bind(dir,published.projectId,account.id,true);
+    assert.equal(resolve(dir).audience,'support');
+    const refreshed=state.load();
+    await logins.rotate(refreshed,state.choose(refreshed,account.id),key());
+    assert.equal(resolve(dir).audience,'support');
+});
+
+test('key hints accept only masked API keys and never use a stored credential as a label',t=>{
+    const {state}=fixture(t);
+    const id=randomUUID(), token='ncm_AbCd'+'9'.repeat(56)+'1a2B';
+    const hint=state.keyHint(token);
+    assert.equal(hint,'ncm_AbCd••••1a2B');
+    assert.equal(state.displayKey({id,keyHint:hint}),hint);
+    assert.throws(()=>state.keyHint(token.replace('ncm_','ncl_')));
+    for (const value of [undefined,token,'ncm_…',hint+'\x1b[2J',{},[hint]]) {
+        const label=state.displayKey({id,keyHint:value,secret:token,digest:state.fingerprintKey(token)});
+        assert.equal(label,localized('本机编号 #','Local ID #')+id.slice(0,8));
+    }
 });
 
 test('login credentials cannot reach MCP, binding credentials stay separate and stale commits fail',t=>{
@@ -114,6 +176,8 @@ test('login credentials cannot reach MCP, binding credentials stay separate and 
     state.commit(snapshot,data=>{data.bindings.push(child);});
     const credential=resolve(dir);
     assert.ok(credential.token===childKey);
+    assert.equal(account.keyHint,state.keyHint(apiKey));
+    assert.ok(!('keyHint' in credential));
     assert.equal(credential.projectId,project.projectId);
     assert.ok(!JSON.stringify(credential).includes(loginToken));
     const persisted=fs.readFileSync(file,'utf8');

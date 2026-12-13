@@ -6,12 +6,12 @@ const {statSync} = require('node:fs');
 const {createInterface} = require('node:readline');
 const {fileURLToPath} = require('node:url');
 const {randomUUID} = require('node:crypto');
-const {checkConnection,directLanRequest} = require('./connection.cjs');
+const {checkConnection,directLanRequest,project:readProject,sameAccess} = require('./connection.cjs');
 
 const protocol = '2025-11-25';
-const inactive = t('请打开一个项目目录，运行 nodicarta login 并确认绑定。已登录时可用 nodicarta bind，随后重新连接 MCP。','Open a single project folder, run nodicarta login and confirm the binding (or use nodicarta bind for an existing login), then reconnect MCP.');
+const inactive = t('请打开一个项目目录，运行 nodicarta login 并确认绑定。已添加密钥时可用 nodicarta bind，随后重新连接 MCP。','Open a single project folder, run nodicarta login and confirm the binding (or use nodicarta bind for an existing key), then reconnect MCP.');
 const changed = t('工作区或授权已变更，请重新连接 MCP 后再访问项目资料。','The workspace or its authorization changed. Reconnect MCP before accessing project data.');
-const denied = t('Core 拒绝了当前凭据。请先运行 ndct p 核对授权，再重新登录或通过 ndct b 项目ID --replace 改绑。','Core rejected the credential. Check nodicarta projects before signing in again or using nodicarta bind PROJECT_ID --replace.');
+const denied = t('Core 拒绝了当前凭据。请先运行 ndct p 核对授权，再添加有效密钥或通过 ndct b 项目ID --replace 改绑。','Core rejected the credential. Check nodicarta projects before adding a valid key or using nodicarta bind PROJECT_ID --replace.');
 const failed = t('无法核实 Core 的响应。请检查网络，如涉及写入，重试前先核对回执。','Cannot verify the Core response. Check connectivity and any write receipt before retrying.');
 const statusTool = {
     name: 'nodicarta_status', description: t('检查当前工作区能否访问脉络，不读取项目资料。','Check whether this workspace can use Nodicarta. No project data.'),
@@ -66,7 +66,7 @@ async function rpc({url,token,lanApproval}, method, params, signal) {
         if (typeof token !== 'string' || !/^ncm_[0-9a-f]{64}$/i.test(token)) throw new BridgeError(denied);
         const id = randomUUID();
         const body = JSON.stringify({jsonrpc:'2.0',id,method,params});
-        if (/nc[ml]_[0-9a-f]{64}/i.test(body)) throw new BridgeError(t('请勿将凭据放入工具参数。','Keep credentials out of tool arguments.'));
+        if (/nc[mlfiu]_[0-9a-f]{64}/i.test(body)) throw new BridgeError(t('请勿将凭据放入工具参数。','Keep credentials out of tool arguments.'));
         const timeout = AbortSignal.timeout(45000);
         const send = lanApproval ? directLanRequest : fetch;
         const res = await send(endpoint, {
@@ -80,7 +80,7 @@ async function rpc({url,token,lanApproval}, method, params, signal) {
             throw new BridgeError([401,403].includes(res.status) ? denied : failed);
         }
         const result = await responseFor(res,id);
-        if (!result || /nc[ml]_[0-9a-f]{64}/i.test(JSON.stringify(result))) throw new BridgeError(failed);
+        if (!result || /nc[mlfiu]_[0-9a-f]{64}/i.test(JSON.stringify(result))) throw new BridgeError(failed);
         return result;
     } catch (err) {
         throw err instanceof BridgeError ? err : new BridgeError(failed);
@@ -91,12 +91,8 @@ async function identity(grant, signal) {
     const result = await rpc(grant,'tools/call',{name:'list_projects',arguments:{}},signal);
     try {
         const {items} = result.structuredContent ?? JSON.parse(result.content.find(b=>b.type==='text').text);
-        if (!result.isError && Array.isArray(items) && items.length===1) {
-            const {projectId,name,accessMode} = items[0];
-            if (typeof projectId === 'string' && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(projectId) &&
-                typeof name === 'string' && name.trim() && ['readOnly','readWrite'].includes(accessMode))
-                return {project:{projectId,name,accessMode}, result};
-        }
+        if (!result.isError && Array.isArray(items) && items.length===1)
+            return {project:readProject(items[0]),result};
     } catch { /* Do not expose untrusted responses to the host or login shell. */ }
     throw new BridgeError(denied);
 }
@@ -150,7 +146,7 @@ async function serve({resolve,input=process.stdin,output=process.stdout,version=
         let grant;
         try { grant = await resolve({roots}); } catch { /* local paths stay private */ }
         const current = grant && {url:grant.url,token:grant.token,bindingId:grant.bindingId,lanApproval:grant.lanApproval,
-            projectId:grant.projectId,accessMode:grant.accessMode,root:roots?.[0]};
+            projectId:grant.projectId,accessMode:grant.accessMode,audience:grant.audience,root:roots?.[0]};
         if (pinned && (!current || Object.keys(pinned).some(k=>pinned[k]!==current[k]))) stale=true;
         if (stale || signal.aborted) throw new BridgeError(changed);
         if (!current?.bindingId) throw new BridgeError(inactive);
@@ -167,7 +163,7 @@ async function serve({resolve,input=process.stdin,output=process.stdout,version=
             if (argsProject.some(k=>params.arguments[k]!==grant.projectId))
                 throw new BridgeError(t('只能访问当前绑定的项目，不能通过工具参数切换项目。','Use the bound project. A tool argument cannot switch projects.'));
             const {project} = await identity(grant,signal);
-            if (project.projectId!==grant.projectId || project.accessMode!==grant.accessMode) {
+            if (project.projectId!==grant.projectId || !sameAccess(project,grant)) {
                 stale = true;
                 throw new BridgeError(denied);
             }

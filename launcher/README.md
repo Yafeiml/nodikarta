@@ -2,7 +2,7 @@
 
 English · [简体中文](README.zh-CN.md) · [Remote MCP](../docs/operations/CORE_REMOTE_MCP.md)
 
-Sign in once per API key and bind each project folder separately. The client starts this stdio process on demand. It has no tray, background service or offline queue. Hosted agents can [connect directly](../docs/operations/CORE_REMOTE_MCP.md#connect-two-agents).
+Add each API key once and bind each project folder separately. The client starts this stdio process on demand. It has no tray, background service or offline queue. Hosted agents can [connect directly](../docs/operations/CORE_REMOTE_MCP.md#connect-two-agents).
 
 ## Install
 
@@ -11,68 +11,91 @@ Use Node.js 22+ and npm. Windows also needs PowerShell 7 (`pwsh.exe`) for Window
 Download the launcher under **Connectors → Workspace binding** in Core. From the download folder, run the following command.
 
 ```sh
-npm install -g --ignore-scripts ./nodicarta-2.2.3.tgz && nodicarta setup
+npm install -g --ignore-scripts ./nodicarta-3.0.0.tgz && nodicarta setup
 ```
 
-Launcher 2.2.3 uses the system display language for help, prompts and errors. Chinese locales use Simplified Chinese. All other locales use English. On Linux the lookup order is `LC_ALL`, `LC_MESSAGES`, then `LANG`. Command names, project names and MCP data stay unchanged.
+Upgrading from 2.x? Install the matching package after upgrading Core. Check `ndct v`, `ndct k s` and `ndct p`. In each bound folder, run `ndct s` and reconnect MCP. Existing bindings keep their scope unless a project grant has changed. See [legacy keys](#upgrade-an-existing-login) before adding projects to a 2.1.2 key.
 
-## Numbered menu
+Launcher 3.0.0 uses the system display language for help, prompts and errors. Chinese locales use Simplified Chinese. All other locales use English. On Linux the lookup order is `LC_ALL`, `LC_MESSAGES`, then `LANG`. Command names, project names and MCP data stay unchanged.
 
-Run `ndct` or `nodicarta` in your project folder. Type a number and press Enter. The menu shows the local binding. Choose **3** to verify access with Core.
+## Interactive menu
 
-- **1** signs in. If you already have a login, choose **2** to select a project by number. When switching, review both projects. Enter keeps the existing binding.
-- **4** lists projects and folders. **5** unbinds only the current root. **6** removes a login and all its bindings. Review the affected folders before confirming.
-- **7** checks or updates the Skill. **8** shows command help. **9** shows MCP settings. Enter **0** or press Enter at the main menu to exit.
+Run `ndct` or `nodicarta` in any folder. Select an action with **↑ ↓** and press **Enter**. Numbers and letter shortcuts still work with Enter.
 
-The menu returns after each action. Reconnect MCP after a binding change. Short and full commands still work directly. Use `ndct h` for help or `ndct h u` for unbinding examples. With pipes or redirection, running without arguments prints help.
+- Type `/` to search for a command, such as `/bind` or `/help`. Press **Esc** to clear the search.
+- Use **← →**, **Home**, and **End** to edit a URL or path. **Ctrl+U** clears the field.
+- Press **Esc** to cancel the current step and return to the menu. Completed steps remain in effect. Use **PgUp / PgDn** for long lists.
+
+The menu starts with a local snapshot of the current folder's key and projects. Choose **3** to verify access for this folder or **4** to refresh the project list with Core.
+
+- **1 Add API key**. Paste the key at the hidden prompt. The menu shows `ncm_` and the first and last four characters of the key body, for example `ncm_1234••••ABCD`. Older records display a local ID. Add the same valid key again to fill in its masked value. Press Esc at the folder picker to keep existing bindings. Local IDs distinguish keys with matching first and last characters.
+- **2 Bind or switch project**. Use the current folder or type a path, then choose a project. If several keys grant access, choose one. Review both projects and keys before switching. Enter cancels the switch.
+- **4 Authorized projects**. Each key lists its projects, permissions and bound folders. A project can have multiple folders. A binding under another key leaves this key unbound. Old folders for an invalid authorization appear as local records only.
+- **5** unbinds one folder. **6** removes the key and its bindings from this computer. Other devices keep their access. To revoke the key everywhere, use Core.
+- **7** checks or updates the Skill, **8** shows commands and **9** shows MCP settings. Choose **10** to [replace a rotated key](#replace-a-rotated-key). To exit from the main menu, press **Esc** or type **0** and press Enter.
+
+Reconnect MCP for the affected workspace after a change. The menu keeps the shell's working directory unchanged. Project roots cannot overlap. Small terminals, terminals without color support, and `NO_COLOR=1` use a plain numbered menu. In that menu, press Enter at the main prompt to exit. When piped or redirected, running without arguments prints help.
+
+The original `login`, `logout` and `--login` syntax still works. Pass the full local ID shown by `ndct p` to `--key-id`. Never put an API key on the command line.
 
 | Shortcut | Full command | Effect |
 |---|---|---|
-| `ndct l` | `nodicarta login` | Sign in to Core |
-| `ndct p` | `nodicarta projects` | List projects, logins and bindings |
-| `ndct b` | `nodicarta bind` | Bind the current folder |
+| `ndct l` | `nodicarta login` | Add an API key |
+| `ndct p` | `nodicarta projects` | List keys, projects and folders |
+| `ndct b` | `nodicarta bind` | Bind the current folder or specify `--path` |
 | `ndct s` | `nodicarta status` | Check the project and access |
 | `ndct u` | `nodicarta unbind` | Unbind just this root |
-| `ndct o` | `nodicarta logout` | Remove a login and all its bindings |
+| `ndct o` | `nodicarta logout` | Remove a local key and its bindings |
 | `ndct k u` | `nodicarta skill update` | Sync the bundled Skill |
 
-In an interactive terminal, `ndct b` lists the projects, login IDs and permissions when several choices are available. Type a number to select one or press Enter to cancel. In scripts use `ndct b PROJECT_ID`, adding `--login LOGIN_ID` when multiple logins grant access. Changing an existing binding from the command line still requires `--replace`.
+Use `ndct b PROJECT_ID --path "D:\Work\Project A"` for another directory. In an interactive terminal, `ndct b` lists the projects, local key IDs and permissions when several choices are available. Type a number to select one or press Enter to cancel. In scripts use `ndct b PROJECT_ID`, adding `--key-id KEY_ID` when multiple keys grant access. Changing an existing binding from the command line still requires `--replace`.
 
 Setup installs the bundled Skill under `~/.agents/skills/nodicarta` and prints a credential-free MCP configuration. Merge the server entry into your client's **private user settings** once. If it uses a different format, copy the printed command and arguments into a stdio server named `nodicarta`. The equivalent executable is `nodicarta mcp`. Keep the command independent of project files. Remove redundant global remote connectors for these same projects. Do not set a fixed working directory.
 
 - Use `nodicarta setup --no-skill` to print the configuration alone.
 - Use `nodicarta setup --skills-dir PATH` for another client's skills directory. Use that same option with subsequent Skill commands.
-- Repeat the install command with the desired release URL to upgrade. Run `nodicarta skill status`, `nodicarta skill update` or `nodicarta skill remove` to inspect, sync from the installed launcher or remove the managed copy. There is no automatic online download. Setup preserves modified files and other skills. Compare and back up local changes before replacing a custom copy.
+- Repeat the install command with the new package to upgrade. Run `nodicarta skill status`, `nodicarta skill update` or `nodicarta skill remove` to inspect, sync from the installed launcher or remove the managed copy. There is no automatic online download. Setup preserves modified files and other skills. Compare and back up local changes before replacing a custom copy.
 - If your Node installation moves, run setup again and replace its old command. If you use the previous five separate skills, back them up outside your skill discovery path before enabling the combined Skill.
 
-## Sign in and bind
+## Replace a rotated key
 
-1. In Core, open **Connectors → Add connector**. Select one or more projects and set read-only or read/write access for each. Use a different API key per agent for independent revocation. Copy the key before closing the dialog.
+1. Before rotating, update the launcher on each computer and choose **4 Authorized projects** or run `ndct p`. The launcher receives the key name and full ID. The menu shows the same name and short ID as Core, such as `Example · a1b2c3d4`, alongside the masked key. Older servers may only provide a local ID or masked value.
+2. In Core, open **Connectors → Rotate key**. Review all affected projects before confirming. Rotation immediately invalidates the old key and every launcher and folder credential it issued. The key name, ID, project permissions and history stay intact. Save the new key in a secret manager before closing the dialog. If lost, rotate again.
+3. On each computer, run `ndct`, choose **10 Replace rotated key**, select the old key, review the folders and confirm. Paste the new key at the hidden prompt. The launcher checks the full Core ID and requests a separate credential for each folder. It updates local state only after all folders pass. Check changed paths or permissions if it fails. Retaining the previous local records does not restore credentials that Core has invalidated.
+4. Reconnect MCP and run `ndct s` in a project folder. Direct MCP clients only need to replace their stored key and reconnect.
+
+If an older record lacks a Core ID, refresh it before rotation. If you can no longer refresh it, review the original grants and the new key name and ID in the menu. Cancel if unsure. Scripts can pass the new key through a private pipe to `ndct rotate LOCAL_KEY_ID --token-stdin`. Supply the full local ID printed by `ndct p`. The full Core key ID must already be on file.
+
+## Add a key and bind
+
+1. In Core, open **Connectors → Add connector**. Select the projects and choose **Internal · Edit**, **Internal · Read**, **Published only** or **Support + feedback** for each. The last two only read approved public text. Support can also submit redacted feedback. Everyone holding the key can access every grant on it. Use a different API key per agent for independent revocation. Copy the key before closing the dialog.
 2. Open a terminal **in the project folder you want to bind**. Run `nodicarta login` and enter your Core address when prompted. You can also copy a command with the address included, such as `nodicarta login https://core.example.org`, from **Connectors → Workspace binding**.
 3. Paste the API key at the hidden prompt. Keep it out of command arguments, project files and chat. Check the permissions and folder. For multiple projects, enter a project number or press Enter to skip binding. For one project, press Enter at `[Y/n]` to bind or type `n` to skip.
-4. In another project folder, run `nodicarta projects` to refresh the list and `nodicarta bind PROJECT_ID` with the full project ID. If several logins grant the same project, use `nodicarta bind PROJECT_ID --login LOGIN_ID`. A bare `nodicarta bind` works when only one choice exists. Check `nodicarta status` in each folder.
+4. In another project folder, run `nodicarta projects` to refresh the list and `nodicarta bind PROJECT_ID` with the full project ID. If several keys grant the same project, use `nodicarta bind PROJECT_ID --key-id KEY_ID`. A bare `nodicarta bind` works when only one choice exists. Check `nodicarta status` in each folder.
 
-Core 2.2.0 exchanges the API key for a launcher login. Each folder receives a separate credential for one project, even when several folders use the same login. The launcher keeps the login credential and a fingerprint of the API key. The stdio connection uses only the folder credential.
+Core exchanges the API key for a separate launcher credential. Each folder receives a separate credential for one project, even when several folders use the same API key. The launcher keeps the launcher credential, a masked hint and a fingerprint of the API key. The stdio connection uses only the folder credential.
 
-Restart the client's MCP connection in the project. Ask it to call `list_projects` and compare the returned ID and access mode with Core. Repeat in a second project, then in an unbound directory. The last must expose only `nodicarta_status`. Check what your client actually passes before allowing writes. Local `status` checks the terminal directory, which may differ from your agent's workspace.
+Restart the client's MCP connection in the project. Ask it to call `list_projects` and compare the returned project ID, `accessMode` and optional `audience` with Core. Published and support grants both use `readOnly`, with `audience` set to `published` or `support`. Internal grants omit `audience`. Repeat in a second project, then in an unbound directory. The last must expose only `nodicarta_status`. Check what your client actually passes before allowing writes. Local `status` checks the terminal directory, which may differ from your agent's workspace.
 
-## Upgrade an existing login
+<a id="upgrade-an-existing-login"></a>
 
-Upgrade Core and the launcher before expanding a key from 2.1.2. Run `nodicarta projects` and then `nodicarta migrate LOGIN_ID` for each old login. Omit the ID if only one old login exists. Migration preserves the original folders and replaces their shared token with separate credentials. It requires the same single project, unchanged permissions and the original folders. A mismatch leaves the old local state intact. Check the authorization and paths before retrying.
+## Upgrade a legacy key
 
-Reconnect MCP and verify each folder. You can now add projects under **Connectors → Manage access**. Run `nodicarta projects` and bind the new folders using this login. If you already expanded the old key, sign in with it again and verify the bindings.
+Upgrade Core and the launcher before expanding a key from 2.1.2. Run `nodicarta projects` and then `nodicarta migrate KEY_ID` for each old key. Omit the ID if only one old key exists. Migration preserves the original folders and replaces their shared token with separate credentials. It requires the same single project, unchanged permissions and the original folders. A mismatch leaves the old local state intact. Check the authorization and paths before retrying.
+
+Reconnect MCP and verify each folder. You can now add projects under **Connectors → Manage access**. Run `nodicarta projects` and bind the new folders using this key. If you already expanded the old key, add it again and verify the bindings.
 
 ## Self-hosted addresses
 
 Use the Core root URL or its `/mcp` endpoint as reachable from the agent's computer. The launcher does not follow redirects. Administrators can [set the address shown in the console](../deploy/public/README.md#connector-address).
 
-| Where Core runs | Example login address |
+| Where Core runs | Example Core address |
 | --- | --- |
 | Public server or custom domain, HTTPS required | `https://core.example.org:8443` |
 | Same computer | `http://127.0.0.1:8080` |
 | NAS on a trusted LAN | `http://192.168.1.100:8080` |
 
-Beyond loopback, HTTP requires a literal private IPv4 address in `10.0.0.0/8`, `172.16.0.0/12` or `192.168.0.0/16`. **HTTP sends tokens and project data in plaintext.** Each time you sign in over LAN HTTP, check the address and enter `y` to accept the risk. Pressing Enter at `[y/N]` cancels. Subsequent connections using that saved login do not prompt again.
+Beyond loopback, HTTP requires a literal private IPv4 address in `10.0.0.0/8`, `172.16.0.0/12` or `192.168.0.0/16`. **HTTP sends tokens and project data in plaintext.** Each time you add a key over LAN HTTP, check the address and enter `y` to accept the risk. Pressing Enter at `[y/N]` cancels. Subsequent connections using that authorization do not prompt again.
 
 For automation, pipe the token privately from a secret manager to `nodicarta login URL --token-stdin`. Supply an explicit HTTPS or loopback URL. This mode excludes LAN HTTP and never binds a directory.
 
@@ -82,9 +105,9 @@ The launcher checks for one local file root when the host declares MCP Roots. Mi
 
 Bindings cover subdirectories, stop at nested Git, Mercurial or Subversion checkouts, and reject overlapping bindings. Use real directories, not links. A missing or replaced folder needs verification and a fresh bind. The server checks each grant. Project data stays unavailable when the launcher cannot verify authorization. Reconnect after changing workspace, bindings or permissions. After a network interruption, confirm a write using its receipt before retrying.
 
-- Changing a project's permission, including a downgrade to read-only, or removing it invalidates its directory credentials. Other projects keep working. If the project remains authorized or is granted again, verify the IDs and run `nodicarta bind PROJECT_ID --login LOGIN_ID --replace` in each affected folder. Reconnect MCP and check `nodicarta status`.
+- Changing a project's permission, including a switch from internal read to published only, or removing it invalidates its directory credentials. Other projects keep working. If the project remains authorized or is granted again, verify the IDs and run `nodicarta bind PROJECT_ID --key-id KEY_ID --replace` in each affected folder. Reconnect MCP and check `nodicarta status`.
 - `nodicarta unbind` removes just this directory credential. Use `nodicarta unbind /old/path` if the folder was deleted. To change which project a folder uses, confirm the target and run `nodicarta bind PROJECT_ID --replace`.
-- To rotate a key, run `nodicarta login URL --replace --login LOGIN_ID`. The replacement must cover all projects bound to that login. Verify the folders and revoke the old key in Core.
-- `nodicarta logout LOGIN_ID` ends this launcher login and all its directory credentials. **Revoke key** in Core disables the API key and all its logins. Before removing the launcher with `npm uninstall -g nodicarta`, remove managed skills as needed, sign out and remove the client entry.
+- To switch to a separate key, run `nodicarta login URL --replace --key-id KEY_ID`. The replacement must cover all projects bound to the old key. Verify the folders and revoke the old key in Core.
+- `nodicarta logout KEY_ID` ends this local key authorization and all its directory credentials. **Revoke key** in Core disables the API key and all its local authorizations. Before removing the launcher with `npm uninstall -g nodicarta`, remove managed skills as needed, remove local keys and delete the client entry.
 
 Windows stores state in `%LOCALAPPDATA%\Nodicarta\Launcher` and encrypts tokens with current-user DPAPI. Other systems use a private `~/.nodicarta` directory (0700) and user-only state file (0600) containing the credentials. Keep it out of repos and sync folders. Routing prevents mistaken project selection in cooperative clients. It cannot sandbox an agent with unrestricted access to your OS account. Use separate OS identities for mutually untrusted agents.

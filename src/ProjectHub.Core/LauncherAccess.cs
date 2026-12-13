@@ -111,12 +111,19 @@ public sealed partial class CoreStore
                     """,login,binding,grant.ConnectorId,TokenDigest(token));
                 if(await add.ExecuteNonQueryAsync()!=1)
                     throw new MemoryApiError(409,"binding_conflict","Choose a new binding ID.");
-                response=new {token,grant.ProjectId,name=grant.ProjectName,grant.AccessMode};
+                response=grant.Audience=="internal"
+                    ? new {token,grant.ProjectId,name=grant.ProjectName,grant.AccessMode}
+                    : new {token,grant.ProjectId,name=grant.ProjectName,grant.AccessMode,grant.Audience};
             }
             else
             {
-                var items=grants.Select(g=>new {g.ProjectId,name=g.ProjectName,g.AccessMode}).ToArray();
-                response=loginToken==null ? new {items} : new {loginToken,items};
+                var items=grants.Select(g=>g.ProjectInfo()).ToArray();
+                // This is the stable parent key shown in the console. Neither a
+                // per-project grant nor a local launcher ID identifies the key.
+                var keyName=grants[0].Name;
+                response=loginToken==null
+                    ? new {keyId=key,keyName,items}
+                    : new {keyId=key,keyName,loginToken,items};
             }
         }
         await tx.CommitAsync();

@@ -1,23 +1,35 @@
 @page "/projects"
 @model ProjectsModel
 @{ ViewData["Title"] = T("项目", "Projects"); }
-<div class="workspace">
-    <header class="page-head"><h1>@T("项目", "Projects")</h1><button class="primary" type="button" data-open="create-project"><span aria-hidden="true">＋</span> @T("创建项目", "Create project")</button></header>
+<div class="workspace project-index">
+    <header class="page-head"><h1>@T("项目", "Projects")</h1><button class="primary" type="button" data-open="create-project"><svg aria-hidden="true" class="ui-icon" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>@T("创建项目", "Create project")</button></header>
+    @if (Model.Projects.Count != 0 && Model.Search.Length == 0 && Model.Number == 1 && !Model.More)
+    {
+        <dl class="project-summary">
+            <div><dt>@T("知识条目","Knowledge entries")</dt><dd>@Model.Projects.Sum(p=>p.KnowledgeCount)</dd></div>
+            <div><dt>@T("知识修订","Revisions")</dt><dd>@Model.Projects.Sum(p=>p.RevisionCount)</dd></div>
+            <div><dt>@T("附件","Attachments")</dt><dd>@Model.Projects.Sum(p=>p.AssetCount)</dd></div>
+            <div><dt>@T("原件占用","Original files")</dt><dd>@AdminUi.Size(Model.Projects.Sum(p=>p.AssetBytes))</dd></div>
+        </dl>
+    }
     <section class="panel" aria-label="@T("项目列表", "Project list")">
-        <div class="panel-head"><h2>@T("项目列表", "Project list")</h2>
+        <div class="panel-head"><h2>@T("项目列表", "Project list")@if(Model.Number == 1 && !Model.More){<span class="list-count">@Model.Projects.Count</span>}</h2>
             <form method="get" class="search"><input type="search" aria-label="@T("搜索项目名称", "Search project names")" name="q" value="@Model.Search" placeholder="@T("搜索项目名称", "Search project names")"><button class="secondary">@T("搜索", "Search")</button></form>
         </div>
         @if (Model.Projects.Count != 0)
         {
-            <div class="table-scroll"><table class="projects"><thead><tr><th>@T("项目", "Projects")</th><th class="num">@T("知识条目", "Knowledge entries")</th><th class="num">@T("附件", "Attachments")</th><th class="num">@T("连接器", "Connectors")</th>
-                <th>@T("最近资料变更", "Latest content change")</th></tr></thead><tbody>
+            <div class="table-scroll"><table class="projects"><thead><tr><th scope="col">@T("项目", "Projects")</th><th scope="col" class="num">@T("知识", "Knowledge")</th><th scope="col" class="num">@T("附件", "Attachments")</th><th scope="col" class="num">@T("连接器", "Connectors")</th>
+                <th scope="col">@T("最近资料变更", "Latest content change")</th></tr></thead><tbody>
             @foreach (var p in Model.Projects)
             {
                 <tr data-project-id="@p.Id">
-                    <td><a class="entity-name" asp-page="/Project" asp-route-id="@p.Id">@p.Name</a><small><code>@AdminUi.Short(p.Id)</code></small></td>
-                    <td class="num" data-count="knowledge"><a asp-page="/Project" asp-route-id="@p.Id" asp-route-tab="knowledge">@p.KnowledgeCount</a></td>
-                    <td class="num" data-count="assets"><a asp-page="/Project" asp-route-id="@p.Id" asp-route-tab="assets">@p.AssetCount</a></td>
-                    <td class="num" data-count="connectors"><a asp-page="/Connectors" asp-route-projectId="@p.Id">@p.ConnectorCount</a></td>
+                    <td><div class="project-label">
+                        <span class="folder-icon" aria-hidden="true"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM3 10h18"/></svg></span>
+                        <div><a class="entity-name" asp-page="/Project" asp-route-id="@p.Id">@p.Name</a><small><code>@AdminUi.Short(p.Id)</code> · <a asp-page="/Brief" asp-route-projectId="@p.Id">@T("项目说明书","Project brief")</a></small></div>
+                    </div></td>
+                    <td class="num" data-count="knowledge"><a asp-page="/Project" asp-route-id="@p.Id" asp-route-tab="knowledge" aria-label="@p.Name · @T("知识", "Knowledge") @p.KnowledgeCount">@p.KnowledgeCount</a></td>
+                    <td class="num" data-count="assets"><a asp-page="/Project" asp-route-id="@p.Id" asp-route-tab="assets" aria-label="@p.Name · @T("附件", "Attachments") @p.AssetCount">@p.AssetCount</a></td>
+                    <td class="num" data-count="connectors"><a asp-page="/Connectors" asp-route-projectId="@p.Id" aria-label="@p.Name · @T("连接器", "Connectors") @p.ConnectorCount">@p.ConnectorCount</a></td>
                     <td>@if (p.Changed is DateTimeOffset changed)
                         {<a class="change-title" asp-page="/Project" asp-route-id="@p.Id" asp-route-tab="@p.ChangeTab" asp-route-objectId="@p.ChangeId" asp-route-version="@p.ChangeVersion">@p.ChangeTitle</a><small><partial name="_Time" model="changed"/></small>}
                         else { <span class="muted">@T("尚无资料", "No content yet")</span> }</td>

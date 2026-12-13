@@ -1,0 +1,144 @@
+using Npgsql;
+using System.Text.RegularExpressions;
+namespace ProjectHub.Core;
+
+public sealed record PublicationRow(Guid Id, Guid ProjectId, string ProjectName, string Title, string Body,
+    string State, string SourceTitle, long SourceVersion, Guid ItemId, bool Current, DateTimeOffset Created);
+
+public sealed partial class CoreStore
+{
+    // Only the reviewed projection may leave the internal project. The source
+    // reference is for owner review and is never serialized into public results.
+    private const string PublicationSchema = """
+        CREATE TABLE projecthub.publication_drafts (
+            id uuid PRIMARY KEY, project_id uuid NOT NULL REFERENCES projecthub.projects(id),
+            item_id uuid NOT NULL, source_version bigint NOT NULL,
+            title varchar(160) NOT NULL, body varchar(4000) NOT NULL,
+            author_id uuid NOT NULL, request_id uuid NOT NULL,
+            state text NOT NULL DEFAULT 'draft' CHECK (state IN ('draft','live','rejected','withdrawn')),
+            created_at timestamptz NOT NULL DEFAULT now(), published_at timestamptz,
+            FOREIGN KEY(project_id,item_id,source_version) REFERENCES projecthub.knowledge_versions(project_id,item_id,version),
+            UNIQUE(author_id,request_id)
+        );
+        CREATE UNIQUE INDEX publication_live ON projecthub.publication_drafts(project_id,item_id) WHERE state='live';
+        CREATE INDEX publication_queue ON projecthub.publication_drafts(project_id,created_at DESC);
+        """;
+    private const string CurrentSource = """
+        NOT EXISTS (SELECT 1 FROM projecthub.knowledge_versions n WHERE n.project_id=d.project_id AND
+            ((n.item_id=d.item_id AND n.version>d.source_version) OR n.supersedes_item_id=d.item_id))
+        """;
+    private const string PublishedForProject = $"""
+        FROM projecthub.publication_drafts d
+        WHERE d.project_id=$1 AND d.state='live' AND {CurrentSource}
+        """;
+    private sealed record PublishedText(string Title, string Body, DateTime PublishedAt);
+
+    private bool UnsafeSharedText(string text) => SensitiveReviewText(text) || Regex.IsMatch(text,
+        @"(?i)nc[filmu]_[a-f0-9]{16}|-----BEGIN .*PRIVATE KEY|\bbearer\s+\S+|\b(?:password|api[_-]?key|secret|access[_-]?token)\s*[:=]|(?:https?://[^\s]+)?/api/|\x60{3}",
+        RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(150));
+
+    internal async Task<object> DraftPublicationAsync(ProjectAccess scope, Guid requestId, Guid commitId, string title, string body)
+    {
+        if (requestId==Guid.Empty || commitId==Guid.Empty || !IsValidName(title,160) || !ValidText(body,4000) ||
+            UnsafeSharedText(title+" "+body)) throw InvalidInput();
+        await using var conn=await db.OpenConnectionAsync();
+        await using var tx=await conn.BeginTransactionAsync();
+        var grant=await RequireConnectorAsync(conn,tx,scope,true);
+        var id=Guid.NewGuid();
+        await using var cmd=Query(conn,tx,"""
+            INSERT INTO projecthub.publication_drafts(id,project_id,item_id,source_version,title,body,author_id,request_id)
+            SELECT $1,project_id,item_id,version,$4,$5,$6,$7 FROM projecthub.knowledge_versions
+            WHERE project_id=$2 AND commit_id=$3 ON CONFLICT(author_id,request_id) DO NOTHING
+            """,id,scope.ProjectId,commitId,title.Trim(),body.Trim(),grant.ConnectorId,requestId);
+        if (await cmd.ExecuteNonQueryAsync()==1)
+            await AuditAsync(conn,tx,grant.ConnectorId,"publication.propose",scope.ProjectId,id,requestId:requestId,connectorId:grant.ConnectorId);
+        await using var check=Query(conn,tx,"""
+            SELECT d.id,d.state,d.title,d.body,k.commit_id FROM projecthub.publication_drafts d
+            JOIN projecthub.knowledge_versions k ON (k.project_id,k.item_id,k.version)=(d.project_id,d.item_id,d.source_version)
+            WHERE d.project_id=$1 AND d.author_id=$2 AND d.request_id=$3
+            """,scope.ProjectId,grant.ConnectorId,requestId);
+        string state;
+        await using (var r=await check.ExecuteReaderAsync())
+        {
+            if(!await r.ReadAsync()) throw UnknownResource();
+            if(r.GetString(2)!=title.Trim() || r.GetString(3)!=body.Trim() || r.GetGuid(4)!=commitId) throw VersionConflict();
+            id=r.GetGuid(0); state=r.GetString(1);
+        }
+        await tx.CommitAsync();
+        return new { id, state, requestId };
+    }
+
+    internal async Task<object> ReadPublishedAsync(ProjectAccess scope,string? query,bool snapshot)
+    {
+        if(scope.Connector.Audience is not ("published" or "support") || query?.Length>1500) throw InvalidInput();
+        await using var conn=await db.OpenConnectionAsync();
+        await using var tx=await conn.BeginTransactionAsync();
+        await RequireConnectorAsync(conn,tx,scope,false,scope.Connector.Audience);
+        var items=await PublishedTextAsync(conn,tx,scope.ProjectId,query?.Trim()??"",snapshot);
+        return new { audience="published", items };
+    }
+
+    // Both callers validate access in the current transaction. Keep internal
+    // knowledge IDs, evidence and source titles out of this projection.
+    private static async Task<List<PublishedText>> PublishedTextAsync(NpgsqlConnection conn,NpgsqlTransaction tx,
+        Guid project,string query,bool snapshot)
+    {
+        await using var cmd=Query(conn,tx,$"""
+            SELECT d.title,d.body,d.published_at {PublishedForProject}
+              AND ($3 OR strpos(lower(d.title || ' ' || d.body),lower($2))>0)
+            ORDER BY (strpos(lower(d.title || ' ' || d.body),lower($2))>0) DESC,d.published_at DESC,d.id LIMIT 20
+            """,project,query,snapshot);
+        var items=new List<PublishedText>();
+        await using var r=await cmd.ExecuteReaderAsync();
+        while(await r.ReadAsync()) items.Add(new(r.GetString(0),r.GetString(1),r.GetDateTime(2)));
+        return items;
+    }
+
+    internal async Task<List<PublicationRow>> PublicationsAsync(Guid owner,Guid? project,string filter,int offset)
+    {
+        await using var cmd=AdminQuery($"""
+            SELECT d.id,d.project_id,p.name,d.title,d.body,d.state,k.title,d.source_version,d.item_id,
+                {CurrentSource},d.created_at
+            FROM projecthub.publication_drafts d JOIN projecthub.projects p ON d.project_id=p.id
+            JOIN projecthub.knowledge_versions k ON (k.project_id,k.item_id,k.version)=(d.project_id,d.item_id,d.source_version)
+            WHERE p.owner_id=$1 AND ($2::uuid IS NULL OR d.project_id=$2)
+              AND ($3='all' OR d.state=$3) ORDER BY (d.state='draft') DESC,d.created_at DESC,d.id LIMIT 26 OFFSET $4
+            """,owner,project,filter,offset);
+        var list=new List<PublicationRow>();
+        await using var r=await cmd.ExecuteReaderAsync();
+        while(await r.ReadAsync()) list.Add(new(r.GetGuid(0),r.GetGuid(1),r.GetString(2),r.GetString(3),r.GetString(4),
+            r.GetString(5),r.GetString(6),r.GetInt64(7),r.GetGuid(8),r.GetBoolean(9),r.GetDateTime(10)));
+        return list;
+    }
+
+    internal async Task<bool> ReviewPublicationAsync(Guid owner,long sessionVersion,Guid project,Guid id,string decision)
+    {
+        if(decision is not ("publish" or "withdraw" or "reject")) return false;
+        await using var conn=await db.OpenConnectionAsync();
+        await using var tx=await conn.BeginTransactionAsync();
+        await RequireOwnerSessionAsync(conn,tx,owner,sessionVersion);
+        await using var gate=Query(conn,tx,"SELECT id FROM projecthub.projects WHERE id=$1 AND owner_id=$2 FOR UPDATE",project,owner);
+        if(await gate.ExecuteScalarAsync()==null) return false;
+        await using var find=Query(conn,tx,$"""
+            SELECT d.item_id FROM projecthub.publication_drafts d WHERE d.id=$1 AND d.project_id=$2
+            AND d.state=$3 AND (NOT $4 OR ({CurrentSource} AND NOT EXISTS (
+                SELECT 1 FROM projecthub.publication_drafts newer WHERE newer.project_id=d.project_id
+                AND newer.item_id=d.item_id AND newer.created_at>d.created_at AND newer.published_at IS NOT NULL)))
+            FOR UPDATE
+            """,id,project,decision=="withdraw"?"live":"draft",decision=="publish");
+        if (await find.ExecuteScalarAsync() is not Guid item) return false;
+        if (decision=="publish")
+        {
+            await using var retire=Query(conn,tx,"UPDATE projecthub.publication_drafts SET state='withdrawn' WHERE project_id=$1 AND item_id=$2 AND state='live'",project,item);
+            await retire.ExecuteNonQueryAsync();
+        }
+        await using var change=Query(conn,tx,"""
+            UPDATE projecthub.publication_drafts SET state=$2,published_at=CASE WHEN $2='live' THEN clock_timestamp() ELSE published_at END
+            WHERE id=$1
+            """,id,decision switch {"publish"=>"live","reject"=>"rejected",_=>"withdrawn"});
+        await change.ExecuteNonQueryAsync();
+        await AuditAsync(conn,tx,owner,"publication."+decision,project,id);
+        await tx.CommitAsync();
+        return true;
+    }
+}

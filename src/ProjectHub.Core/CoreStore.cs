@@ -18,7 +18,7 @@ public sealed partial class CoreStore(NpgsqlDataSource db, IHttpContextAccessor?
     public static bool IsValidUsername(string? name) => IsValidName(name, 64);
     public static bool IsValidProjectName(string? name) => IsValidName(name, 120);
 
-    private static bool IsValidName(string? value, int maxLength) =>
+    internal static bool IsValidName(string? value, int maxLength) =>
         value is not null && value.Trim().Length is > 0 && value.Trim().Length <= maxLength && !value.Any(char.IsControl);
 
     private static byte[] TokenDigest(string token) => SHA256.HashData(Encoding.UTF8.GetBytes(token));
@@ -47,7 +47,7 @@ public sealed partial class CoreStore(NpgsqlDataSource db, IHttpContextAccessor?
         await prepare.ExecuteNonQueryAsync();
         await using var read = new NpgsqlCommand("SELECT coalesce(max(version), 0) FROM projecthub.schema_version", conn, tx);
         var version = (int)(await read.ExecuteScalarAsync())!;
-        if (version > 13)
+        if (version > 16)
             throw new InvalidOperationException("数据库版本高于当前 Core 支持的版本。");
         if (version == 0)
         {
@@ -149,6 +149,28 @@ public sealed partial class CoreStore(NpgsqlDataSource db, IHttpContextAccessor?
         {
             await using var migrate = new NpgsqlCommand(ProjectKeysSchema +
                 "INSERT INTO projecthub.schema_version(version) VALUES (13);", conn, tx);
+            await migrate.ExecuteNonQueryAsync();
+        }
+        if (version < 14)
+        {
+            await using var migrate = new NpgsqlCommand("""
+                ALTER TABLE projecthub.connectors ADD COLUMN audience text NOT NULL DEFAULT 'internal'
+                    CHECK (audience IN ('internal','published','support')),
+                    ADD CONSTRAINT restricted_keys_are_read_only CHECK (audience='internal' OR access_mode='readOnly');
+                """ + TeamSchema + PublicationSchema + FeedbackSchema + ApiCatalogSchema +
+                "INSERT INTO projecthub.schema_version(version) VALUES (14);", conn, tx);
+            await migrate.ExecuteNonQueryAsync();
+        }
+        if (version < 15)
+        {
+            await using var migrate = new NpgsqlCommand(GroupsSchema + FeedbackNextSchema +
+                "INSERT INTO projecthub.schema_version(version) VALUES (15);", conn, tx);
+            await migrate.ExecuteNonQueryAsync();
+        }
+        if (version < 16)
+        {
+            await using var migrate = new NpgsqlCommand(TrustedFeedbackSchema + DelegationSchema +
+                "INSERT INTO projecthub.schema_version(version) VALUES (16);", conn, tx);
             await migrate.ExecuteNonQueryAsync();
         }
         // Preserve attribution for older imports without requiring any client tables on a fresh install.

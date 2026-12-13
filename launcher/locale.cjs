@@ -32,4 +32,9 @@ function resolveLanguage({platform,env,osLanguage}) {
 
 const language=resolveLanguage({platform:process.platform,env:process.env,osLanguage:displayLanguage()});
 const t=(zh,en)=>language==='zh'?zh:en;
-module.exports={t,resolveLanguage};
+function accessLabel({accessMode,audience},cli=false) {
+    if (audience==='published') return t('仅已发布','Published only');
+    if (audience==='support') return t('客服','Support');
+    return accessMode==='readWrite'?t('读写',cli?'readWrite':'Read/write'):t('只读',cli?'readOnly':'Read only');
+}
+module.exports={t,resolveLanguage,accessLabel};

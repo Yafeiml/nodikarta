@@ -4,6 +4,11 @@
     ViewData["Title"] = T("连接器", "Connectors");
     const string skillDirectoryUrl = "https://github.com/Yafeiml/nodikarta/tree/main/skills/nodicarta";
     var editing = Model.Editing;
+    string purpose(ManagedConnector g) => g.Audience switch {
+        "support" => T("客服 · 含反馈","Support + feedback"),
+        "published" => T("仅已发布","Published only"),
+        _ => T("内部","Internal")+" · "+accessLabel(g.AccessMode)
+    };
     string accessLabel(string mode) => mode == "readWrite" ? T("读写", "Read and write") : T("只读", "Read only");
     var project = Model.Projects.FirstOrDefault(p => p.ProjectId == Model.ProjectId);
 }
@@ -30,7 +35,7 @@
     {
         <section class="panel" id="connector-handoff" aria-labelledby="handoff-title">
             <div class="panel-head">
-                <div><h2 id="handoff-title">@selected.Name</h2><small>@selected.ProjectName · @accessLabel(selected.AccessMode) · @T("密钥", "Key") <code>@AdminUi.Short(selected.KeyId)</code>
+                <div><h2 id="handoff-title">@selected.Name</h2><small>@selected.ProjectName · @purpose(selected) · @T("密钥", "Key") <code>@AdminUi.Short(selected.KeyId)</code>
                     @if (selected.RevokedAt.HasValue) { <span class="status quiet">@T("历史授权", "Past grant")</span> }
                 </small></div>
                 <a asp-page="/Project" asp-route-id="@selected.ProjectId" asp-route-tab="activity" asp-route-source="@("connector:" + selected.Id)">@T("此连接器的活动", "Activity for this connector")</a>
@@ -111,6 +116,7 @@
                         <textarea id="agent-setup" rows="4" readonly aria-label="@T("安装指令", "Setup prompt")">@Model.SetupPrompt</textarea>
                     </details>
                 }
+                @if(selected.Audience=="support"){<partial name="_SupportBoundary"/>}
                 <div class="connector-field">
                     <label for="connector-guidance">@T("项目指引", "Project instructions")</label>
                     <button type="button" class="text-button" data-copy="#connector-guidance">@T("复制指引", "Copy instructions")</button>
@@ -166,6 +172,10 @@
                                     else if (active == 0) { <span class="status quiet">@T("已移除本项目", "Project removed")</span> }
                                     else { <span class="status good">@T("有效","Active")</span> }
                                 </small>
+                                @if (active > 0)
+                                {
+                                    <a asp-page="/AccessPreview" asp-route-keyId="@key.Id" asp-route-projectId="@Model.ProjectId">@T("以此身份预览","Preview access")</a>
+                                }
                             </td>
                             <td>
                                 @foreach (var group in key.Visible.GroupBy(g => g.RevokedAt.HasValue).OrderBy(g => g.Key))
@@ -177,7 +187,7 @@
                                             <div class="key-project" id="connector-@item.Id" data-grant-id="@item.Id">
                                                 <div>
                                                     <a asp-page="/Project" asp-route-id="@item.ProjectId" class="entity-name">@item.ProjectName</a>
-                                                    <span class="status @(item.AccessMode == "readWrite" && !group.Key ? "good":"quiet")">@accessLabel(item.AccessMode)</span>
+                                                    <span class="status @(item.AccessMode == "readWrite" && !group.Key ? "good":"quiet")">@purpose(item)</span>
                                                     @if (item.RevokedAt is DateTimeOffset ended) {
                                                         <small>@T("授权结束", "Ended") <partial name="_Time" model="ended"/></small>
                                                     }
@@ -199,9 +209,17 @@
                             <td class="actions">
                                 @if (key.Active.Count > 0)
                                 {
+                                    @if (key.Active[0].MemberId is not null) {
+                                        <a asp-page="/Team">@T("成员授权", "Member access")</a>
+                                    } else {
                                     <a class="button-link" asp-page="/Connectors" asp-route-projectId="@Model.ProjectId" asp-route-editKey="@key.Id">@T("管理权限", "Manage access")</a>
+                                    }
                                     @if (active > 0)
                                     {
+                                        @if (key.Active[0].MemberId is null)
+                                        {
+                                        <button type="button" class="text-button" data-open="rotate-@key.Id">@T("轮转密钥", "Rotate key")</button>
+                                        }
                                         <button type="button" class="text-button danger" data-open="revoke-@key.Id">@T("撤销密钥", "Revoke key")</button>
                                     }
                                 }
@@ -240,7 +258,7 @@
         }
         <small>@T("将输出的 stdio 配置合并到客户端一次。升级时重新运行命令即可同步受管 Skill，已编辑的文件会保留。", "Merge the printed stdio configuration into the client once. Repeat after an upgrade to sync the managed Skill. Local edits are preserved.")</small>
         <div class="connector-field">
-            <label for="launcher-login">@T("2. 在项目目录登录并绑定", "2. Sign in from your project folder")</label>
+            <label for="launcher-login">@T("2. 在项目目录添加密钥并绑定", "2. Add a key from your project folder")</label>
             <button type="button" class="text-button" data-copy="#launcher-login">@T("复制命令", "Copy command")</button>
         </div>
         <input id="launcher-login" class="connector-secret" readonly value="@("nodicarta login" + (Model.LauncherEndpoint is {} url ? " " + url : ""))">
@@ -254,20 +272,20 @@
         }
         @if (Model.ConfirmLanHttp)
         {
-            <p><small>@T("HTTP 会明文传输令牌和项目资料。仅在可信局域网中核对地址后输入 y，按回车会取消登录。", "HTTP sends your token and project data in plain text. Only type y after checking the address on a trusted LAN. Enter cancels sign-in.")</small></p>
+            <p><small>@T("HTTP 会明文传输密钥和项目资料。仅在可信局域网中核对地址后输入 y，按回车取消。", "HTTP sends your key and project data in plain text. Only type y after checking the address on a trusted LAN. Press Enter to cancel.")</small></p>
         }
         <p><small>@T("在隐藏提示处粘贴 API 密钥并核对权限和目录。单个项目按回车绑定，输入 n 可稍后绑定。多个项目输入序号绑定，直接回车会跳过。", "Paste the API key at the hidden prompt. Check access and folder. For one project, press Enter to bind or type n to bind later. For several projects, enter a project number to bind or press Enter to skip.")</small></p>
         <details class="config-preview project-guide">
-            <summary>@T("登录时跳过了绑定？", "Skipped binding during sign-in?")</summary>
+            <summary>@T("添加密钥时跳过了绑定？", "Skipped binding when adding the key?")</summary>
             <div class="connector-field">
                 <label for="launcher-bind">@T("在项目根目录运行", "Run in the project root")</label>
                 <button type="button" class="text-button" data-copy="#launcher-bind">@T("复制命令", "Copy command")</button>
             </div>
             <input id="launcher-bind" class="connector-secret" readonly value="@("nodicarta bind" + ((Model.ProjectId ?? Model.Selected?.ProjectId) is Guid pid ? " " + pid : ""))">
-            <small>@T("运行 nodicarta projects 核对项目，再执行 nodicarta bind 项目ID。多份登录授权同一项目时，追加 --login 登录ID。", "Run nodicarta projects, then nodicarta bind PROJECT_ID. If several logins cover the same project, append --login LOGIN_ID.")</small>
+            <small>@T("运行 ndct p 核对项目，再执行 ndct b 项目ID。多把密钥授权同一项目时，追加 --key-id 本机密钥ID。", "Run ndct p to check projects, then ndct b PROJECT_ID. If several keys grant access to this project, append --key-id KEY_ID.")</small>
         </details>
         <p><small>@T("绑定后用 nodicarta status 核对项目和权限，再重连 MCP。", "After binding, check the project and access with nodicarta status, then reconnect MCP.")</small></p>
-        <small>@T("输入 nodicarta 查看常用命令，输入 nodicarta help unbind 查看解绑示例。", "Run nodicarta for common commands or nodicarta help unbind for examples.")</small>
+        <small>@T("输入 ndct 打开操作向导，输入 ndct h u 查看解绑示例。", "Run ndct for the interactive menu or ndct h u for unbinding examples.")</small>
         <p><a href="@T("https://github.com/Yafeiml/nodikarta/blob/main/launcher/README.zh-CN.md","https://github.com/Yafeiml/nodikarta/blob/main/launcher/README.md")" target="_blank" rel="noreferrer">@T("启动器使用说明", "Launcher guide")</a></p>
     </dialog>
     <dialog id="official-skill" aria-labelledby="official-skill-title">
@@ -338,6 +356,7 @@
                         "Changes apply immediately to everyone using this key. Uncheck a project to remove access. Its history is kept.")</p>
                 </div>
             }
+            <p class="muted">@T("每个项目单独设置权限。所有持有这把密钥的人和智能体都能使用下列授权。", "Set access separately for each project. Everyone using this key shares all selected grants.")</p>
             <fieldset class="grant-picker">
                 <legend>@T("授权项目", "Project access")</legend>
                 <div class="grant-tools">
@@ -354,8 +373,10 @@
                                 <span>@p.Name<small><code title="@p.ProjectId">@AdminUi.Short(p.ProjectId)</code></small></span>
                             </label>
                             <select name="accessModes" aria-label="@p.Name · @T("项目权限", "Project access")" disabled="@(!granted)">
-                                <option value="readOnly">@T("只读", "Read only")</option>
-                                <option value="readWrite" selected="@(mode == "readWrite")">@T("读写", "Read and write")</option>
+                                <option value="published" selected="@(mode=="published" || !granted)">@T("仅已发布", "Published only")</option>
+                                <option value="support" selected="@(mode=="support")">@T("客服 · 含反馈", "Support + feedback")</option>
+                                <option value="readOnly" selected="@(mode=="readOnly")">@T("内部 · 只读", "Internal · Read")</option>
+                                <option value="readWrite" selected="@(mode=="readWrite")">@T("内部 · 读写", "Internal · Edit")</option>
                             </select>
                         </div>
                     }
@@ -364,13 +385,12 @@
             </fieldset>
             @if (editing is null)
             {
-                <small>@T("一把 API 密钥可以访问多个项目。所有持有者均可访问勾选的项目，请按需授权。",
-                    "One API key can cover multiple projects. Everyone with this key can access all selected projects.")</small>
+                <small>@T("对外客服建议单独用一把密钥，只勾选需要服务的项目。", "Use a separate key for public support and select only the projects it serves.")</small>
             }
             else
             {
-                <small>@T("使用旧版启动器的电脑请先升级，并在增加项目前执行 nodicarta migrate 登录ID。修改已有项目的权限后，请核对并重新绑定受影响的目录。",
-                    "Upgrade older launchers and run nodicarta migrate LOGIN_ID before adding projects. After changing a project's permissions, verify and rebind affected folders.")</small>
+                <small>@T("使用旧版启动器的电脑请先升级，并在增加项目前执行 nodicarta migrate 本机密钥ID。修改已有项目的权限后，请核对并重新绑定受影响的目录。",
+                    "Upgrade older launchers and run nodicarta migrate KEY_ID before adding projects. After changing a project's permissions, verify and rebind affected folders.")</small>
             }
             @if (Model.Error is not null) { <p class="form-error" role="alert">@Model.Error</p> }
             <p class="form-error" role="alert" data-grant-error hidden>@T("请选择 1 至 256 个项目。", "Choose 1–256 projects.")</p>
@@ -387,9 +407,17 @@
                 data-return="@Url.Page("/Connectors", new { projectId = Model.ProjectId })">
             <div class="dialog-head">
                 <div>
-                    <h2 id="config-title">@Model.Name</h2>
+                    @if (Model.Rotated)
+                    {
+                        <h2 id="config-title">@T("密钥已轮转", "Key rotated")</h2>
+                        <p class="entity-name">@Model.Name · <code>@AdminUi.Short(configured.Id)</code></p>
+                    }
+                    else
+                    {
+                        <h2 id="config-title">@Model.Name</h2>
+                    }
                     <ul class="key-targets">
-                        @foreach (var g in configured.Active) { <li>@g.ProjectName · @accessLabel(g.AccessMode)</li> }
+                        @foreach (var g in configured.Active) { <li>@g.ProjectName · @purpose(g)</li> }
                     </ul>
                     @if (configured.RequiresProject) {
                         <small>@T("每次操作前先用 list_projects 核对权限，再传入对应的 projectId。", "Check access with list_projects and pass the intended projectId for each operation.")</small>
@@ -397,6 +425,12 @@
                 </div>
                 <button type="button" class="close" data-close aria-label="@T("关闭", "Close")">×</button>
             </div>
+            @if (Model.Rotated)
+            {
+                <p class="rotation-steps">@T("请先复制新密钥。直连客户端请替换密钥并重连 MCP。使用启动器的电脑请运行", "Copy the new key before closing. For direct clients, replace the key and reconnect MCP. On each computer using the launcher, run")
+                    <code>ndct</code>@T("，选「10 更换密钥」，选择原密钥并确认，在隐藏提示处粘贴新密钥，再重连 MCP。", ", choose “10 Replace rotated key”, select the old key and confirm. Paste the new key at the hidden prompt and reconnect MCP.")</p>
+            }
+            @if(configured.Active.Any(g=>g.Audience=="support")){<partial name="_SupportBoundary"/>}
             <section class="agent-setup">
                 <div>
                     <h3>@T("让智能体安装", "Set up with an agent")</h3>
@@ -410,7 +444,7 @@
             </section>
             <div class="connector-field">
                 <label for="connector-token">@T("API 密钥", "API key") <small>@T("仅显示一次", "Shown once")</small></label>
-                <button type="button" class="text-button" data-copy="#connector-token">@T("复制令牌", "Copy token")</button>
+                <button type="button" class="text-button" data-copy="#connector-token">@T("复制密钥", "Copy key")</button>
             </div>
             <input id="connector-token" class="connector-secret" type="password" value="@Model.Token" autocomplete="off" readonly>
             <section class="client-config">
@@ -450,6 +484,30 @@
     }
     @foreach (var key in Model.Keys.Where(k => k.Visible.Any(g => !g.RevokedAt.HasValue)))
     {
+        @if(key.Active[0].MemberId is null) {
+        <dialog id="rotate-@key.Id" class="rotate-key" aria-labelledby="rotate-title-@key.Id" aria-describedby="rotate-warning-@key.Id">
+            <div class="dialog-head">
+                <h2 id="rotate-title-@key.Id">@T("轮转 API 密钥？", "Rotate this API key?")</h2>
+                <button type="button" class="close" data-close aria-label="@T("关闭", "Close")">×</button>
+            </div>
+            <p class="entity-name">@key.Name · <code>@AdminUi.Short(key.Id)</code></p>
+            <p id="rotate-warning-@key.Id">@T("确认后，旧密钥及其签发的所有本机授权和目录凭据立即失效。所有使用者都需要更换密钥。", "The old key and all launcher and folder credentials issued through it will stop working immediately. Everyone using this key must switch to the new key.")</p>
+            <h3>@T("受影响的项目", "Affected projects") · @key.Active.Count</h3>
+            <ul class="key-targets">
+                @foreach (var g in key.Active)
+                {
+                    <li><span>@g.ProjectName</span><span class="status quiet">@purpose(g)</span></li>
+                }
+            </ul>
+            <p class="key-warning">@T("密钥名称、编号、项目权限和历史记录保留。新密钥仅显示一次。", "The key name, ID, project permissions and history stay the same. The new key is shown only once.")</p>
+            <form method="post" asp-page-handler="Rotate" asp-route-projectId="@Model.ProjectId" class="dialog-actions" data-rotate-key>
+                <input type="hidden" name="keyId" value="@key.Id">
+                <input type="hidden" name="keyVersion" value="@key.Version">
+                <button type="button" class="secondary" data-close autofocus>@T("取消", "Cancel")</button>
+                <button type="submit" class="primary">@T("确认轮转", "Rotate key now")</button>
+            </form>
+        </dialog>
+        }
         <dialog id="revoke-@key.Id" aria-labelledby="revoke-title-@key.Id">
             <div class="dialog-head">
                 <h2 id="revoke-title-@key.Id">@T("撤销整把 API 密钥？", "Revoke this API key?")</h2>
@@ -459,7 +517,7 @@
             <p>@T("所有使用此密钥的客户端将立即失去以下项目的访问权限。知识、附件和活动记录会保留。",
                 "All clients using this key will immediately lose access to these projects. Knowledge, assets and activity are kept.")</p>
             <ul class="key-targets">
-                @foreach (var g in key.Active) { <li>@g.ProjectName · @accessLabel(g.AccessMode)</li> }
+                @foreach (var g in key.Active) { <li>@g.ProjectName · @purpose(g)</li> }
             </ul>
             <form method="post" asp-page-handler="Revoke" asp-route-projectId="@Model.ProjectId" class="dialog-actions">
                 <input type="hidden" name="connectorId" value="@key.Id">

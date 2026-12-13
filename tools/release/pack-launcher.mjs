@@ -12,7 +12,7 @@ const dir=mkdtempSync(join(tmpdir(),'nodicarta-release-'));
 const out=resolve(process.argv[2]??'artifacts/launcher');
 try {
     mkdirSync(out,{recursive:true});
-    const files=['package.json','cli.cjs','locale.cjs','connection.cjs','logins.cjs','mcp.cjs','state.cjs','skills.cjs','README.md','README.zh-CN.md'];
+    const files=['package.json','cli.cjs','guide.cjs','terminal.cjs','locale.cjs','connection.cjs','logins.cjs','mcp.cjs','state.cjs','skills.cjs','README.md','README.zh-CN.md'];
     for(const file of files)copyFileSync(join(src,'launcher',file),join(dir,file));
     copyFileSync(join(src,'LICENSE'),join(dir,'LICENSE'));
     const refs=['SKILL.md',...['recall','sync','handoff','verification'].map(k=>'references/'+k+'.md')];

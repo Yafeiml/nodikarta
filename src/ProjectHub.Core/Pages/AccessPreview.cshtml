@@ -1,0 +1,124 @@
+@page "/access-preview"
+@model AccessPreviewModel
+@{
+    ViewData["Title"]=T("权限预览","Access preview");
+    var preview=Model.Preview;
+    var grant=preview.Grant;
+    var isMember=Model.MemberId.HasValue;
+    var isInternal=grant.Audience=="internal";
+    var scope=grant.Audience switch {
+        "support"=>T("客服 · 含反馈","Support + feedback"),
+        "published"=>T("仅已发布","Published only"),
+        _=>grant.AccessMode=="readWrite"?T("内部读写","Internal · edit"):T("内部只读","Internal · read")
+    };
+}
+<link rel="stylesheet" href="~/access-preview.css" asp-append-version="true"/>
+<div class="workspace access-preview">
+    <header class="page-head">
+        <div>
+            <h1>@ViewData["Title"]</h1>
+            <p class="meta">
+                @(isMember?T("团队成员","Member"):T("智能体密钥","Agent key"))
+                <strong>@grant.Name</strong>
+                <code>@AdminUi.Short((Model.MemberId??Model.KeyId)!.Value)</code>
+                <span class="status good" data-scope="@grant.Audience" data-access="@grant.AccessMode">@scope</span>
+            </p>
+        </div>
+        <a class="secondary" asp-page="@(isMember?"/Team":"/Connectors")">@T("退出预览","Exit preview")</a>
+    </header>
+    <section class="panel">
+        <div class="panel-head">
+            <h2 class="preview-project">@grant.ProjectName</h2>
+            @if(preview.Projects.Count>1)
+            {
+                <form method="get" class="preview-picker">
+                    @if(isMember){<input type="hidden" name="memberId" value="@Model.MemberId"/>}
+                    else{<input type="hidden" name="keyId" value="@Model.KeyId"/>}
+                    <select aria-label="@T("授权项目","Authorized projects")" name="projectId">
+                        @foreach(var item in preview.Projects)
+                        {
+                            <option value="@item.ProjectId" selected="@(item.ProjectId==grant.ProjectId)">@item.ProjectName · @AdminUi.Short(item.ProjectId)</option>
+                        }
+                    </select>
+                    <button class="secondary">@T("切换项目","Switch project")</button>
+                </form>
+            }
+            else{<small>@T("授权项目","Authorized project") · @AdminUi.Short(grant.ProjectId)</small>}
+        </div>
+        <dl class="project-summary">
+            <div><dt>@(isInternal?T("当前知识","Current entries"):T("已发布资料","Published entries"))</dt><dd data-count="knowledge">@preview.Entries</dd></div>
+            <div><dt>@T("可见附件","Visible assets")</dt><dd data-count="assets">@preview.Assets</dd></div>
+            <div><dt>@T("可见上线接口","Visible released APIs")</dt><dd data-count="apis">@preview.ReleasedApis</dd></div>
+            <div><dt>@T("可用工具","Available tools")</dt><dd data-count="tools">@preview.Tools.Count</dd></div>
+        </dl>
+    </section>
+    <div class="preview-columns">
+        <section class="panel">
+            <div class="panel-head"><h2>@T("知识检索预览","Knowledge search")</h2></div>
+            <div class="panel-body">
+                <form method="post" asp-page="/AccessPreview" asp-route-memberId="@Model.MemberId"
+                      asp-route-keyId="@Model.KeyId" asp-route-projectId="@grant.ProjectId" class="preview-search">
+                    <input type="search" maxlength="512" name="keyword" value="@Model.Keyword"
+                           aria-label="@T("检索关键词","Search terms")" placeholder="@T("输入关键词，查看这个身份能读到什么","Search as this identity")"/>
+                    <button class="primary">@T("检索","Search")</button>
+                </form>
+                <p class="muted">@(isInternal?T("按项目关键词检索，显示最多 5 条摘要。预览不调用外部模型。","Keyword matches from this project, up to five excerpts. Preview never calls an external model."):
+                    T("仅检索获准发布且来源仍有效的标题和正文，最多显示 20 条。","Searches approved titles and text with current sources. Shows up to 20 results."))</p>
+                <div data-preview-results>
+                @foreach(var hit in preview.Items)
+                {
+                    <article>
+                        <h3>@hit.Title</h3>
+                        <div class="meta">
+                            @if(hit.Revision is long version){
+                                <span class="status quiet">@(hit.IsCurrent?T("当前","Current"):T("历史","History")) · v@(version)</span>
+                            }else{<span class="status good">@T("已发布","Published")</span>}
+                            <partial name="_Time" model="hit.At"/>
+                        </div>
+                        <p class="prose">@hit.Text</p>
+                        @if(!string.IsNullOrWhiteSpace(hit.Evidence)){
+                            <p class="muted">@T("内部依据","Internal evidence") · @hit.Evidence</p>
+                        }
+                        @if(hit.Truncated){<small>@T("部分内容已省略","Excerpt only")</small>}
+                    </article>
+                }
+                </div>
+                @if(preview.Items.Count==0)
+                {
+                    <div class="empty"><h3>@T("此身份下没有匹配内容","No matching content for this identity")</h3></div>
+                }
+                @if(preview.More){<small>@T("还有更多匹配内容，请缩小检索范围。","More matches available. Narrow your search.")</small>}
+            </div>
+        </section>
+        <aside class="panel">
+            <div class="panel-head"><h2>@T("访问边界","Access limits")</h2></div>
+            <div class="panel-body">
+                @if(isMember){<p>@T("按成员的直接授权和所在分组计算。即使未领取个人密钥，也可预览生效范围。","Includes direct and group grants, even if no personal key has been issued.")</p>}
+                @if(grant.ReviewsFeedback)
+                {
+                    <p data-review-permission>@T("已委派本项目的反馈审核和回访登记，仅在成员工作区生效，个人密钥无法代审。","Can review feedback and record follow-ups for this project only in the member workspace. Personal keys cannot approve replies.")</p>
+                }
+                @if(isInternal)
+                {
+                    <p>@T("可读内部知识、历史修订、原件和接口定义。","Can read internal knowledge, revisions, original files and API contracts.")</p>
+                    <p>@(grant.AccessMode=="readWrite"?T("可写入项目、提交共享稿并处理反馈。批准发布需要项目所有者。","Can write project content, propose publications and handle feedback. Only the owner can approve release."):
+                            T("不能修改知识、上传原件或处理反馈。","Cannot edit knowledge, upload originals or handle feedback."))</p>
+                }
+                else
+                {
+                    <p>@T("无法读取内部记忆、原始依据、历史、附件或研发接口。不能改写项目知识。","No access to internal memory, evidence, revision history, assets or API definitions. Cannot edit project knowledge.")</p>
+                    @if(grant.Audience=="support"){
+                        <partial name="_SupportBoundary"/>
+                    }
+                }
+                <p class="muted">@T("本页仅供核对，不签发凭据，不执行工具。","Preview only. No credentials are issued or tools run.")</p>
+                <details class="preview-tools">
+                    <summary>@T("查看 MCP 工具","Inspect MCP tools") · @preview.Tools.Count</summary>
+                    <ul>
+                        @foreach(var tool in preview.Tools){<li><code data-preview-tool>@tool</code></li>}
+                    </ul>
+                </details>
+            </div>
+        </aside>
+    </div>
+</div>

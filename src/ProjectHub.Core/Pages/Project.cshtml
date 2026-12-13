@@ -5,7 +5,7 @@
     var title=detailed?Model.Detail.GetProperty(assets?"name":"title").GetString():p.Name;
     ViewData["Title"]=title;
 }
-<div class="workspace">
+<div class="workspace project-detail">
     <nav class="crumb" aria-label="@T("面包屑", "Breadcrumb")"><a asp-page="/Projects">@T("项目", "Projects")</a> / @if(detailed){<a asp-page="/Project" asp-route-id="@p.Id" asp-route-tab="@t">@p.Name</a><span> / @(assets?T("附件详情", "Attachment details"):T("知识详情", "Knowledge details"))</span>}else{<span>@T("项目详情", "Project details")</span>}</nav>
     <header class="page-head"><div><h1>@title</h1>
     @if(detailed){<div class="meta"><span class="status quiet">@T("版本", "Version") @Model.Version</span>@if(!assets){
@@ -24,12 +24,17 @@
         <partial name="_Time" model="@(Model.Detail.GetProperty("createdAt").GetDateTimeOffset())"/></div>}
     else{<div class="meta"><code id="project-id">@p.Id</code><button type="button" class="text-button" data-copy="#project-id">@T("复制 ID", "Copy ID")</button></div>}</div>
     @if(detailed && assets){<a class="primary" asp-page-handler="Download" asp-route-id="@p.Id" asp-route-assetId="@Model.Subject" asp-route-version="@Model.Version">@T("下载原件", "Download original")</a>}
-    @if(!detailed){<a class="secondary" asp-page="/Connectors" asp-route-projectId="@p.Id">@T("连接器", "Connectors")</a>}
+    @if(!detailed){<a class="secondary" asp-page="/Connectors" asp-route-projectId="@p.Id">@T("智能体接入", "Connectors")<span class="list-count">@p.ConnectorCount</span></a>}
     </header>
-    <nav class="tabs" aria-label="@T("项目详情", "Project details")"><a asp-route-id="@p.Id" asp-route-tab="knowledge" aria-current="@(t=="knowledge"?"page":null)">@T("知识", "Knowledge") <span>@p.KnowledgeCount</span></a>
+    <nav class="tabs" aria-label="@T("项目详情", "Project details")">
+        <a asp-page="/Brief" asp-route-projectId="@p.Id">@T("项目说明书","Project brief")</a>
+        <a asp-route-id="@p.Id" asp-route-tab="knowledge" aria-current="@(t=="knowledge"?"page":null)">@T("项目记忆", "Knowledge") <span>@p.KnowledgeCount</span></a>
         <a asp-route-id="@p.Id" asp-route-tab="assets" aria-current="@(assets?"page":null)">@T("附件", "Attachments") <span>@p.AssetCount</span></a>
-        <a asp-route-id="@p.Id" asp-route-tab="activity" aria-current="@(t=="activity"?"page":null)">@T("活动记录","Activity log")</a>
+        <a asp-page="/ApiCatalog" asp-route-projectId="@p.Id">@T("接口清单","API catalog")</a>
+        <a asp-page="/Feedback" asp-route-projectId="@p.Id">@T("反馈中心","Feedback")</a>
+        <a asp-page="/Publications" asp-route-projectId="@p.Id">@T("对外发布","Publications")</a>
         <a asp-page="/Memory" asp-route-projectId="@p.Id">@T("记忆检查", "Memory checks")</a>
+        <a asp-route-id="@p.Id" asp-route-tab="activity" aria-current="@(t=="activity"?"page":null)">@T("活动记录","Activity log")</a>
     </nav>
     @if(t=="activity"){<partial name="_Activity" model="Model.Activity"/>}
     else
@@ -75,10 +80,10 @@
             @if(!detailed){<form method="get" class="search"><input type="hidden" name="tab" value="@t"><input type="search" name="q" value="@Model.Search" aria-label="@T("搜索资料名称", "Search content names")" placeholder="@T("搜索名称", "Search by name")"><button class="secondary">@T("搜索", "Search")</button></form>}</div>
         @if(Model.Resources.Count>0)
         {
-            <div class="table-scroll"><table><thead><tr><th>@(detailed?T("修订", "Revision"):T("名称", "Name"))</th><th>@(assets?T("文件大小", "File size"):T("有效性", "Validity"))</th><th>@T("来源", "Source")</th><th>@T("提交时间", "Submitted")</th></tr></thead><tbody>
-            @foreach(var r in Model.Resources){<tr><td><a class="entity-name" asp-route-id="@p.Id" asp-route-tab="@t" asp-route-objectId="@r.Id" asp-route-version="@r.Version">@r.Name</a><small>v@(r.Version) @r.Caption</small></td>
-                <td>@(assets?AdminUi.Size(r.Size):AdminUi.Validity(r.Validity))</td>
-                <td>
+            <div class="table-scroll" tabindex="0" role="region" aria-label="@title"><table class="resource-table stack-on-mobile"><thead><tr><th scope="col">@(detailed?T("修订", "Revision"):T("名称", "Name"))</th><th scope="col">@(assets?T("文件大小", "File size"):T("有效性", "Validity"))</th><th scope="col">@T("来源", "Source")</th><th scope="col">@T("提交时间", "Submitted")</th></tr></thead><tbody>
+            @foreach(var r in Model.Resources){<tr><td data-label="@(detailed?T("修订", "Revision"):T("名称", "Name"))"><a class="entity-name" asp-route-id="@p.Id" asp-route-tab="@t" asp-route-objectId="@r.Id" asp-route-version="@r.Version">@r.Name</a><small>v@(r.Version) @r.Caption</small></td>
+                <td data-label="@(assets?T("文件大小", "File size"):T("有效性", "Validity"))">@(assets?AdminUi.Size(r.Size):AdminUi.Validity(r.Validity))</td>
+                <td data-label="@T("来源", "Source")">
                     @if (r.ConnectorId.HasValue)
                     {
                         <a asp-page="/Connectors" asp-route-projectId="@p.Id" asp-route-connectorId="@r.ConnectorId" asp-fragment="connector-handoff">@r.SourceLabel</a>
@@ -89,7 +94,7 @@
                         <span>@r.SourceLabel</span>
                         @if(r.Replaced){<small>@T("现已被接替", "Since replaced")</small>}
                     }
-                </td><td><partial name="_Time" model="r.Created"/></td></tr>}
+                </td><td data-label="@T("提交时间", "Submitted")"><partial name="_Time" model="r.Created"/></td></tr>}
             </tbody></table></div>
         }
         else {<p class="empty">@(Model.Search.Length>0?T("没有符合条件的资料。", "No matching content."):assets?T("尚无共享附件。", "No shared attachments yet."):T("尚无知识条目。", "No knowledge entries yet.")) @if(Model.Search.Length>0){<a asp-route-id="@p.Id" asp-route-tab="@t">@T("清除筛选", "Clear filters")</a>}</p>}

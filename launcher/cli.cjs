@@ -4,32 +4,34 @@
 const fs=require('node:fs');
 const os=require('node:os');
 const path=require('node:path');
-const {t}=require('./locale.cjs');
+const {t,accessLabel}=require('./locale.cjs');
 const {version}=require('./package.json');
 const {serve}=require('./mcp.cjs');
-let state,logins;
-const {coreAddress,keyPattern}=require('./connection.cjs');
+let state,logins,screen;
+const print=message=>screen?screen.print(message):console.log(message);
+const warning=message=>screen?screen.print(message):console.error(message);
+const {coreAddress,checkConnection,keyPattern}=require('./connection.cjs');
 const {syncSkill}=require('./skills.cjs');
 
-const accessName=mode=>mode==='readWrite'?t('读写','readWrite'):t('只读','readOnly');
-const label=g=>display(g.name)+' '+g.projectId+' ('+accessName(g.accessMode)+') '+g.url;
+const label=g=>display(g.name)+' '+g.projectId+' ('+accessLabel(g,true)+') '+g.url;
 // Only expand exact command names. Never abbreviate options, paths or IDs.
 const shortcuts=new Map([
     ['login','l'], ['projects','p'], ['status','s'], ['bind','b'], ['unbind','u'],
-    ['logout','o'], ['migrate','mg'], ['setup','i'], ['skill','k'], ['mcp','m'],
+    ['logout','o'], ['rotate','r'], ['migrate','mg'], ['setup','i'], ['skill','k'], ['mcp','m'],
     ['help','h'], ['version','v']
 ]);
 const commands=new Map(Array.from(shortcuts,([name,abbr])=>[abbr,name]));
 const expand=word=>commands.get(word)??word;
 function help(topic) {
     const lines=[
-        ['login','[URL]',t('登录 Core，按提示选择项目','Sign in to Core and choose a project')],
-        ['projects','',t('查看登录 ID、项目 ID、权限和目录','List login IDs, projects, access and folders')],
+        ['login','[URL]',t('添加 API 密钥，按提示选择项目','Add an API key and select a project')],
+        ['projects','',t('查看本机密钥、授权项目和目录','List local keys, projects, access and folders')],
         ['status','',t('核对当前目录和项目权限','Verify this folder and its access')],
         ['bind','[PROJECT_ID]',t('将当前目录绑定到指定项目','Bind the current directory to one project')],
         ['unbind','[PATH]',t('只解绑指定根目录，默认当前目录','Unbind one root only (default: current folder)')],
-        ['logout','[LOGIN_ID]',t('退出该登录，并解除它的所有绑定','Remove one login and all its bindings')],
-        ['migrate','[LOGIN_ID]',t('升级旧版单项目登录，保留原有绑定','Upgrade a legacy login, retaining bindings')],
+        ['logout','[KEY_ID]',t('移除本机密钥并解除其全部绑定','Remove a local key and all its bindings')],
+        ['rotate','LOCAL_KEY_ID',t('用 Core 轮转后的新密钥更新本机绑定','Apply a rotated Core key to local bindings')],
+        ['migrate','[KEY_ID]',t('升级旧版单项目授权，保留原有绑定','Upgrade a legacy key, keeping bindings')],
         ['setup','[--no-skill]',t('安装或更新 Skill，输出 MCP 配置','Install/update the Skill and print MCP settings')],
         ['skill','status',t('检查 Skill，可用 update 同步随包版本','Check the Skill. Use update to sync it')],
         ['mcp','',t('由智能体通过标准输入输出启动','Start the stdio service for an MCP host')],
@@ -39,14 +41,17 @@ function help(topic) {
     const more={
         login:['nodicarta login https://core.example.org',
             'nodicarta login URL --token-stdin',
-            'nodicarta login [URL] --replace [--login LOGIN_ID]',
+            'nodicarta login [URL] --replace [--key-id KEY_ID]',
             t('在终端提示时输入 API 密钥。管道模式不绑定目录。','Enter the API key at the hidden prompt. Pipe mode never binds a folder.')],
-        bind:['nodicarta bind PROJECT_ID --login LOGIN_ID','nodicarta bind PROJECT_ID --replace',
+        bind:['nodicarta bind PROJECT_ID --path PATH','nodicarta bind PROJECT_ID --key-id KEY_ID','nodicarta bind PROJECT_ID --replace',
             t('先运行 nodicarta projects 复制 ID。仅在确认改绑时使用 --replace。','Copy IDs from nodicarta projects. Use --replace only to rebind intentionally.')],
         unbind:[process.platform==='win32'?'nodicarta unbind "D:\\Work\\Project A"':'nodicarta unbind "/work/Project A"',
             t('即使目录已删除，也可指定原路径。不会删除项目文件或其他绑定。','The old path works after deletion. Project files and other bindings are preserved.')],
-        logout:[t('仅退出指定的本机登录。要撤销整把 API 密钥，请到 Core 的连接器页面操作。','To revoke the API key itself, open Connectors in Core.')],
-        migrate:[t('有多个旧登录时，请先用 nodicarta projects 查登录 ID。','Use nodicarta projects to pick an ID if there are multiple legacy logins.')],
+        logout:[t('仅从本机移除密钥。要撤销整把 API 密钥，请到 Core 的连接器页面操作。','To revoke the API key itself, open Connectors in Core.')],
+        rotate:['ndct r LOCAL_KEY_ID','nodicarta rotate LOCAL_KEY_ID --token-stdin',
+            t('先在 Core 轮转，再用 ndct p 中的完整本机密钥 ID 选择要更新的记录。密钥只在隐藏提示或私有管道内输入。',
+                'Rotate in Core first. Select the full local key ID shown by ndct p. Enter the new key at the hidden prompt or via a private pipe.')],
+        migrate:[t('多把旧密钥可用 ndct p 查看本机密钥 ID。','Use ndct p to find the local ID for each legacy key.')],
         skill:['ndct k s   nodicarta skill status','ndct k u   nodicarta skill update',
             'nodicarta skill install|status|update|remove [--skills-dir PATH]'],
         setup:['nodicarta setup [--no-skill] [--skills-dir PATH]']
@@ -64,31 +69,25 @@ function help(topic) {
         t('输入 ndct h u 查看解绑示例。简写和完整命令可混用。','Try ndct h u for unbinding examples. Short and full names can be mixed.')
     ];
     if(examples) output.push('',...examples);
-    console.log(output.join('\n'));
+    print(output.join('\n'));
 }
 
 const cancelled=()=>Error(t('已取消操作。','Cancelled.'));
 const display=value=>JSON.stringify(value).replace(/[\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g,'');
 
-async function chooseNumber(count,message=t('输入要绑定的项目序号，回车跳过：','Project number to bind (Enter to skip): ')) {
+async function chooseNumber(count,message=t('输入要绑定的项目序号，回车跳过：','Project number to bind (Enter to skip): '),zeroCancels=false) {
     for (;;) {
         const entry=await prompt(message);
-        if (!entry) return;
+        if (!entry || (zeroCancels && entry==='0')) return;
         if (/^[1-9][0-9]*$/.test(entry) && Number(entry)<=count) return Number(entry)-1;
         console.error(t('请输入列表中的序号。','Choose a number from the list.'));
     }
 }
-async function chooseBinding(choices,compact=false) {
-    console.log(t('当前目录：','Current directory: ')+display(process.cwd()));
+async function chooseBinding(choices,root) {
+    console.log(t('目标目录：','Target folder: ')+display(root));
     for(const [index,{account,item}] of choices.entries()) {
-        if (compact) {
-            console.log((index+1)+'. '+display(item.name)+' ('+accessName(item.accessMode)+') · '+account.url);
-            if (choices.some(c=>c.item!==item && c.item.name===item.name))
-                console.log('   '+t('项目 ID：','Project ID: ')+item.projectId+' · '+t('登录 ID：','Login ID: ')+account.id);
-            continue;
-        }
         console.log((index+1)+'. '+label({...item,url:account.url}));
-        console.log('   '+t('登录 ID：','Login ID: ')+account.id);
+        console.log('   '+state.displayKey(account)+'  '+t('本机密钥 ID：','Local key ID: ')+account.id);
     }
     return chooseNumber(choices.length);
 }
@@ -96,9 +95,10 @@ async function chooseBinding(choices,compact=false) {
 // Avoid terminal echo before the prompt is visible. Never use a piped line
 // as a human confirmation and never forward pasted lines to the next prompt.
 async function prompt(message,hidden=false) {
+    if (screen) return screen.prompt(message,hidden);
     const input=process.stdin;
     if (!input.isTTY || !input.setRawMode || !process.stderr.isTTY)
-        throw Error(t('请在终端登录。自动化请指定地址并使用 --token-stdin。','Use an interactive terminal, or supply a URL and --token-stdin.'));
+        throw Error(t('请在终端添加密钥。自动化请指定地址并使用 --token-stdin。','Use an interactive terminal, or supply a URL and --token-stdin.'));
     const raw=input.isRaw;
     input.setRawMode(true);
     try {
@@ -145,12 +145,12 @@ async function confirm(message,defaultYes) {
         if (!answer) return defaultYes;
         if (['y','yes','是'].includes(answer)) return true;
         if (['n','no','否'].includes(answer)) return false;
-        process.stderr.write(t('请输入 y 或 n。\n','Enter y or n.\n'));
+        warning(t('请输入 y 或 n。\n','Enter y or n.\n'));
     }
 }
 
-async function readToken(fromPipe) {
-    if (!fromPipe) return prompt(t('请粘贴 Core API 密钥（输入隐藏），按回车继续：','Paste the Core API key or connector token (hidden), then press Enter: '),true);
+async function readToken(fromPipe,message) {
+    if (!fromPipe) return prompt(message??t('请粘贴 Core API 密钥（输入隐藏），按回车继续：','Paste the Core API key (hidden), then press Enter: '),true);
     if(process.stdin.isTTY) throw Error(t('请仅通过私有管道使用 --token-stdin。','Use --token-stdin only with a private pipe.'));
     let value='';
     for await (const chunk of process.stdin) {
@@ -160,36 +160,40 @@ async function readToken(fromPipe) {
     return value.trim();
 }
 
+async function approveAddress(target,pipe) {
+    checkConnection(target);
+    if (!target.lanApproval) return;
+    if (pipe) throw Error(t('通过局域网 HTTP 添加密钥需要手动确认。使用 --token-stdin 时请改用 HTTPS。','LAN HTTP requires interactive confirmation. Use HTTPS for --token-stdin.'));
+    warning(t('警告：HTTP 会明文传输连接器令牌和项目资料。请仅在可信局域网使用，建议改用 HTTPS。','Warning: HTTP exposes the connector token and project data in plaintext. Only proceed on a trusted LAN. Prefer HTTPS.')+'\n'+target.url+'\n');
+    if (!await confirm(t('信任此地址并继续使用 HTTP？','Trust this address and continue over HTTP?'),false)) throw cancelled();
+}
+
 async function login(address,pipe,replace,loginId,guided=false) {
     if (!address) address=await prompt(t('请输入 Core 地址（含 http:// 或 https://）：','Core URL (include http:// or https://): '));
     if (guided && !address) return;
     let target;
     try { target=coreAddress(address); }
     catch { throw Error(t('请输入 HTTPS 根地址或 /mcp 地址。HTTP 仅限本机回环或局域网私有 IPv4 地址。','Enter an HTTPS Core URL or /mcp endpoint. HTTP requires loopback or a private LAN IPv4 address.')); }
-    const {url,lanApproval}=target;
-    if (lanApproval) {
-        if (pipe) throw Error(t('局域网 HTTP 登录需要手动确认。使用 --token-stdin 时请改用 HTTPS。','LAN HTTP requires interactive confirmation. Use HTTPS for --token-stdin.'));
-        process.stderr.write(t('警告：HTTP 会明文传输连接器令牌和项目资料。请仅在可信局域网使用，建议改用 HTTPS。','Warning: HTTP exposes the connector token and project data in plaintext. Only proceed on a trusted LAN. Prefer HTTPS.')+'\n'+url+'\n');
-        if (!await confirm(t('信任此地址并继续使用 HTTP？','Trust this address and continue over HTTP?'),false)) throw cancelled();
-    }
+    const {url}=target;
+    await approveAddress(target,pipe);
+    if (screen) screen.print('Core   '+url);
     const token=await readToken(pipe);
     if(!keyPattern.test(token)) throw Error(t('请使用有效的 Core API 密钥。','Expected a Nodicarta API key.'));
     const account=await logins.exchange(state.load(),target,token,{replace,loginId});
     const {id}=account;
     const items=logins.projects(account);
-    if (!account.kind) console.error(t('旧版 Core 仅支持单项目令牌。升级 Core 后请执行 nodicarta migrate。','Legacy Core uses a single project token. Run nodicarta migrate after upgrading Core.'));
+    if (!account.kind) warning(t('旧版 Core 仅支持单项目令牌。升级 Core 后请执行 nodicarta migrate。','Legacy Core uses a single project token. Run nodicarta migrate after upgrading Core.'));
     if (pipe) {
-        for (const item of items) console.log(t('登录成功：','Signed in: ')+label({...item,url}));
-        return console.log(t('登录 ID：','Login ID: ')+id);
+        for (const item of items) console.log(t('已添加密钥：','API key added: ')+state.displayKey(account)+' · '+label({...item,url}));
+        return console.log(t('本机密钥 ID：','Local key ID: ')+id);
     }
-    console.log(t('登录成功','Signed in')+' · '+url+'\n'+t('登录 ID：','Login ID: ')+id);
+    if (guided) return account;
+    console.log(t('已添加密钥','API key added')+'  '+state.displayKey(account)+' · '+url+'\n'+t('本机密钥 ID：','Local key ID: ')+id);
     for (const [index,item] of items.entries()) {
-        const access=accessName(item.accessMode);
+        const access=accessLabel(item,true);
         console.log((items.length>1?(index+1)+'. ':'')+display(item.name)+' ('+access+') · '+item.projectId);
     }
     const cwd=process.cwd();
-    if (guided && state.load().bindings.some(b=>!path.relative(b.root,cwd)))
-        return console.log(t('已保存登录。当前绑定未变，选择 2 可切换项目。','Login saved. Choose 2 to switch the current binding.'));
     let selected;
     if (items.length>1) {
         console.log(t('当前目录：','Current directory: ')+display(cwd));
@@ -197,12 +201,45 @@ async function login(address,pipe,replace,loginId,guided=false) {
     } else if (items.length && await confirm(t('是否绑定当前工作目录 ','Bind the current directory ')+display(cwd)+'?',true))
         selected=items[0];
     if (!selected)
-        return console.log(t('登录已保存。要稍后绑定，请在项目目录运行 ','Login saved. To bind later, run this from your project: ')+
-            'nodicarta bind '+(items.length===1?id:t('项目ID','PROJECT_ID')+' --login '+id));
+        return console.log(t('密钥已添加。要稍后绑定，请在项目目录运行 ','API key saved. To bind later, run this from your project: ')+
+            'nodicarta bind '+(items.length===1?id:t('项目ID','PROJECT_ID')+' --key-id '+id));
     // Login --replace rotates a credential. It never authorizes rebinding.
     try { await logins.bind(cwd,selected.projectId,id); }
-    catch (err) { throw Error(t('已保存登录，未更改目录绑定。','Login saved. Directory binding unchanged. ')+errorText(err)); }
+    catch (err) { throw Error(t('密钥已添加，未更改目录绑定。','API key saved. Directory binding unchanged. ')+errorText(err)); }
     console.log(t('已绑定，请重新连接 MCP。','Bound. Reconnect MCP.'));
+}
+
+async function applyRotation(data,account,pipe=false) {
+    if (!account || !data.grants.includes(account))
+        throw Error(t('请从 ndct p 复制完整的本机密钥 ID。','Copy the full local key ID from ndct p.'));
+    if (pipe && !account.keyId)
+        throw Error(t('旧记录缺少 Core 密钥 ID。请先运行 ndct p 刷新，或使用向导 10 手动核对。','No Core key ID on file. Run ndct p to refresh or use menu option 10 to review the key.'));
+    await approveAddress(account,pipe);
+    if (!pipe) {
+        const affected=data.bindings.filter(b=>b.grant===account.id);
+        print(state.displayKey(account)+'  '+account.url);
+        for (const b of affected) {
+            const g=logins.pinned(data,b);
+            print('  '+display(b.root)+' → '+display(g.name)+' ('+accessLabel(g,true)+')');
+        }
+        if (!account.keyId)
+            warning(t('旧记录没有 Core 密钥 ID，无法自动确认是否为同一把密钥。原授权仍有效时请先选 4 刷新。',
+                'The original Core key ID is missing. If the old authorization still works, choose 4 to refresh it first.'));
+        if (!await confirm(t('使用已在 Core 轮转的新密钥更新本机的 '+affected.length+' 个目录绑定？',
+            'Apply the new key from Core to '+affected.length+' local folder bindings?'),false)) return;
+    }
+    const key=await readToken(pipe,t('请粘贴已轮转的新 API 密钥（输入隐藏）：','New API key (hidden): '));
+    if (!pipe&&!key) return;
+    if (!keyPattern.test(key)) throw Error(t('请使用有效的 Core API 密钥。','Expected a Nodicarta API key.'));
+    const updated=await logins.rotate(data,account,key,pipe?undefined:async candidate=>{
+        print(t('新密钥：','New key: ')+state.displayKey(candidate));
+        for (const item of candidate.items) print('  '+label({...item,url:account.url}));
+        return confirm(t('已与 Core 核对密钥名称、编号和全部授权，确认接替？',
+            'Have you checked the name, ID and all grants against Core and confirmed the replacement?'),false);
+    });
+    if (!updated) return;
+    print(t('已更换本机密钥。请重新连接 MCP。','Local key updated. Reconnect MCP.')+'  '+state.displayKey(updated));
+    return updated;
 }
 
 function skill(root,action) {
@@ -218,137 +255,20 @@ function showBinding(binding) {
         'Bound '+display(binding.root)+' to '+label(g)+'. Reconnect MCP.'));
 }
 
-function showMenu(data,exact,active) {
-    const root=exact||active;
-    console.log('\nNodicarta '+version+' · '+t('操作向导','Workspace menu'));
-    console.log(t('当前目录：','Folder: ')+display(process.cwd()));
-    if (root) {
-        const g=logins.pinned(data,root);
-        console.log((active?t('本机绑定：','Local binding: '):t('原目录已变更，绑定未生效：','Folder changed, inactive binding: '))+
-            display(g.name)+' ('+accessName(g.accessMode)+') · '+g.url);
-        if (!exact) console.log(t('绑定根目录：','Bound root: ')+display(root.root));
-    } else {
-        console.log(t('当前目录未绑定项目。','Unbound workspace.'));
-    }
-    if (!data.grants.length)
-        console.log(t('本机尚未登录。选择 1，输入 Core 地址和 API 密钥。','No local logins. Choose 1 to enter your Core URL and API key.'));
-    else if (!root)
-        console.log(t('已有登录，选择 2 可直接绑定项目。','Already signed in. Choose 2 to bind a project.'));
-    const actions=[
-        ['login',data.grants.length?t('添加登录','Add a login'):t('登录 Core','Sign in to Core')],
-        ['bind',exact?t('切换或重新绑定项目','Switch or rebind project'):t('绑定当前目录','Bind this folder')],
-        ['status',t('核对当前权限','Verify access')],
-        ['projects',t('查看项目和目录','List projects and folders')],
-        ['unbind',t('解绑当前目录','Unbind this folder')],
-        ['logout',t('退出一份登录','Remove a login')],
-        ['skill',t('检查或更新 Skill','Check or update Skill')],
-        ['help',t('查看全部命令','Show all commands')],
-        ['setup',t('查看 MCP 配置','Show MCP configuration')]
-    ];
-    console.log('');
-    const choices=new Map();
-    for (const [i,[command,title]] of actions.entries()) {
-        let hint='';
-        if (active && !exact && (command==='bind'||command==='unbind'))
-            hint=t('仅限绑定根目录','bound root only');
-        else if (command==='unbind' && !exact)
-            hint=t('未绑定','not bound');
-        else if ((command==='logout'||command==='bind') && !data.grants.length)
-            hint=t('请先登录','sign in first');
-        const key=shortcuts.get(command);
-        choices.set(String(i+1),command);
-        choices.set(key,command);
-        console.log('  '+(i+1)+'  '+title+'  ('+key+')'+(hint?' · '+hint:''));
-    }
-    console.log('  0  '+t('退出向导','Exit')+'  (q)');
-    return choices;
-}
-
-async function guidedAction(action,data,exact,active) {
-    if (active && !exact && (action==='bind'||action==='unbind'))
-        return console.log(t('请在绑定根目录操作：','Run this from the bound root: ')+display(active.root));
-    if (action==='unbind' && !exact) return console.log(t('当前目录没有独立绑定。','No binding at this exact root.'));
-    if ((action==='bind'||action==='logout') && !data.grants.length)
-        return console.log(t('本机尚未登录，请先选择 1。','No local logins. Choose 1 to sign in first.'));
-    if (action==='login') return login(undefined,false,false,undefined,true);
-    if (action==='bind') {
-        const choose=async choices=>{
-            const index=await chooseBinding(choices,true);
-            if (index===undefined || !exact) return index;
-            const before=logins.pinned(data,exact);
-            const {item,account}=choices[index];
-            console.log(t('原绑定：','Previous: ')+label(before));
-            console.log(t('新绑定：','New: ')+label({...item,url:account.url}));
-            if (await confirm(t('确认替换当前目录的绑定？','Replace this folder binding?'),false)) return index;
-        };
-        return showBinding(await logins.bind(process.cwd(),undefined,undefined,!!exact,choose,{guided:true,snapshot:data}));
-    }
-    if (action==='unbind') {
-        const g=logins.pinned(data,exact);
-        console.log(display(exact.root)+' → '+label(g));
-        if (!await confirm(t('只解绑这个目录并保留项目文件？','Unbind this folder and keep its files?'),false)) return;
-        await logins.unbind(exact.root,data);
-        return console.log(t('目录已解绑，请重新连接 MCP。','Directory unbound. Reconnect MCP.'));
-    }
-    if (action==='logout') {
-        for (const [i,g] of data.grants.entries()) {
-            console.log((i+1)+'. '+g.url+' · '+g.id);
-            console.log('   '+logins.projects(g).map(p=>display(p.name)).join(', '));
-        }
-        const index=await chooseNumber(data.grants.length,t('输入登录序号，回车取消：','Login number (Enter to cancel): '));
-        if (index===undefined) return;
-        const g=data.grants[index];
-        const affected=data.bindings.filter(b=>b.grant===g.id);
-        for (const b of affected) console.log('  '+display(b.root));
-        if (!await confirm(t('确认退出该登录并解除其全部 '+affected.length+' 个目录绑定？',
-                'Remove this login and all '+affected.length+' folder bindings?'),false)) return;
-        await logins.logout(g.id,data);
-        return console.log(t('已退出本机登录，请重新连接 MCP。','Local login removed. Reconnect MCP.'));
-    }
-    if (action==='skill') {
-        const root=path.join(os.homedir(),'.agents','skills');
-        const current=skill(root,'status');
-        console.log(current.message);
-        if (['missing','outdated'].includes(current.status) &&
-            await confirm(t('安装随包的 Nodicarta Skill？','Install the bundled Nodicarta Skill?'),false))
-            console.log(skill(root,'update').message);
-        return;
-    }
-    if (action==='setup') return main(['setup','--no-skill']);
-    return main([action]);
-}
-
-async function guide() {
-    for (;;) {
-        const data=state.load();
-        const exact=data.bindings.find(b=>!path.relative(b.root,process.cwd()));
-        const active=state.findBinding(data,process.cwd());
-        const choices=showMenu(data,exact,active);
-        try {
-            const answer=(await prompt(t('请选择操作，回车退出：','Choose an action (Enter to exit): '))).toLowerCase();
-            if (['','q','0'].includes(answer)) return;
-            if (!choices.has(answer)) {
-                console.error(t('请输入菜单中的数字或字母。','Choose a listed number or letter.'));
-                continue;
-            }
-            await guidedAction(choices.get(answer),data,exact,active);
-        } catch (err) {
-            if (err.interrupted) return;
-            console.error(t('脉络：','Nodicarta: ')+errorText(err));
-        } finally {
-            // A completed menu interaction has its own outcome, independent of
-            // the last status/projects query. Direct command exit codes are unchanged.
-            process.exitCode=0;
-        }
-    }
-}
-
 async function main([cmd,...args]) {
     cmd=expand(cmd);
     if (cmd===undefined && process.stdin.isTTY && process.stdout.isTTY && process.stderr.isTTY) {
         state=require('./state.cjs');
         logins=require('./logins.cjs');
-        return guide();
+        const guide=require('./guide.cjs');
+        screen=require('./terminal.cjs').start();
+        try {
+            const pick=screen?.choose??((count,message)=>chooseNumber(count,message,true));
+            return await guide.guide({prompt,chooseNumber:pick,confirm,skill,main,login,applyRotation,errorText,screen});
+        } finally {
+            screen?.close();
+            screen=undefined;
+        }
     }
     if (!cmd || ['-h','--help','help'].includes(cmd)) return help(expand(args[0]));
     if (args.includes('--help')||args.includes('-h')) return help(cmd);
@@ -363,9 +283,9 @@ async function main([cmd,...args]) {
         if(args.length<min || args.length>max || args.some(x=>x.startsWith('-'))) throw Error(t('参数有误。运行 ndct 查看命令用法。','Check nodicarta --help.'));
     };
     const loginOption=()=>{
-        const i=args.indexOf('--login');
+        const i=args.findIndex(arg=>arg==='--key-id'||arg==='--login');
         if (i<0) return;
-        if (!args[i+1]||args[i+1].startsWith('-')) throw Error(t('请在 --login 后填写登录 ID。','Missing login ID.'));
+        if (!args[i+1]||args[i+1].startsWith('-')) throw Error(t('请指定本机密钥 ID。','Missing local key ID.'));
         return args.splice(i,2)[1];
     };
     if(cmd==='setup'||cmd==='skill') {
@@ -386,7 +306,7 @@ async function main([cmd,...args]) {
         params();
         if(!skip) console.error(skill(root,'install').message);
         const file=fs.realpathSync.native(__filename);
-        return console.log(JSON.stringify({mcpServers:{nodicarta:{command:process.execPath,args:[file,'mcp']}}},null,2));
+        return print(JSON.stringify({mcpServers:{nodicarta:{command:process.execPath,args:[file,'mcp']}}},null,2));
     }
     // Load local state only for commands that use it, inside the CLI error boundary.
     state=require('./state.cjs');
@@ -397,38 +317,38 @@ async function main([cmd,...args]) {
     }
     if(cmd==='login') {
         const replace=flag('--replace'),pipe=flag('--token-stdin'),loginId=loginOption();
-        if (loginId&&!replace) throw Error(t('登录时只有与 --replace 一起使用才能指定 --login。','Choose an existing login only with login --replace.'));
+        if (loginId&&!replace) throw Error(t('仅在使用 --replace 替换密钥时指定原密钥 ID。','Choose a local key ID only when replacing a key.'));
         params(pipe ? 1 : 0,1);
         return login(args[0],pipe,replace,loginId);
+    }
+    if(cmd==='rotate') {
+        const pipe=flag('--token-stdin'),id=loginOption();
+        params(id?0:1);
+        const data=state.load();
+        return applyRotation(data,data.grants.find(g=>g.id===(id??args[0])),pipe);
     }
     if(cmd==='migrate') {
         params(0,1);
         const account=await logins.migrate(args[0]);
-        return console.log(t('迁移完成，请重新连接 MCP。登录 ID：','Migrated. Reconnect MCP. Login ID: ')+account.id);
+        return console.log(t('迁移完成，请重新连接 MCP。本机密钥 ID：','Migrated. Reconnect MCP. Local key ID: ')+account.id);
     }
     if(cmd==='projects') {
         params();
-        const data=state.load();
-        if(!data.grants.length) console.log(t('本机尚未登录。运行 ndct l 登录。','No local logins.'));
-        for(const g of data.grants){
-            console.log(t('登录 ID：','Login ID: ')+g.id+' · '+g.url);
-            let items=[];
-            try {items=await logins.refresh(g);}
-            catch(error) {console.error(errorText(error));process.exitCode=1;}
-            for(const item of items) console.log('  '+label({...item,url:g.url}));
-            for(const b of data.bindings.filter(b=>b.grant===g.id)) {
-                const pid=logins.projectOf(g,b);
-                const current=items.some(p=>p.projectId===pid&&p.accessMode===(b.accessMode??g.accessMode));
-                console.log('  '+display(b.root)+' -> '+pid+(current?'':t('（请核对授权）',' (check authorization)')));
-            }
-        }
+        if (await require('./guide.cjs').listFolders(state.load(),undefined,false,true)) process.exitCode=1;
         return;
     }
     if(cmd==='bind') {
         const replace=flag('--replace'),loginId=loginOption();
+        let root=process.cwd();
+        const i=args.indexOf('--path');
+        if (i!==-1) {
+            if (!args[i+1]?.trim() || args[i+1].startsWith('-')) throw Error(t('请在 --path 后填写目录路径。','Supply a folder after --path.'));
+            root=path.resolve(args[i+1]);
+            args.splice(i,2);
+        }
         params(0,1);
         const interactive=!args.length && process.stdin.isTTY && process.stderr.isTTY;
-        const b=await logins.bind(process.cwd(),args[0],loginId,replace,interactive?chooseBinding:undefined);
+        const b=await logins.bind(root,args[0],loginId,replace,interactive?choices=>chooseBinding(choices,root):undefined);
         return showBinding(b);
     }
     if(cmd==='status') {
@@ -437,6 +357,7 @@ async function main([cmd,...args]) {
         if(!b) {console.log(t('当前目录未绑定项目。','Unbound workspace.'));process.exitCode=2;return;}
         const g=logins.pinned(data,b);
         console.log(t('本机绑定：','Local binding: ')+display(b.root)+' -> '+label(g));
+        console.log(t('当前密钥：','Current key: ')+state.displayKey(state.choose(data,b.grant)));
         await logins.verify(g);
         return console.log(t('Core 已确认项目权限。','Verified by Core.'));
     }
@@ -448,7 +369,7 @@ async function main([cmd,...args]) {
     if(cmd==='logout'){
         params(0,1);
         await logins.logout(args[0]);
-        return console.log(t('已退出本机登录并解除其全部绑定。如需让所有副本失效，请在 Core 撤销该密钥。','Local login and its bindings removed. Revoke the connector in Core to invalidate all copies.'));
+        return console.log(t('已移除本机密钥并解除其全部绑定。如需让所有副本失效，请在 Core 撤销该密钥。','Local key and its bindings removed. Revoke the connector in Core to invalidate all copies.'));
     }
     throw Error(t('未知命令。输入 ndct 查看常用命令。','Unknown command. See nodicarta --help.'));
 }
@@ -466,7 +387,7 @@ function errorText(err) {
     }[err.code];
     const message=reason ? reason+(err.path?' '+display(err.path):'') :
         err.message||t('无法完成操作。','Unable to complete command.');
-    return message.replace(/nc[ml]_[\da-f]+/gi,t('[已隐藏]','[redacted]'));
+    return message.replace(/nc[mlfiu]_[\da-f]+/gi,t('[已隐藏]','[redacted]'));
 }
 main(process.argv.slice(2)).catch(err=>{
     console.error(t('脉络：','Nodicarta: ')+errorText(err));

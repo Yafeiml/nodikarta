@@ -92,7 +92,11 @@
                 @if(e.OriginAt is DateTimeOffset origin){<dt>@T("本机发起","Origin time")</dt><dd><partial name="_Time" model="origin"/></dd>}
                 <dt>@T("Core 收到","Received by Core")</dt><dd><partial name="_Time" model="e.OccurredAt"/></dd><dt>@T("请求 / 关联 ID","Request / trace ID")</dt><dd><code>@(e.RequestId?.ToString()??e.TraceId??T("未采集","Not collected"))</code></dd>
                 @if(!success){<dt>@T("结果代码","Result code")</dt><dd><code>@e.Result</code></dd>}
-                @if(!verify && !string.IsNullOrWhiteSpace(e.Detail)){<dt>@T("说明","Details")</dt><dd>@e.Detail.Replace("readOnly",T("只读","Read only")).Replace("readWrite",T("读写","Read and write")).Replace("none",T("无权限","No access"))</dd>}
+                @if(!verify && !string.IsNullOrWhiteSpace(e.Detail)){<dt>@T("说明","Details")</dt><dd>@(e.Detail switch {
+                    "published" => T("仅已发布","Published only"),
+                    "support" => T("客服 · 含反馈","Support + feedback"),
+                    _ => e.Detail.Replace("readOnly",T("只读","Read only")).Replace("readWrite",T("读写","Read and write")).Replace("none",T("无权限","No access"))
+                })</dd>}
             </dl><div class="detail-links"><button class="secondary" type="button" data-copy-text="@summary">@T("复制诊断摘要","Copy diagnostics")</button>
                 @if (success && e.ConnectorId.HasValue && e.RequestId.HasValue && e.Action is ("knowledge.commit" or "memory.propose" or "memory.confirm" or "memory.reject" or "memory.check" or "memory.review")) {
                     <a asp-page="/Connectors" asp-route-projectId="@e.ProjectId" asp-route-connectorId="@e.ConnectorId" asp-route-receiptId="@e.RequestId" asp-fragment="selected-receipt">@T("核对请求回执", "Check request receipt")</a>

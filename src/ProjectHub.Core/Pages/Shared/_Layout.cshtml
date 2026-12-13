@@ -1,9 +1,43 @@
 @{
-    var page=ViewContext.RouteData.Values["page"] as string;
+    var currentPage=ViewContext.RouteData.Values["page"] as string;
     var authenticated=User.Identity?.IsAuthenticated == true;
-    var language = Preference(Context.Request);
-    var returnUrl = Context.Request.PathBase + Context.Request.Path +
-        (HttpMethods.IsGet(Context.Request.Method) ? Context.Request.QueryString : QueryString.Empty);
+    var owner=authenticated && !User.HasClaim("account_kind","member") && currentPage is not ("/MemberHome" or "/MemberJoin" or "/MemberFeedback");
+    var language=Preference(Context.Request);
+    var returnUrl=Context.Request.PathBase + Context.Request.Path +
+        (HttpMethods.IsGet(Context.Request.Method) || currentPage=="/AccessPreview" ? Context.Request.QueryString : QueryString.Empty);
+    var links=new[] {
+        (Page:"/Projects", Label:T("项目","Projects"), Icon:"M3 7V5a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v1M5 9h15a1 1 0 0 1 1 1.2l-1.5 8A2 2 0 0 1 17.5 20H5a2 2 0 0 1-2-2V7"),
+        (Page:"/Feedback", Label:T("反馈中心","Feedback"), Icon:"M4 4h16a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1h-9l-6 4v-4H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1M7 9h10M7 13h6"),
+        (Page:"/Publications", Label:T("对外发布","Publications"), Icon:"M3 10v4l14 5V5L3 10ZM7 16l2 5h3l-2-5M20 9q2 3 0 6"),
+        (Page:"/ApiCatalog", Label:T("接口清单","API catalog"), Icon:"m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"),
+        (Page:"/Team", Label:T("团队成员","Team"), Icon:"M14 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM3 20v-1a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v1M17 5q5 2.5 0 6M19 14q3 1 3 5"),
+        (Page:"/Connectors", Label:T("智能体接入","Connectors"), Icon:"M7 7h10a4 4 0 0 1 4 4v5a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4v-5a4 4 0 0 1 4-4M12 3v4M10 3h4M8 12v3m8-3v3")
+    };
+    var section=currentPage is "/Project" or "/Memory" or "/Brief" ? "/Projects" : currentPage is "/Groups" ? "/Team" : currentPage=="/AccessPreview" ? (Context.Request.Query.ContainsKey("memberId")?"/Team":"/Connectors") : currentPage;
+    var sectionTitle=links.FirstOrDefault(l=>l.Page==section).Label ?? T("账户设置","Account settings");
+
+    void Icon(string path)
+    {
+        <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="@path"/></svg>
+    }
+    async Task Navigation()
+    {
+        <nav class="admin-nav" aria-label="@T("管理导航","Administration")">
+        @foreach(var link in links)
+        {
+            @if(link.Page=="/Projects"){<div class="nav-label">@T("工作区","Workspace")</div>}
+            @if(link.Page=="/Team"){<div class="nav-label">@T("管理","Administration")</div>}
+            <a asp-page="@link.Page" aria-current="@(section==link.Page?"page":null)">@{Icon(link.Icon);}@link.Label</a>
+        }
+        </nav>
+    }
+    async Task Brand()
+    {
+        <a class="brand" href="~/" aria-label="@T("脉络 Core 首页","Nodicarta Core home")">
+            <img class="brand-mark" src="~/brand-mark.svg" asp-append-version="true" width="36" height="36" alt="">
+            @T("脉络","Nodicarta") <span class="brand-core">Core</span>
+        </a>
+    }
 }
 <!DOCTYPE html>
 <html lang="@System.Globalization.CultureInfo.CurrentUICulture.Name" data-date-locale="@System.Globalization.CultureInfo.CurrentCulture.Name"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -11,19 +45,33 @@
     <link rel="icon" type="image/svg+xml" sizes="any" media="(prefers-color-scheme: light)" href="~/favicon.svg" asp-append-version="true">
     <link rel="icon" type="image/svg+xml" sizes="any" media="(prefers-color-scheme: dark)" href="~/favicon-dark.svg" asp-append-version="true">
     <script defer src="~/admin.js" asp-append-version="true"></script></head>
-<body class="@(authenticated ? "admin" : "auth")">
+<body class="@(owner ? "admin" : authenticated ? "member" : "auth")">
 <a class="skip" href="#content">@T("跳到主要内容", "Skip to content")</a>
+@if (owner)
+{
+    <aside class="side-rail">
+        @{await Brand(); await Navigation();}
+        <small class="rail-version">Core v@(RemoteMemory.CoreVersion)</small>
+    </aside>
+}
 <header class="topbar"><div class="bar-inner">
-    <a class="brand" href="~/" aria-label="@T("脉络 Core 首页", "Nodicarta Core home")"><img class="brand-mark" src="~/brand-mark.svg" asp-append-version="true" width="40" height="40" alt="">@T("脉络", "Nodicarta") <span class="brand-core">Core</span></a>
-    @if (authenticated)
+    @if(owner)
     {
-        <nav class="admin-nav" aria-label="@T("管理导航", "Administration")"><a asp-page="/Projects" aria-current="@(page is "/Projects" or "/Project" ? "page" : null)">@T("项目", "Projects")</a>
-            <a asp-page="/Connectors" aria-current="@(page is "/Connectors" ? "page" : null)">@T("连接器", "Connectors")</a>
-        </nav>
+        <details class="mobile-menu" data-shell-menu>
+            <summary aria-label="@T("工作区导航","Workspace navigation")">@{Icon("M4 6h16M4 12h16M4 18h16");}</summary>
+            @{await Navigation();}
+        </details>
+        <div class="shell-context">
+            <a asp-page="/Projects">@T("工作区","Workspace")</a>
+            @{Icon("m9 6 6 6-6 6");}
+            <span>@sectionTitle</span>
+        </div>
+        <div class="mobile-brand">@{await Brand();}</div>
     }
+    else {await Brand();}
     <div class="account">
-        <details class="language-picker">
-            <summary class="quiet-button">@T("语言", "Language")</summary>
+        <details class="language-picker" data-shell-menu>
+            <summary class="quiet-button" aria-label="@T("语言","Language")">@{Icon("M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM3 12h18M12 3c-5 5-5 13 0 18 5-5 5-13 0-18Z");}<span>@T("语言","Language")</span></summary>
             <form method="post" asp-page="/Language" aria-label="@T("选择界面语言", "Select interface language")">
                 <input type="hidden" name="returnUrl" value="@returnUrl" />
                 @foreach(var option in new[]{("auto", T("自动", "Auto")), ("zh", "简体中文"), ("en", "English")})
@@ -32,16 +80,27 @@
                 }
             </form>
         </details>
-        @if (authenticated)
+        @if (owner)
         {
-            <span class="account-name">@User.Identity!.Name</span>
-            <a class="quiet-button" href="~/account/password">@T("修改密码", "Change password")</a>
-            <form method="post" asp-page="/Projects" asp-page-handler="Logout"><button type="submit" class="quiet-button">@T("退出登录", "Sign out")</button></form>
+            <details class="account-picker" data-shell-menu>
+                <summary class="quiet-button" aria-label="@T("账户菜单","Account menu")">
+                    <span class="avatar" aria-hidden="true">@{Icon("M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM5 20v-1a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v1");}</span>
+                    <span class="account-name">@User.Identity!.Name</span>
+                </summary>
+                <div class="account-options">
+                    <strong class="account-id">@User.Identity!.Name</strong>
+                    <a href="~/account/password">@{Icon("M7 10v-3a5 5 0 0 1 10 0v3M6 10h12a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2M12 14v3");}@T("修改密码", "Change password")</a>
+                    <form method="post" asp-page="/Projects" asp-page-handler="Logout">
+                        <button type="submit">@{Icon("M10 4H5v16h5m5-13 5 5-5 5M8 12h12");}@T("退出登录", "Sign out")</button>
+                    </form>
+                </div>
+            </details>
         }
+        else if(authenticated){<span class="account-name">@User.Identity!.Name</span>}
     </div>
     </div></header>
-<main id="content">
-    @if (TempData["Notice"] is string flash && page is not "/Login"){ <div class="flash" role="status">@flash</div> }
+<main id="content" tabindex="-1">
+    @if (TempData["Notice"] is string flash && currentPage is not "/Login"){ <div class="flash" role="status">@flash</div> }
     @RenderBody()
 </main>
 <footer class="app-footer"><small>Core v@(RemoteMemory.CoreVersion)</small></footer>

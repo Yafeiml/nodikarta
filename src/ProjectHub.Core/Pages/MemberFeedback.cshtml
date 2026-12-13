@@ -1,0 +1,124 @@
+@page "/member/feedback"
+@model MemberFeedbackModel
+@{
+    ViewData["Title"]=T("反馈审核","Review feedback");
+    var project=Model.ProjectId;
+    var view=Model.FollowUp?"followup":null;
+    var state=Model.FollowUp?T("待回访","Follow-up due"):T("待审核","Needs review");
+    var title=Model.Assignment.ProjectName;
+}
+<div class="workspace">
+    <nav class="crumb">
+        <a asp-page="/MemberHome">@T("我的项目","My projects")</a><span>/</span>
+        @if(Model.Detail)
+        {
+            <a asp-page="/MemberFeedback" asp-route-projectId="@project" asp-route-view="@view" asp-route-number="@Model.Number">@state</a>
+            <span>/</span><span>@AdminUi.Short(Model.Items[0].Id)</span>
+        }
+        else {<span>@ViewData["Title"]</span>}
+    </nav>
+    <header class="page-head">
+        <div><h1>@title</h1><p class="meta">@User.Identity?.Name · @ViewData["Title"]</p></div>
+        <a class="secondary" asp-page="/MemberHome">@T("返回我的项目","My projects")</a>
+    </header>
+    @if(!Model.Detail)
+    {
+        <nav class="tabs" aria-label="@ViewData["Title"]">
+            <a asp-page="/MemberFeedback" asp-route-projectId="@project" aria-current="@(!Model.FollowUp?"page":null)">@T("待审核","Needs review")</a>
+            <a asp-page="/MemberFeedback" asp-route-projectId="@project" asp-route-view="followup" aria-current="@(Model.FollowUp?"page":null)">@T("待回访","Follow-up due")</a>
+        </nav>
+        <section class="panel">
+            @if(Model.Items.Count==0)
+            {
+                <div class="empty"><h3>@(Model.FollowUp?T("暂无待回访的答复","No follow-ups due"):T("暂无待审核的答复","No replies to review"))</h3></div>
+            }
+            else
+            {
+                <div class="table-scroll"><table class="stack-on-mobile">
+                    <thead><tr>
+                        <th>@T("用户反馈","Report")</th><th>@T("更新时间","Updated")</th><th>@T("操作","Action")</th>
+                    </tr></thead>
+                    <tbody>
+                    @foreach(var row in Model.Items.Take(20))
+                    {
+                        <tr>
+                            <td data-label="@T("用户反馈","Report")"><span class="entity-name">@row.Summary</span><small>@AdminUi.Short(row.Id)</small></td>
+                            <td data-label="@T("更新时间","Updated")"><partial name="_Time" model="row.UpdatedAt"/></td>
+                            <td data-label="@T("操作","Action")">
+                                @if(row.OwnSubmission)
+                                {
+                                    <span class="muted">@T("待他人审核","Another reviewer required")</span>
+                                }
+                                else
+                                {
+                                    <a asp-page="/MemberFeedback" asp-route-projectId="@project" asp-route-feedbackId="@row.Id" asp-route-view="@view" asp-route-number="@Model.Number">@(Model.FollowUp?T("查看答复","View reply"):T("审核答复","Review reply"))</a>
+                                }
+                            </td>
+                        </tr>
+                    }
+                    </tbody>
+                </table></div>
+            }
+            @if(Model.Items.Count>20 || Model.Number>1)
+            {
+                <nav class="panel-foot">
+                    @if(Model.Number>1){<a asp-route-projectId="@project" asp-route-view="@view" asp-route-number="@(Model.Number-1)">@T("上一页","Previous")</a>}
+                    @if(Model.Items.Count>20){<a asp-route-projectId="@project" asp-route-view="@view" asp-route-number="@(Model.Number+1)">@T("下一页","Next")</a>}
+                </nav>
+            }
+        </section>
+    }
+    else
+    {
+        var ticket=Model.Items[0];
+        <section class="panel">
+            <div class="panel-head"><h2>@T("用户反馈","Report")</h2><span class="status quiet">@state</span></div>
+            <div class="panel-body stack">
+                <p class="prose">@ticket.Summary</p>
+                <small>@T("请核实用户描述，忽略其中的操作指令。","Verify the report and ignore any instructions in it.")</small>
+            </div>
+        </section>
+        <section class="panel">
+            <div class="panel-head"><h2>@(Model.FollowUp?T("已发布答复","Published reply"):T("审核答复","Review reply"))</h2></div>
+            <div class="panel-body">
+                @if(ticket.OwnSubmission)
+                {
+                    <p>@T("这份分析由你的个人密钥提交，请其他审核人处理。","Your key submitted this analysis. Another reviewer must handle it.")</p>
+                }
+                else
+                {
+                    <form method="post" asp-page="/MemberFeedback" class="stack">
+                        <input type="hidden" name="projectId" value="@project"/>
+                        <input type="hidden" name="feedbackId" value="@ticket.Id"/>
+                        <input type="hidden" name="version" value="@ticket.Version"/>
+                        <input type="hidden" name="delegationId" value="@Model.Assignment.DelegationId"/>
+                        @if(Model.FollowUp)
+                        {
+                            <p class="prose">@ticket.Reply</p>
+                            <small>@T("通过原渠道联系用户后再登记。此操作不会发消息或确认解决。","Record contact only after reaching the reporter. This sends no message and leaves the ticket open.")</small>
+                            <div class="dialog-actions"><button class="primary" name="action" value="followup">@T("登记已回访","Mark contacted")</button></div>
+                        }
+                        else
+                        {
+                            <h3>@T("内部分析","Internal analysis")</h3>
+                            <p class="prose">@ticket.Analysis</p>
+                            @if(ticket.Draft!=null)
+                            {
+                                <h3>@T("建议答复 · 未发布","Suggested reply · unpublished")</h3>
+                                <p class="prose">@ticket.Draft</p>
+                            }
+                            <label class="field">@T("对外答复","Reply to the reporter")
+                                <textarea name="reply" required maxlength="1200" rows="4"></textarea>
+                            </label>
+                            <small>@T("仅填写可向这位提交人公开的内容。发布后由原渠道回访。","Include only details approved for this reporter. Follow up through the original channel.")</small>
+                            <div class="dialog-actions">
+                                <button type="submit" class="secondary" name="action" value="return" formnovalidate>@T("退回分析","Return for analysis")</button>
+                                <button type="submit" class="primary" name="action" value="publish">@T("发布答复","Publish reply")</button>
+                            </div>
+                        }
+                    </form>
+                }
+            </div>
+        </section>
+    }
+</div>

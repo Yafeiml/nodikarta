@@ -1,0 +1,69 @@
+@page "/publications"
+@model PublicationsModel
+@{
+    ViewData["Title"] = T("对外发布","Publications");
+    var states = new Dictionary<string,string> {
+        ["all"]=T("全部状态","All states"), ["draft"]=T("待审核","Pending"),
+        ["live"]=T("已发布","Published"), ["withdrawn"]=T("已撤回","Withdrawn"), ["rejected"]=T("已退回","Rejected")
+    };
+}
+<div class="workspace publication-list">
+    <header class="page-head">
+        <div>
+            <h1>@ViewData["Title"]</h1>
+            <p class="muted">@T("仅标题和正文对外可见。内部来源更新或被取代后，旧稿自动停止展示。","Only the approved title and text are shared. A new or superseding source revision hides the old text.")</p>
+        </div>
+        @if(Model.ProjectId.HasValue){<a class="button-link" asp-page="/Project" asp-route-id="@Model.ProjectId">@T("返回项目","Back to project")</a>}
+    </header>
+    <section class="panel">
+        <form method="get" class="panel-head">
+            <select name="projectId" aria-label="@T("项目","Project")">
+                <option value="">@T("全部项目","All projects")</option>
+                @foreach(var p in Model.Projects){<option value="@p.ProjectId" selected="@(Model.ProjectId==p.ProjectId)">@p.Name</option>}
+            </select>
+            <select name="filter" aria-label="@T("状态","State")">
+                @foreach(var state in states){<option value="@state.Key" selected="@(Model.Filter==state.Key)">@state.Value</option>}
+            </select>
+
+            <button class="secondary" type="submit">@T("筛选","Filter")</button>
+        </form>
+        @if(Model.Publications.Count==0){
+            <div class="empty">
+                <h3>@T("没有匹配的记录","No matching records")</h3>
+                <p>@T("内部智能体可根据已确认的项目记忆，用 propose_publication 提交对外说明。","Internal agents can submit a customer-facing draft from a verified revision using propose_publication.")</p>
+            </div>
+        } else {
+            <div class="table-scroll" role="region" aria-label="@ViewData["Title"]" tabindex="0"><table class="stack-on-mobile"><thead><tr><th scope="col">@T("项目","Project")</th>
+                <th scope="col">@T("公开内容预览","Public preview")</th>
+                <th scope="col">@T("状态","State")</th><th scope="col">@T("操作","Action")</th></tr></thead><tbody>
+            @foreach(var row in Model.Publications.Take(25)){
+                <tr>
+                    <td data-label="@T("项目","Project")"><a asp-page="/Project" asp-route-id="@row.ProjectId">@row.ProjectName</a>
+                        <small><partial name="_Time" model="row.Created"/></small></td>
+                    <td data-label="@T("公开内容预览","Public preview")"><strong>@row.Title</strong><p class="prose">@row.Body</p>
+                        <small>@T("内部来源","Internal source") · <a asp-page="/Project" asp-route-id="@row.ProjectId" asp-route-objectId="@row.ItemId" asp-route-version="@row.SourceVersion">@row.SourceTitle · v@(row.SourceVersion)</a></small></td>
+                    <td data-label="@T("状态","State")"><span class="status @(row.State=="live" && row.Current?"good":"quiet")">@(!row.Current && row.State is "live" or "draft"?T("来源已变化 · 不可见","Source changed · Hidden"):states[row.State])</span></td>
+                    <td data-label="@T("操作","Action")">
+                    @if(row.State is "draft" or "live"){
+                        <form asp-page-handler="Review" method="post" class="stack">
+                            <input type="hidden" name="projectId" value="@row.ProjectId">
+                            <input type="hidden" name="id" value="@row.Id">
+                            @if(row.State=="draft"){
+                                @if(row.Current){<button type="submit" name="decision" value="publish" class="primary">@T("批准对外发布","Approve for sharing")</button>}
+                                <button type="submit" name="decision" value="reject" class="secondary">@T("退回","Reject")</button>
+                            } else {
+                                <button type="submit" name="decision" value="withdraw" class="secondary">@T("撤回","Withdraw")</button>
+                            }
+                        </form>
+                    }
+                    </td>
+                </tr>
+            }
+            </tbody></table></div>
+            <nav class="pager">
+                @if(Model.Number>1){<a asp-route-projectId="@Model.ProjectId" asp-route-filter="@Model.Filter" asp-route-q="@Model.Query" asp-route-number="@(Model.Number-1)">@T("上一页","Previous")</a>}
+                @if(Model.Publications.Count>25){<a asp-route-projectId="@Model.ProjectId" asp-route-filter="@Model.Filter" asp-route-q="@Model.Query" asp-route-number="@(Model.Number+1)">@T("下一页","Next")</a>}
+            </nav>
+        }
+    </section>
+</div>

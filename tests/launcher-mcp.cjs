@@ -173,7 +173,7 @@ test('concurrent roots requests are correlated by ID and a changed-root notifica
 });
 
 test('changes in the authorization cannot transfer an existing session',async t=>{
-    for (const key of ['bindingId','projectId','token','url','accessMode','unbind']) {
+    for (const key of ['bindingId','projectId','token','url','accessMode','audience','unbind']) {
         const f=await fixture(t);
         assert.deepEqual((await f.one('tools/list')).result.tools,tools);
         const count=f.requests.length;
@@ -182,6 +182,20 @@ test('changes in the authorization cannot transfer an existing session',async t=
         f.binding=f.grant;
         assert.equal((await f.one('tools/list')).result.tools[0].name,'nodicarta_status');
         assert.equal(f.requests.length,count);
+    }
+});
+
+test('published and support sessions preserve audience and reject changes with the same accessMode',async t=>{
+    for (const audience of ['published','support']) {
+        const f=await fixture(t);
+        f.project.audience=f.grant.audience=audience;
+        const listed=(await f.one('tools/call',call('list_projects'))).result;
+        assert.deepEqual(listed.structuredContent,{items:[f.project]});
+        if (audience==='published') delete f.project.audience;
+        else f.project.audience='published';
+        assert.equal((await f.one('tools/call',call('get_project_snapshot'))).result.isError,true);
+        assert.deepEqual(f.requests.map(r=>r.params.name),['list_projects','list_projects']);
+        assert.equal((await f.one('tools/list')).result.tools[0].name,'nodicarta_status');
     }
 });
 

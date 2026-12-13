@@ -1,11 +1,11 @@
 {
   "name": "nodicarta",
-  "version": "2.2.3",
+  "version": "3.0.0",
   "description": "Workspace-scoped stdio launcher for Nodicarta remote MCP",
   "license": "MIT",
   "private": true,
   "repository": "github:Yafeiml/nodikarta",
   "engines": { "node": ">=22" },
   "bin": { "nodicarta": "cli.cjs", "ndct": "cli.cjs" },
-  "files": ["cli.cjs", "locale.cjs", "connection.cjs", "logins.cjs", "state.cjs", "mcp.cjs", "skills.cjs", "skill", "README.zh-CN.md", "LICENSE"]
+  "files": ["cli.cjs", "guide.cjs", "terminal.cjs", "locale.cjs", "connection.cjs", "logins.cjs", "state.cjs", "mcp.cjs", "skills.cjs", "skill", "README.zh-CN.md", "LICENSE"]
 }

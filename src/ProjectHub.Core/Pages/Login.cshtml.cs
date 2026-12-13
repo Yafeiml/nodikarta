@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
@@ -16,7 +17,9 @@ public sealed class LoginModel(CoreStore store) : PageModel
     {
         if (!await store.IsInstalledAsync())
             return RedirectToPage("/Setup");
-        return User.Identity?.IsAuthenticated == true ? RedirectToPage("/Projects") : await ChallengePageAsync();
+        if (User.Identity?.IsAuthenticated == true) return RedirectToPage("/Projects");
+        if ((await HttpContext.AuthenticateAsync(MemberSession.Scheme)).Succeeded) return RedirectToPage("/MemberHome");
+        return await ChallengePageAsync();
     }
 
     public async Task<IActionResult> OnPostRefreshAsync(Guid? challengeId, string? username)
@@ -59,11 +62,20 @@ public sealed class LoginModel(CoreStore store) : PageModel
             Response.StatusCode = StatusCodes.Status400BadRequest;
             return await ChallengePageAsync();
         }
-        if (!rawUsername.Any(char.IsControl) && CoreStore.IsValidUsername(Username)
-            && CoreStore.IsValidPassword(password) && await store.LoginAsync(Username, password) is { } identity)
+        if (!rawUsername.Any(char.IsControl) && CoreStore.IsValidUsername(Username) && CoreStore.IsValidPassword(password))
         {
-            await AdminSession.SignInAsync(HttpContext, identity);
-            return RedirectToPage("/Projects");
+            if (await store.LoginAsync(Username, password) is { } identity)
+            {
+                await HttpContext.SignOutAsync(MemberSession.Scheme);
+                await AdminSession.SignInAsync(HttpContext, identity);
+                return RedirectToPage("/Projects");
+            }
+            if (await store.LoginMemberAsync(Username,password) is { } member)
+            {
+                await HttpContext.SignOutAsync();
+                await MemberSession.SignInAsync(HttpContext, member);
+                return RedirectToPage("/MemberHome");
+            }
         }
 
         Error = WebText.T("账号或密码不正确。","The username or password is incorrect.");

@@ -1,9 +1,11 @@
-// Run against the current public stable release: node tools/release/verify_public.mjs 2.2.3
+// Run against the current public stable release: node tools/release/verify_public.mjs 3.0.0 [sha256:IMAGE_CONFIG_HASH]
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 
 const version = process.argv[2];
 assert.match(version ?? '', /^\d+\.\d+\.\d+$/, 'Supply the published stable version.');
+const expectedImage = process.argv[3];
+if (expectedImage) assert.match(expectedImage, /^sha256:[a-f0-9]{64}$/);
 const repo = 'Yafeiml/nodikarta';
 const image = 'yafeiml/nodikarta-core';
 const tag = 'v' + version;
@@ -69,6 +71,7 @@ if (manifest.manifests) {
   assert.ok(target, 'Core must include Linux amd64.');
   manifest = await (await get(`${base}/manifests/${target.digest}`, manifestHeaders)).json();
 }
+if (expectedImage) assert.equal(manifest.config.digest, expectedImage, 'Registry image differs from the tested archive.');
 const config = await (await get(`${base}/blobs/${manifest.config.digest}`, {Authorization: 'Bearer ' + token})).json();
 assert.equal(config.os, 'linux');
 assert.equal(config.architecture, 'amd64');

@@ -21,6 +21,10 @@ internal static class RemoteMemory
         .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0]
         ?? typeof(RemoteMemory).Assembly.GetName().Version!.ToString(3);
 
+    private sealed record ChannelIdentity(byte[]? CustomerDigest, byte[]? LegacyReceiptDigest);
+    private const string CustomerHeader = "X-Nodicarta-Customer";
+    private const string ReceiptHeader = "X-Nodicarta-Receipt";
+
     public static void AddRemoteMemory(this IServiceCollection services)
     {
         services.AddScoped(provider => provider.GetRequiredService<IHttpContextAccessor>().HttpContext!
@@ -36,6 +40,9 @@ internal static class RemoteMemory
         .WithHttpTransport(options => options.SessionMode = HttpServerSessionMode.Stateless)
         // Some hosts give the model content[].text as-is, without another JSON
         // decode. Keep names readable there and retain the default HTML escapes.
+        .WithTools<ProjectBriefTools>()
+        .WithTools<FeedbackTools>()
+        .WithTools<WorkspaceTools>()
         .WithTools<MemoryTools>(new JsonSerializerOptions(McpJsonUtilities.DefaultOptions)
         {
             Encoder = JavaScriptEncoder.Create(UnicodeRanges.All)
@@ -44,8 +51,9 @@ internal static class RemoteMemory
         {
             filters.AddListToolsFilter(next => async (request, ct) =>
             {
-                var activity = request.Services!.GetRequiredService<IHttpContextAccessor>().HttpContext!
-                    .Features.Get<CoreActivityRequest>()!;
+                var http = request.Services!.GetRequiredService<IHttpContextAccessor>().HttpContext!;
+                var identity = http.Features.Get<ChannelIdentity>();
+                var activity = http.Features.Get<CoreActivityRequest>()!;
                 activity.Action = "connector.discover";
                 activity.IsRead = true;
                 var response = await next(request, ct);
@@ -54,8 +62,8 @@ internal static class RemoteMemory
                 var writers = session.Grants.Where(g => g.AccessMode == "readWrite").ToList();
                 if (!writers.Any(g => store.ReviewEnabled(g.ProjectId)))
                     response.Tools = response.Tools.Where(t => t.Name != "queue_memory_review").ToList();
-                if (writers.Count==0)
-                    response.Tools = response.Tools.Where(t => t.Annotations?.ReadOnlyHint == true).ToList();
+                response.Tools = response.Tools.Where(tool=>session.Grants.Any(grant=>
+                    Permitted(grant,tool.Name,tool.Annotations?.ReadOnlyHint==true,identity))).ToList();
                 if (session.RequiresProject)
                     response.Tools = response.Tools.Select(WithProjectSelector).ToList();
                 activity.MatchCount = response.Tools.Count;
@@ -67,6 +75,19 @@ internal static class RemoteMemory
                     .Features.Get<CoreActivityRequest>()!;
                 activity.Action = request.Params?.Name switch
                 {
+                    "get_project_brief" => "project.brief",
+                    "list_feedback_groups" => "feedback.groups",
+                    "submit_feedback" => "feedback.submit",
+                    "list_my_feedback" => "feedback.mine",
+                    "get_feedback_status" => "feedback.status",
+                    "confirm_feedback_result" => "feedback.confirm",
+                    "list_feedback" => "feedback.list",
+                    "get_feedback_detail" => "feedback.detail",
+                    "claim_feedback" => "feedback.claim",
+                    "submit_feedback_analysis" => "feedback.analysis",
+                    "propose_publication" => "publication.propose",
+                    "list_project_apis" or "get_api_definition" => "api.read",
+                    "propose_api_change" => "api.propose",
                     "get_project_snapshot" => "knowledge.snapshot",
                     "get_memory_overview" => "memory.overview",
                     "get_knowledge_history" => "knowledge.history",
@@ -84,7 +105,7 @@ internal static class RemoteMemory
                     "get_memory_receipt" => "memory.receipt",
                     _ => "connector.lookup"
                 };
-                activity.IsRead = activity.Action is not ("knowledge.commit" or "memory.check" or "asset.publish" or "memory.propose" or "memory.review");
+                activity.IsRead = activity.Action is not ("knowledge.commit" or "memory.check" or "asset.publish" or "memory.propose" or "memory.review" or "feedback.submit" or "feedback.confirm" or "feedback.claim" or "feedback.analysis" or "publication.propose" or "api.propose");
                 try
                 {
                     var http = request.Services!.GetRequiredService<IHttpContextAccessor>().HttpContext!;
@@ -93,9 +114,11 @@ internal static class RemoteMemory
                     {
                         var grant = SelectProject(session,tool.Arguments);
                         SetActivity(activity,grant);
-                        http.Features.Set(new ProjectAccess(session.Token,grant));
-                        if (!activity.IsRead && grant.AccessMode != "readWrite")
-                            throw new MemoryApiError(403,"forbidden","This project is read-only.");
+                        var identity=http.Features.Get<ChannelIdentity>();
+                        if (!Permitted(grant,tool.Name,activity.IsRead,identity))
+                            throw new MemoryApiError(403,"forbidden","Tool not authorized for this project.");
+                        if (grant.Audience=="support") ValidateFeedbackArguments(tool.Name,tool.Arguments);
+                        http.Features.Set(new ProjectAccess(session.Token,grant,identity?.CustomerDigest,identity?.LegacyReceiptDigest));
                     }
                     else if (request.Params?.Arguments?.Count>0) throw InvalidProject();
                     if (request.Params is { Name: "get_knowledge_history", Arguments: { } args })
@@ -125,6 +148,36 @@ internal static class RemoteMemory
                 }
             });
         });
+    }
+
+    // Build the preview from the same annotated tool methods that the server
+    // registers. It needs no credentials and must never execute a tool.
+    private static readonly McpServerToolAttribute[] Registered = new[] {
+        typeof(MemoryTools), typeof(WorkspaceTools), typeof(FeedbackTools), typeof(ProjectBriefTools)
+    }.SelectMany(t=>t.GetMethods(BindingFlags.Public|BindingFlags.Static))
+        .Select(m=>m.GetCustomAttribute<McpServerToolAttribute>())
+        .OfType<McpServerToolAttribute>().Where(a=>a.Name!=null).ToArray();
+
+    internal static IReadOnlyList<string> PreviewTools(string audience,string accessMode,bool reviewEnabled)
+    {
+        var grant=new ConnectorAccess(Guid.Empty,Guid.Empty,"","",accessMode,audience);
+        return Registered.Where(t=>(t.Name!="queue_memory_review" || reviewEnabled)
+            && Permitted(grant,t.Name!,t.ReadOnly)).Select(t=>t.Name!).Order(StringComparer.Ordinal).ToArray();
+    }
+
+    // Discovery and direct calls must agree. Public keys never traverse the
+    // internal search, asset, history, proposal or quote-verification paths.
+    private static bool Permitted(ConnectorAccess grant,string name,bool read,ChannelIdentity? identity=null)
+    {
+        if (name is "list_projects" or "get_project_snapshot" or "search_project_knowledge") return true;
+        if (name=="submit_feedback") return grant.Audience=="support" && identity?.LegacyReceiptDigest==null;
+        if (name=="list_my_feedback") return grant.Audience=="support" && identity?.CustomerDigest!=null;
+        if (name is "get_feedback_status" or "confirm_feedback_result")
+            return grant.Audience=="support" && identity!=null;
+        if (grant.Audience!="internal") return false;
+        if (name is "list_feedback" or "list_feedback_groups" or "get_feedback_detail" or "claim_feedback" or "submit_feedback_analysis")
+            return grant.AccessMode=="readWrite";
+        return read || grant.AccessMode=="readWrite";
     }
 
     // Tool descriptors are cached by the MCP SDK. Clone before decorating a
@@ -230,6 +283,39 @@ internal static class RemoteMemory
         throw CoreStore.InvalidHistoryCheck();
     }
 
+    // The host identifies its customer outside JSON-RPC. Never accept a subject
+    // supplied by a tool, chat message, connector display name or query string.
+    private static void ValidateFeedbackArguments(string name,IDictionary<string,JsonElement>? arguments)
+    {
+        string[]? allowed=name switch {
+            "submit_feedback"=>["requestId","summary"],
+            "list_my_feedback"=>["page"],
+            "get_feedback_status"=>["feedbackId"],
+            "confirm_feedback_result"=>["feedbackId","requestId","baseVersion","resolved"],
+            _=>null
+        };
+        if (allowed!=null && arguments!=null && arguments.Keys.Except(allowed,StringComparer.Ordinal).Any())
+            throw new MemoryApiError(400,"invalid_argument","Use only the advertised tool fields. Identity is supplied by the channel.");
+    }
+
+    private static bool BindChannel(HttpContext context,ConnectorSession session)
+    {
+        var headers=context.Request.Headers;
+        bool customer=headers.TryGetValue(CustomerHeader,out var customers);
+        bool receipt=headers.TryGetValue(ReceiptHeader,out var receipts);
+        if(!customer && !receipt) return true;
+        headers.Remove(CustomerHeader);
+        headers.Remove(ReceiptHeader);
+        if(customer==receipt || session.Grants.Any(g=>g.Audience!="support")) return false;
+        var values=customer?customers:receipts;
+        if (values.Count!=1 || values[0] is not { Length:68 } raw ||
+            !raw.StartsWith(customer?"ncu_":"ncf_",StringComparison.Ordinal) ||
+            raw.AsSpan(4).IndexOfAnyExcept("0123456789ABCDEF")>=0) return false;
+        var digest=SHA256.HashData(Encoding.UTF8.GetBytes(raw));
+        context.Features.Set(customer ? new ChannelIdentity(digest,null) : new ChannelIdentity(null,digest));
+        return true;
+    }
+
     public static void MapRemoteMemory(this WebApplication app)
     {
         app.UseWhen(ctx => ctx.Request.Path.StartsWithSegments("/mcp"), branch => branch.Use(async (context, next) =>
@@ -261,6 +347,11 @@ internal static class RemoteMemory
                 }
                 session=new(token,[grant],false);
             }
+            if (!BindChannel(context,session))
+            {
+                context.Response.StatusCode=StatusCodes.Status403Forbidden;
+                return;
+            }
             context.Features.Set(session);
             if(session.Grants.Count==1) SetActivity(context.Features.Get<CoreActivityRequest>()!,session.Grants[0]);
             await next();
@@ -277,7 +368,8 @@ internal sealed class MemoryTools
     [McpServerTool(Name = "get_project_snapshot", ReadOnly = true),
      Description("Start here for project questions and before saving a project decision. Pass the original task. Check truncated entries and their evidence in history.")]
     public static Task<object> Snapshot(CoreStore store, ProjectAccess scope, string task = "") =>
-        store.ListCollaborationAsync(scope, "knowledge", task, view: "brief");
+        scope.Connector.Audience=="internal" ? store.ListCollaborationAsync(scope, "knowledge", task, view: "brief")
+            : store.ReadPublishedAsync(scope,task,true);
 
     [McpServerTool(Name = "get_memory_overview", ReadOnly = true),
      Description("Browse open handoffs, topics, scopes and possible inconsistencies in the authorized project. Follow openNextCursor until null to see all open handoffs. Check the source revisions before drawing conclusions.")]
@@ -294,7 +386,8 @@ internal sealed class MemoryTools
     [McpServerTool(Name = "search_project_knowledge", ReadOnly = true),
      Description("Search shared decisions, reasons and evidence using the original question or project terms. Weak matches require verification.")]
     public static Task<object> Search(CoreStore store, ProjectAccess scope, string query) =>
-        store.ListCollaborationAsync(scope, "knowledge", query, view: "brief");
+        scope.Connector.Audience=="internal" ? store.ListCollaborationAsync(scope, "knowledge", query, view: "brief")
+            : store.ReadPublishedAsync(scope,query,false);
 
     [McpServerTool(Name = "get_knowledge_history", ReadOnly = true),
      Description("Read revisions and evidence by itemId. Check validity and scope. For exact phrases prefer verify_knowledge_quotes with the selected commitId. Omit verifyQuotes for ordinary reads.")]

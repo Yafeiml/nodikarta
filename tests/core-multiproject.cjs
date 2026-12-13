@@ -20,7 +20,7 @@ let phase='setup';
 
 async function run({origin,admin,submitForm,data}) {
     assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
-    assert.equal(data('SELECT max(version) FROM schema_version'),'13');
+    assert.equal(data('SELECT max(version) FROM schema_version'),'16');
     async function project(name) {
         const requestId=randomUUID();
         await submitForm('/projects',{name,requestId});
@@ -238,6 +238,96 @@ async function run({origin,admin,submitForm,data}) {
     assert.equal((await separate.tool(snapshot,{projectId:b})).items[0].itemId,second.result.itemId);
     assert.equal(data("SELECT count(*) FROM audit_log a WHERE to_jsonb(a)::text ~ 'nc[ml]_[A-Fa-f0-9]{64}'"),'0');
     console.log('PASS demotion, removal, no implicit project switching, old tokens stay revoked, one-key revocation and independent access');
+
+    phase='key rotation authorization and identity';
+    const name='主开发', target=await issue(name,mixed);
+    const {keyId}=target, form={keyId,keyVersion:1};
+    const rotate=()=>post('Rotate&projectId='+b,form);
+    const loginFor=async client=>{
+        const opened=await launcher(client.token,'login');
+        const refreshed=await launcher(opened.loginToken,'projects');
+        for (const result of [opened,refreshed]) {
+            assert.equal(result.keyId,keyId);
+            assert.equal(result.keyName,name);
+            assert.deepEqual(rows(result.items),mixed.slice().sort());
+        }
+        assert.ok(!('loginToken' in refreshed));
+        return opened.loginToken;
+    };
+    const originalLogin=await loginFor(target), anotherLogin=await loginFor(target);
+    const originalWriter=await bind(originalLogin,a), originalReader=await bind(anotherLogin,b);
+    const unaffectedLogin=(await launcher(separate.token,'login')).loginToken;
+    const unaffectedFolder=await bind(unaffectedLogin,b);
+    const proofId=randomUUID();
+    const before=await target.tool(commit,{...message,projectId:a,requestId:proofId});
+    assert.equal(before.outcome,'saved');
+    const identity=()=>data("SELECT id,key_id,project_id,name,access_mode,created_at,revoked_at FROM connectors "+
+        "WHERE key_id='"+keyId+"' ORDER BY id");
+    const grantsBefore=identity();
+    const countLogins=()=>data("SELECT count(*) FROM launcher_logins WHERE key_id='"+keyId+"'");
+    assert.equal(countLogins(),'2');
+    const unauthorized=await fetch(origin+'/connectors?handler=Rotate',{method:'POST',redirect:'manual',
+        body:new URLSearchParams({...form,__RequestVerificationToken:csrf})});
+    assert.ok([302,400,401,403].includes(unauthorized.status));
+    assert.equal((await post('Rotate',{...form,__RequestVerificationToken:''})).status,400);
+    assert.equal((await post('Rotate',{...form,keyVersion:0})).status,400);
+    assert.equal((await post('Rotate',{keyVersion:1})).status,400);
+    for (const unavailable of [randomUUID(),key.keyId]) {
+        const version=unavailable===key.keyId ? data("SELECT version FROM connector_keys WHERE id='"+unavailable+"'") : 1;
+        const rejected=await post('Rotate',{keyId:unavailable,keyVersion:version});
+        assert.ok([404,409].includes(rejected.status));
+        assert.ok(!/ncm_[a-f0-9]{64}/i.test(await rejected.text()));
+    }
+    assert.deepEqual(await projects(target),mixed.slice().sort());
+    assert.equal(countLogins(),'2');
+
+    phase='concurrent rotation and single-use response';
+    const attempts=await Promise.all([rotate(),rotate()]);
+    assert.deepEqual(attempts.map(r=>r.status).sort(),[200,409]);
+    const won=attempts.find(r=>r.status===200);
+    const lost=attempts.find(r=>r.status===409);
+    assert.match(won.headers.get('cache-control')||'',/no-store/);
+    const html=await won.text();
+    const replacement=html.match(/id="connector-token"[^>]*value="(ncm_[0-9A-F]{64})"/)?.[1];
+    assert.ok(replacement && replacement!==target.token && !html.includes(target.token));
+    assert.equal(new Set(html.match(/ncm_[a-f0-9]{64}/ig)).size,1);
+    assert.ok(!Array.from(won.headers.values()).some(value=>value.includes(replacement)));
+    const replay=await rotate();
+    assert.equal(replay.status,409);
+    for (const r of [lost,replay,await admin('/connectors')])
+        assert.ok(!/nc[ml]_[a-f0-9]{64}/i.test(await r.text()),'no credentials after successful rotation');
+    assert.equal((await target.update(1,both)).status,409);
+    assert.equal(data("SELECT version FROM connector_keys WHERE id='"+keyId+"'"),'2');
+    assert.equal(identity(),grantsBefore);
+    assert.equal(countLogins(),'0');
+    for (const old of [target,originalWriter,originalReader]) await blocked(old);
+    await launcher(target.token,'login',{},[401]);
+    for (const old of [originalLogin,anotherLogin]) {
+        await launcher(old,'projects',{},[401]);
+        await launcher(old,'bind',{projectId:a,bindingId:randomUUID()},[401]);
+    }
+    assert.deepEqual(await projects(separate),[[b,write]]);
+    assert.deepEqual(await projects(unaffectedFolder),[[b,write]]);
+    assert.deepEqual(rows((await launcher(unaffectedLogin,'projects')).items),[[b,write]]);
+    console.log('PASS rotation rejects unauthorized, revoked and stale attempts, one concurrent winner invalidates only its own credentials');
+
+    phase='rotated key history, permissions and audit';
+    const rotated=remote(origin,replacement);
+    assert.deepEqual(await projects(rotated),mixed.slice().sort());
+    await rotated.tool(snapshot,{},denied);
+    await rotated.tool(commit,{...message,projectId:b},/forbidden/);
+    assert.deepEqual(await rotated.tool(receipt,{projectId:a,requestId:proofId}),before);
+    const [oldVersion]=(await rotated.tool('get_knowledge_history',{projectId:a,itemId:before.itemId})).items;
+    assert.equal(oldVersion.commitId,before.commitId);
+    const successor=await loginFor({token:replacement});
+    await bind(successor,a);
+    await bind(successor,b);
+    assert.equal(data("SELECT count(*) FROM audit_log WHERE action='connector.rotated'"),'2');
+    assert.equal(data("SELECT count(DISTINCT c.project_id) FROM audit_log l JOIN connectors c "+
+        "ON c.id=l.object_id AND c.project_id=l.project_id WHERE l.action='connector.rotated' "+
+        "AND l.result='success' AND c.key_id='"+keyId+"'"),'2');
+    assert.equal(data("SELECT count(*) FROM audit_log a WHERE to_jsonb(a)::text ~ 'nc[ml]_[A-Fa-f0-9]{64}'"),'0');
+    console.log('PASS rotation preserves key and grant identity, project scopes, history, receipts and one sanitized audit event per project');
 }
 
 fixture(run).catch(err=>{

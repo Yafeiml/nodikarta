@@ -17,9 +17,11 @@ const {remote}=require('./core-connectors.cjs');
 const [override,...rest]=process.argv.splice(3);
 const cli=override??path.resolve(__dirname,'../launcher/cli.cjs');
 const secrets=new Set();
+const keyHint=key=>key.slice(0,8)+'••••'+key.slice(-4);
 let phase='fixture startup';
 function checkOutput(value) {
-    assert.ok(!/nc[ml]_[a-f0-9]{64}/i.test(value)&&![...secrets].some(s=>value.includes(s)),'Credential exposed');
+    assert.ok(!/nc[ml]_[a-f0-9]{64}/i.test(value)&&
+        ![...secrets].some(s=>value.includes(s)||value.includes(s.slice(8,-4))),'Credential exposed');
 }
 function deadline(promise,ms) {
     let timer;
@@ -134,12 +136,18 @@ async function run({origin,admin,submitForm,data}) {
         for (const g of [a,b]) {
             const result=command(empty,['login',origin,'--token-stdin'],0,g.token+'\n');
             assert.ok(result.includes(g.projectId)&&result.includes(permission(g.accessMode)));
-            assert.ok(result.includes(t('登录 ID','Login ID')));
+            assert.ok(result.includes(t('已添加密钥','API key added')));
+            assert.ok(result.includes(t('本机密钥 ID','Local key ID')));
+            assert.ok(result.includes(keyHint(g.token)));
         }
         command(empty,['bind'],1);
         command(empty,['status'],2);
         for (const [dir,g] of [[workspace,a],[other,b]]) {
-            command(dir,['bind',g.projectId]);
+            if (dir===other) {
+                command(workspace,['b',g.projectId,'--path',path.relative(workspace,other)]);
+                command(workspace,['b',a.projectId,'--path',other],1);
+                assert.ok(command(workspace,['status']).includes(a.projectId));
+            } else command(dir,['bind',g.projectId]);
             const status=command(dir,['status']);
             assert.ok(status.includes(g.projectId)&&status.includes(permission(g.accessMode)));
             assert.ok(status.includes(t('Core 已确认项目权限','Verified by Core')));
@@ -168,6 +176,18 @@ async function run({origin,admin,submitForm,data}) {
         assert.equal((await reader.call(history,{itemId:original.itemId})).items[0].body,'Beta only');
         assert.deepEqual((await reader.call(history,{itemId:saved.itemId})).items,[]);
         assert.deepEqual((await writer.call(history,{itemId:original.itemId})).items,[]);
+        if((await writer.tools()).includes('get_project_brief')) {
+            for (const [host,g,own,foreign] of [[writer,a,saved,original],[reader,b,original,saved]]) {
+                const brief=await host.call('get_project_brief');
+                assert.equal(brief.projectId,g.projectId);
+                assert.ok(JSON.stringify(brief).includes(own.itemId));
+                assert.ok(!JSON.stringify(brief).includes(foreign.itemId));
+            }
+            assert.ok((await writer.tools()).includes('list_feedback_groups'));
+            assert.ok(!(await reader.tools()).includes('list_feedback_groups'));
+            await reader.call('list_feedback_groups',{},true);
+            console.log('PASS per-folder project brief and feedback group isolation');
+        }
         await reader.call(save,change('Rejected'),true);
         await writer.call(save,{...change('Wrong project'),itemId:original.itemId,baseVersion:1},true);
         assert.equal((await reader.call(history,{itemId:original.itemId})).items.length,1);
@@ -214,9 +234,9 @@ async function run({origin,admin,submitForm,data}) {
         phase='multiple projects via one login';
         const stateText=()=>fs.readFileSync(path.join(home,'state.json'),'utf8');
         const readState=()=>JSON.parse(stateText());
-        const make=async(projects,accessModes)=>{
+        const make=async(projects,accessModes,name)=>{
             const requestId=randomUUID();
-            const result=await post('Create',{requestId,name:'QA '+requestId,projectIds:projects,accessModes});
+            const result=await post('Create',{requestId,name:name??'QA '+requestId,projectIds:projects,accessModes});
             assert.equal(result.status,200);
             const token=(await result.text()).match(/id="connector-token"[^>]*value="(ncm_[0-9A-F]{64})"/)?.[1];
             assert.ok(token);
@@ -227,10 +247,13 @@ async function run({origin,admin,submitForm,data}) {
             const res=await post('Update',{keyId:g.id,keyVersion,projectIds,accessModes});
             assert.equal(res.status,302);
         };
-        const shared=await make([a.projectId,b.projectId],['readWrite','readOnly']);
+        const keyName='主开发';
+        const shared=await make([a.projectId,b.projectId],['readWrite','readOnly'],keyName);
+        const keyLabel=keyName+' · '+shared.id.slice(0,8);
         const login=()=>command(empty,['l',origin,'--token-stdin'],0,shared.token+'\n');
         const first=login();
         assert.ok(first.includes(a.projectId)&&first.includes(b.projectId));
+        assert.ok(first.includes(keyHint(shared.token)));
         assert.equal(first,login());
         assert.equal(readState().bindings.length,0);
         assert.equal(readState().grants.length,1);
@@ -244,6 +267,45 @@ async function run({origin,admin,submitForm,data}) {
         assert.ok(firstBinding.secret&&secondBinding.secret&&firstBinding.secret!==secondBinding.secret);
         assert.ok(!stateText().includes(shared.token));
         if (process.platform==='win32') checkOutput(stateText());
+
+        phase='restore old local API key hint';
+        // Model a launcher login created before hints were stored. Adding the
+        // same key must enrich the record without replacing either binding.
+        const previousState=readState();
+        const priorKey=previousState.grants[0];
+        assert.equal(priorKey.keyHint,keyHint(shared.token));
+        assert.equal(priorKey.keyId,shared.id);
+        assert.equal(priorKey.keyName,keyName);
+        delete priorKey.keyHint;
+        delete priorKey.keyId;
+        delete priorKey.keyName;
+        fs.writeFileSync(path.join(home,'state.json'),JSON.stringify(previousState));
+        const missingId=stateText();
+        command(empty,['rotate',priorKey.id,'--token-stdin'],1,shared.token+'\n');
+        assert.ok(missingId===stateText(),'an unattended rotation cannot infer an unknown key identity');
+        const refreshedList=command(empty,['p']);
+        assert.ok(!refreshedList.includes(keyHint(shared.token)));
+        assert.ok(refreshedList.includes(keyLabel));
+        const refreshed=readState();
+        assert.equal(refreshed.grants[0].keyId,shared.id);
+        assert.equal(refreshed.grants[0].keyName,keyName);
+        assert.equal(refreshed.grants[0].id,priorKey.id);
+        assert.deepEqual(refreshed.bindings,previousState.bindings);
+        assert.ok(command(workspace,['s']).includes(keyLabel));
+        assert.equal(login(),first);
+        const enriched=readState();
+        assert.equal(enriched.grants.length,1);
+        assert.equal(enriched.grants[0].id,priorKey.id);
+        assert.equal(enriched.grants[0].keyHint,keyHint(shared.token));
+        assert.deepEqual(enriched.bindings,previousState.bindings);
+        assert.ok(!stateText().includes(shared.token));
+        if (process.platform==='win32') checkOutput(stateText());
+        assert.equal(data('SELECT count(*) FROM launcher_logins'),'1');
+        assert.equal(data('SELECT count(*) FROM launcher_bindings'),'2');
+        assert.ok(command(empty,['p']).includes(keyHint(shared.token)));
+        console.log('PASS refresh fills in the original Core key name and ID, re-adding restores the mask without rotating folders');
+
+        phase='verify mixed scopes after hint restoration';
         const hostA=await launch(workspace,null,'m'),hostB=await launch(other);
         for (const [client,grant] of [[hostA,a],[hostB,b]]) {
             const {items}=await client.call('list_projects');
@@ -267,12 +329,21 @@ async function run({origin,admin,submitForm,data}) {
         assert.equal(data('SELECT count(*) FROM launcher_logins'),'2');
         command(empty,['bind',a.projectId],1);
         command(empty,['bind',a.projectId,'--login',secondId]);
+        const viaLogin=readState().bindings;
+        command(empty,['b',a.projectId,'--key-id',secondId]);
+        assert.deepEqual(readState().bindings,viaLogin);
         assert.ok(command(empty,['status']).includes(permission('readOnly')));
         assert.ok(command(workspace,['status']).includes(permission('readWrite')));
         command(empty,['bind',a.projectId,'--login',sharedId],1);
+        command(empty,['bind',a.projectId,'--key-id',sharedId],1);
+        command(empty,['bind',a.projectId,'--login',secondId,'--key-id',sharedId,'--replace'],1);
+        assert.deepEqual(readState().bindings,viaLogin);
         const oldCredential=await launch(empty);
         assert.ok(!(await oldCredential.tools()).includes(save));
         command(empty,['b',a.projectId,'--login',sharedId,'--replace']);
+        const viaReplacement=readState().bindings;
+        command(empty,['bind',a.projectId,'--key-id',sharedId]);
+        assert.deepEqual(readState().bindings,viaReplacement);
         assert.deepEqual(await oldCredential.tools(),['nodicarta_status']);
         assert.ok(command(empty,['status']).includes(permission('readWrite')));
         assert.equal(data('SELECT count(*) FROM launcher_bindings'),'3');
@@ -283,7 +354,7 @@ async function run({origin,admin,submitForm,data}) {
         assert.ok(command(other,['s']).includes(b.projectId));
         assert.equal(data('SELECT count(*) FROM launcher_bindings'),'2');
         assert.equal(data('SELECT count(*) FROM launcher_logins'),'1');
-        console.log('PASS overlapping keys require a login ID, explicit replacement retires only one credential');
+        console.log('PASS --key-id and legacy --login select the same credential, replacement retires only one');
 
         phase='changed permissions and new project';
         const c=await project('Gamma');
@@ -306,6 +377,100 @@ async function run({origin,admin,submitForm,data}) {
         assert.equal(data('SELECT count(*) FROM launcher_bindings'),'0');
         assert.equal(data('SELECT count(*) FROM launcher_logins'),'0');
         console.log('PASS permission change, explicit rebind, newly authorized project, removal, unbind and logout');
+
+        phase='rotate one key with two folders';
+        const scopes=[a.projectId,b.projectId],modes=['readWrite','readOnly'];
+        const target=await make(scopes,modes,keyName);
+        // Neither a matching title nor identical project permissions establish identity.
+        const lookalike=await make(scopes,modes,keyName);
+        const independent=await make([a.projectId],['readOnly'],'Independent');
+        const label=keyName+' · '+target.id.slice(0,8);
+        const localIds=[];
+        for (const g of [target,independent]) {
+            command(empty,['l',origin,'--token-stdin'],0,g.token+'\n');
+            localIds.push(readState().grants.find(grant=>grant.keyId===g.id).id);
+        }
+        const [targetId,independentId]=localIds;
+        command(workspace,['b',a.projectId,'--key-id',targetId]);
+        command(other,['b',b.projectId,'--key-id',targetId]);
+        command(empty,['b',a.projectId,'--key-id',independentId]);
+        const oldWriter=await launch(workspace),oldReader=await launch(other),untouched=await launch(empty);
+        const note=await oldWriter.call(save,change('Rotation evidence'));
+        assert.equal(note.outcome,'saved');
+        assert.ok(!(await oldReader.tools()).includes(save));
+        assert.ok(!(await untouched.tools()).includes(save));
+        const rotateRemote=async keyVersion=>{
+            const response=await post('Rotate',{keyId:target.id,keyVersion});
+            assert.equal(response.status,200);
+            const token=(await response.text()).match(/id="connector-token"[^>]*value="(ncm_[0-9A-F]{64})"/)?.[1];
+            assert.ok(token && !secrets.has(token));
+            secrets.add(token);
+            return token;
+        };
+        const replaceLocally=(token,expected=0,cmd='rotate')=>
+            command(empty,[cmd,targetId,'--token-stdin'],expected,token+'\n');
+        const originalState=stateText();
+        const priorRotation=readState();
+        const counts=()=>data('SELECT (SELECT count(*) FROM launcher_logins),(SELECT count(*) FROM launcher_bindings)');
+        assert.equal(counts(),'2|3');
+        replaceLocally(lookalike.token,1);
+        assert.ok(originalState===stateText());
+        assert.equal(counts(),'2|3');
+        assert.ok((await oldWriter.tools()).includes(save));
+        const successor=await rotateRemote(1);
+        assert.equal(counts(),'1|1');
+        assert.deepEqual(await oldWriter.tools(),['nodicarta_status']);
+        assert.deepEqual(await oldReader.tools(),['nodicarta_status']);
+        assert.ok((await untouched.tools()).includes(history));
+        replaceLocally(lookalike.token,1,'r');
+        replaceLocally(target.token,1);
+        assert.ok(originalState===stateText());
+        assert.equal(counts(),'1|1');
+        replaceLocally(successor);
+        const rotated=readState();
+        assert.equal(rotated.grants.length,2);
+        assert.equal(rotated.bindings.length,3);
+        assert.equal(counts(),'2|3');
+        const nextKey=rotated.grants.find(g=>g.id===targetId);
+        assert.equal(nextKey.keyName,keyName);
+        assert.equal(nextKey.keyId,target.id);
+        assert.equal(nextKey.keyHint,keyHint(successor));
+        assert.ok(!stateText().includes(successor));
+        assert.deepEqual(rotated.grants.find(g=>g.id===independentId),priorRotation.grants.find(g=>g.id===independentId));
+        for(const old of priorRotation.bindings) {
+            const fresh=rotated.bindings.find(b=>b.root===old.root);
+            if(old.grant===independentId) { assert.deepEqual(fresh,old); continue; }
+            assert.equal(fresh.grant,targetId);
+            assert.equal(fresh.projectId,old.projectId);
+            assert.equal(fresh.accessMode,old.accessMode);
+            assert.notEqual(fresh.bindingId,old.bindingId);
+            assert.ok(fresh.secret!==old.secret);
+            const verified=command(fresh.root,['s']);
+            assert.ok(verified.includes(label)&&verified.includes(keyHint(successor)));
+        }
+        assert.ok(command(empty,['p']).includes(label));
+        const afterWriter=await launch(workspace),afterReader=await launch(other);
+        assert.equal((await afterWriter.call(history,{itemId:note.itemId})).items[0].commitId,note.commitId);
+        assert.ok(!(await afterReader.tools()).includes(save));
+        assert.equal((await afterReader.call('list_projects')).items[0].projectId,b.projectId);
+        assert.equal((await untouched.call('list_projects')).items[0].projectId,a.projectId);
+        assert.deepEqual(await oldWriter.tools(),['nodicarta_status']);
+        console.log('PASS same-name and same-grant impostor rejected, atomic two-folder key replacement preserves independent access and history');
+
+        phase='deny key replacement after a permission change';
+        await update(target,2,scopes,['readWrite','readWrite']);
+        const widened=await rotateRemote(3);
+        const beforeWidening=stateText();
+        replaceLocally(widened,1,'r');
+        assert.ok(beforeWidening===stateText());
+        assert.equal(counts(),'1|1','an aborted replacement must leave no new login or folder credentials');
+        command(workspace,['s'],1);
+        command(other,['s'],1);
+        assert.ok(command(empty,['s']).includes(permission('readOnly')));
+        command(empty,['o',targetId]);
+        command(empty,['o',independentId]);
+        assert.equal(counts(),'0|0');
+        console.log('PASS changed permissions block automatic rebinding with no partially issued credentials');
 
         phase='migration of existing single-project login';
         // Seed the isolated fixture with v1 records, using the same protection as 2.1.2.

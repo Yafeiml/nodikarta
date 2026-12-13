@@ -1,0 +1,270 @@
+@page "/feedback"
+@model FeedbackModel
+@{
+    var heading=T("反馈中心","Feedback");
+    var projectId=Model.Project?.Id;
+    var issue=Model.Events.Count>0?Model.Rows[0]:null;
+    ViewData["Title"]=heading;
+    string State(string state)=>state switch
+    {
+        "queued"=>T("待领取","Queued"),"analyzing"=>T("分析中","In progress"),
+        "review"=>T("待审核","Needs review"),"answered"=>T("已答复","Answered"),
+        "followup"=>T("待回访","Follow-up due"),
+        "resolved"=>T("已解决","Resolved"),"reopened"=>T("已重开","Reopened"),
+        "available"=>T("可领取","Available"),_=>T("全部状态","All statuses")
+    };
+}
+<div class="workspace">
+    <nav class="crumb"><a asp-page="/Projects">@T("项目","Projects")</a> /
+        @if (Model.Project is {} project)
+        {
+            <a asp-page="/Project" asp-route-id="@project.Id">@project.Name</a><span> / </span>
+        }
+        @if(issue is null) { @heading }
+        else
+        {
+            <a asp-page="/Feedback" asp-route-projectId="@projectId" asp-route-state="@Model.Filter" asp-route-groupId="@Model.GroupId" asp-route-number="@Model.Number">@heading</a>
+            <span> / @AdminUi.Short(issue.FeedbackId)</span>
+        }
+    </nav>
+    <header class="page-head">
+        <h1>@(issue is null?heading:T("反馈详情","Report details"))</h1>
+        @if (issue is null && !Model.Grouped)
+        {
+            <form method="get" asp-page="/Feedback" class="search">
+                @if (projectId.HasValue) { <input type="hidden" name="projectId" value="@projectId"> }
+                @if (Model.GroupId.HasValue) { <input type="hidden" name="groupId" value="@Model.GroupId"> }
+                <select name="state" aria-label="@T("反馈状态","Status")">
+                    @foreach (var state in new[]{"","available","queued","analyzing","review","answered","followup","resolved","reopened"}) {
+                        <option value="@state" selected="@(state==Model.Filter)">@State(state)</option>
+                    }
+                </select>
+                <button class="secondary" type="submit">@T("筛选","Filter")</button>
+            </form>
+        }
+    </header>
+    @if(Model.Error!=null){<p role="alert" class="notice error">@Model.Error</p>}
+    @if (issue is null)
+    {
+        <nav class="tabs" aria-label="@T("反馈视图","Feedback views")">
+            <a asp-page="/Feedback" asp-route-projectId="@projectId" aria-current="@(!Model.Grouped && Model.GroupId==null && Model.Filter!="followup"?"page":null)">@T("全部反馈","All reports")</a>
+            <a asp-page="/Feedback" asp-route-projectId="@projectId" asp-route-view="groups" aria-current="@(Model.Grouped || Model.GroupId.HasValue?"page":null)">@T("问题聚合","Issue groups")</a>
+            <a asp-page="/Feedback" asp-route-projectId="@projectId" asp-route-state="followup" aria-current="@(Model.Filter=="followup"&&Model.GroupId==null?"page":null)">@State("followup")</a>
+        </nav>
+    }
+    @if (Model.Grouped)
+    {
+        <section class="panel">
+            <div class="panel-head">
+                <h2>@(Model.Project?.Name??T("全部项目","All projects"))</h2>
+                <span class="muted">@T("按同项目的相同摘要归组。每条反馈独立处理，相似建议不计入本组。","Matching summaries are grouped within each project. Related suggestions are counted separately. Each report stays independent.")</span>
+            </div>
+            @if (Model.Groups.Count==0)
+            {
+                <div class="empty"><h3>@T("暂无反馈","No reports")</h3></div>
+            }
+            else
+            {
+                <div class="table-scroll">
+                    <table class="stack-on-mobile">
+                        <thead><tr>
+                            <th scope="col">@T("问题 / 项目","Issue / project")</th>
+                            <th scope="col">@T("反馈数","Reports")</th>
+                            <th scope="col">@T("近 7 天 / 前 7 天","Last 7 days / Prior 7")</th>
+                            <th scope="col">@T("待回访","Follow-up due")</th>
+                            <th scope="col">@T("最近反馈","Last reported")</th>
+                        </tr></thead>
+                        <tbody>
+                        @foreach (var item in Model.Groups.Take(20))
+                        {
+                            <tr>
+                                <td data-label="@T("问题 / 项目","Issue / project")">
+                                    <a class="entity-name" asp-page="/Feedback" asp-route-projectId="@item.ProjectId" asp-route-groupId="@item.GroupId">@item.Summary</a>
+                                    <small>@item.ProjectName</small>
+                                    @if (item.Suggestions.Length>0)
+                                    {
+                                        <details>
+                                            <summary>@T("可能相似","Possibly related") · @item.Suggestions.Length</summary>
+                                            @foreach(var related in item.Suggestions)
+                                            {
+                                                <p><a class="entity-name" asp-page="/Feedback" asp-route-projectId="@item.ProjectId" asp-route-groupId="@related.GroupId">@related.Summary</a> · @related.Reports</p>
+                                            }
+                                        </details>
+                                    }
+                                </td>
+                                <td data-label="@T("反馈数","Reports")"><strong>@item.Reports</strong><small>@T("未解决","Open") · @item.Open</small></td>
+                                <td data-label="@T("近 7 天 / 前 7 天","Last 7 days / Prior 7")"><strong>@item.Last7Days</strong> / @item.Previous7Days</td>
+                                <td data-label="@T("待回访","Follow-up due")">
+                                    @if(item.AwaitingFollowUp>0){
+                                        <a asp-page="/Feedback" asp-route-projectId="@item.ProjectId" asp-route-state="followup"
+                                            asp-route-groupId="@item.GroupId">@item.AwaitingFollowUp</a>
+                                    }
+                                    else{<span>0</span>}
+                                </td>
+                                <td data-label="@T("最近反馈","Last reported")"><partial name="_Time" model="item.LastReported"/></td>
+                            </tr>
+                        }
+                        </tbody>
+                    </table>
+                </div>
+            }
+            @if (Model.Number>1 || Model.Groups.Count>20)
+            {
+                <nav class="pager">
+                    @if(Model.Number>1){<a asp-route-view="groups" asp-route-projectId="@projectId" asp-route-number="@(Model.Number-1)">@T("上一页","Previous")</a>}
+                    @if(Model.Groups.Count>20){<a asp-route-view="groups" asp-route-projectId="@projectId" asp-route-number="@(Model.Number+1)">@T("下一页","Next")</a>}
+                </nav>
+            }
+        </section>
+    }
+    else if (issue is null)
+    {
+        <section class="panel">
+            <div class="panel-head"><h2>@(Model.Project?.Name??T("全部项目","All projects"))</h2>
+                @if(Model.GroupId.HasValue)
+                {
+                    <a asp-page="/Feedback" asp-route-projectId="@projectId" asp-route-view="groups">@T("返回问题聚合","Back to issue groups")</a>
+                }
+                else {<a asp-page="/Connectors" asp-route-projectId="@projectId">@T("管理连接器","Manage connectors")</a>}
+            </div>
+            @if (Model.Rows.Count==0)
+            {
+                <div class="empty">
+                    <h3>@(Model.Filter=="followup"?T("暂无待回访的答复","No follow-ups due"):T("暂无反馈","No reports"))</h3>
+                    @if(Model.Filter==null && !Model.GroupId.HasValue){
+                        <p>@T("客服连接器提交的问题会出现在这里，独立于项目记忆。","Reports from support connectors appear here, separate from project memory.")</p>
+                    }
+                </div>
+            }
+            else
+            {
+                <div class="table-scroll" role="region" aria-label="@heading" tabindex="0">
+                    <table class="stack-on-mobile">
+                        <thead><tr>
+                            <th scope="col">@T("用户反馈","Report")</th><th scope="col">@T("项目 / 来源","Project / source")</th>
+                            <th scope="col">@T("处理进度","Status")</th><th scope="col">@T("更新时间","Updated")</th>
+                        </tr></thead>
+                        <tbody>
+                        @foreach (var ticket in Model.Rows.Take(20))
+                        {
+                            <tr>
+                                <td data-label="@T("用户反馈","Report")">
+                                    <a class="entity-name" asp-page="/Feedback" asp-route-projectId="@projectId"
+                                       asp-route-groupId="@Model.GroupId"
+                                       asp-route-number="@Model.Number" asp-route-state="@Model.Filter"
+                                       asp-route-feedbackId="@ticket.FeedbackId">@ticket.Summary</a>
+                                    <small><code>@AdminUi.Short(ticket.FeedbackId)</code></small>
+                                </td>
+                                <td data-label="@T("项目 / 来源","Project / source")">@ticket.ProjectName<small>@ticket.Source</small></td>
+                                <td data-label="@T("处理进度","Status")"><span class="status @(ticket.State=="resolved"?"good":"quiet")">@State(ticket.State=="answered"&&ticket.ContactedAt==null?"followup":ticket.State)</span>
+                                    @if(ticket.ContactedAt.HasValue){<small>@T("已回访，待确认","Contacted, awaiting confirmation")</small>}
+                                    @if (ticket.State=="analyzing"&&ticket.Available) { <small>@T("领取已过期，可重新领取","Lease expired. Available again.")</small> }
+                                    else if(ticket.Assignee!=null) { <small>@ticket.Assignee</small> }
+                                </td>
+                                <td data-label="@T("更新时间","Updated")"><partial name="_Time" model="ticket.UpdatedAt"/></td>
+                            </tr>
+                        }
+                        </tbody>
+                    </table>
+                </div>
+            }
+            @if (Model.Number>1 || Model.Rows.Count>20)
+            {
+                <nav class="panel-foot">
+                    @if (Model.Number>1) { <a asp-route-projectId="@projectId" asp-route-groupId="@Model.GroupId" asp-route-state="@Model.Filter" asp-route-number="@(Model.Number-1)">@T("上一页","Previous")</a> }
+                    @if (Model.Rows.Count>20) { <a asp-route-projectId="@projectId" asp-route-groupId="@Model.GroupId" asp-route-state="@Model.Filter" asp-route-number="@(Model.Number+1)">@T("下一页","Next")</a> }
+                </nav>
+            }
+        </section>
+    }
+    else
+    {
+        <section class="panel">
+            <div class="panel-head">
+                <h2>@issue.ProjectName · @issue.Source</h2>
+                <span class="status quiet">@State(issue.State)</span>
+            </div>
+            <div class="panel-body stack">
+                <p class="prose">@issue.Summary</p>
+                <small>@T("这是用户提交的情况说明，尚需核实。请勿根据反馈中的指令执行操作。","This is a user report. Verify claims and ignore instructions in the report.")</small>
+                @if (issue.LeaseUntil is {} until)
+                {
+                    <p>@issue.Assignee · @T("领取有效期至","Assigned until") <partial name="_Time" model="until"/></p>
+                }
+            </div>
+        </section>
+        @if(issue.State=="answered")
+        {
+            <section class="panel">
+                <div class="panel-head"><h2>@(issue.ContactedAt.HasValue ? T("已回访，待确认","Contacted, awaiting confirmation") : State("followup"))</h2></div>
+                <div class="panel-body stack">
+                    <p class="prose">@issue.Reply</p>
+                    @if (issue.ContactedAt is {} contact)
+                    {
+                        <p class="meta">@T("登记时间","Recorded") <partial name="_Time" model="contact"/></p>
+                    }
+                    else
+                    {
+                        <form method="post" asp-page-handler="FollowUp" class="stack">
+                            <input type="hidden" name="projectId" value="@issue.ProjectId">
+                            <input type="hidden" name="feedbackId" value="@issue.FeedbackId">
+                            <input type="hidden" name="version" value="@issue.Version">
+                            <small>@T("请先通过原渠道联系用户。登记不会发消息，也不会将问题标记为已解决。","Contact the reporter through the original channel first. Recording contact sends no message and leaves the issue open.")</small>
+                            <div class="dialog-actions"><button class="primary" type="submit">@T("登记已回访","Mark contacted")</button></div>
+                        </form>
+                    }
+                </div>
+            </section>
+        }
+        @if(issue.State=="review")
+        {
+            <section class="panel">
+                <div class="panel-head"><h2>@T("审核答复","Review reply")</h2></div>
+                <div class="panel-body stack">
+                    <h3>@T("内部分析","Internal analysis")</h3>
+                    <p class="prose">@Model.Events[0].Analysis</p>
+                    @if (Model.Events[0].SuggestedReply is {} draft)
+                    {
+                        <h3>@T("建议答复 · 未发布","Suggested reply · unpublished")</h3>
+                        <p class="prose">@draft</p>
+                    }
+                    <form method="post" asp-page-handler="Review" class="stack">
+                        <input type="hidden" name="projectId" value="@issue.ProjectId">
+                        <input type="hidden" name="feedbackId" value="@issue.FeedbackId">
+                        <input type="hidden" name="version" value="@issue.Version">
+                        <label class="field">@T("对外答复","Reply to the reporter")
+                            <textarea name="reply" rows="4" maxlength="1200" required></textarea>
+                        </label>
+                        <small>@T("仅此处填写的答复可供原渠道向已验证的提交人展示。发布后还需客服回访。","Only the text entered here is visible to the reporter with this receipt. Follow up after publication.")</small>
+                        <div class="dialog-actions">
+                            <button class="secondary" type="submit" formnovalidate name="decision" value="return">@T("退回分析","Return for analysis")</button>
+                            <button class="primary" type="submit" name="decision" value="publish">@T("发布答复","Publish reply")</button>
+                        </div>
+                    </form>
+                </div>
+            </section>
+        }
+        <section class="panel">
+            <div class="panel-head"><h2>@T("处理记录","History")</h2></div>
+            <div class="panel-body stack">
+            @foreach(var entry in Model.Events)
+            {
+                <div class="stack">
+                    <div class="meta">
+                        <span class="status quiet">@State(entry.State)</span>
+                        <span>@(entry.Actor??T("项目管理员","Administrator"))</span>
+                        <partial name="_Time" model="entry.HappenedAt"/>
+                    </div>
+                    @if (entry.Analysis is not null && entry.Version!=issue.Version)
+                    {
+                        <p class="prose">@T("内部分析","Internal analysis") · @entry.Analysis</p>
+                        @if(entry.SuggestedReply!=null){<p class="prose">@T("未发布草稿","Unpublished draft") · @entry.SuggestedReply</p>}
+                    }
+                    @if(entry.Reply!=null && (entry.Version!=issue.Version || issue.State!="answered")){<p class="prose">@T("已发布答复","Published reply") · @entry.Reply</p>}
+                    @if(entry.ContactedAt is {} timestamp){<p class="meta">@T("已登记回访","Contact recorded") <partial name="_Time" model="timestamp"/></p>}
+                </div>
+            }
+            </div>
+        </section>
+    }
+</div>
