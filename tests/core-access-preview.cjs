@@ -70,6 +70,7 @@ async function run({origin,admin,submitForm,data}){
             assert.ok(!html.includes('data-preview-tool>confirm_feedback_result'));
         }
         const internal=identity===writer||identity===reader;
+        assert.equal(html.includes('data-preview-tool>list_publications</code>'),internal);
         assert.equal(html.includes(privateText),internal);
         assert.equal(html.includes(source),internal);
         assert.ok(html.includes('data-count="knowledge">1<'));

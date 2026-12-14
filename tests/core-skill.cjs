@@ -30,6 +30,25 @@ function checkSyncGuidance(files) {
         for (const name of ['propose_publication','propose_api_change']) assert.ok(text.includes(name));
     }
     assert.match(policy,/审批策略.*自动生效.*草稿.*`state`.*`draft`/);
+
+    for (const text of [skill,sync]) assert.doesNotMatch(text,/无需等待用户提醒|立即|主动|自动判断/);
+    const publication = skill.split('**公开资料**')[1].split('**接口文档**')[0];
+    const baseline = sync.split('## 公开资料治理与基线清单')[1];
+    for (const text of [publication,baseline]) {
+        for (const term of ['list_publications(history=true)','待审草稿','approvalPolicy','needsRefresh=true','一问一主题'])
+            assert.ok(text.includes(term),'Missing publication guidance: '+term);
+    }
+    assert.match(publication,/references\/sync\.md.*基线清单.*修订.*刷新/);
+    assert.match(publication,/不同标题.*同名标题.*替换旧稿/);
+    assert.match(baseline,/仅授权拟稿.*auto.*本地草稿.*不提交/);
+    assert.match(baseline,/修订.*发版.*itemId.*needsRefresh=true.*授权.*原标题.*commitId.*propose_publication.*visibleToPublic=true/);
+    assert.match(baseline,/初始化.*盘点.*内部证据.*指出缺口.*不编造/);
+    for (const topic of [
+        /产品定位.*中英文名称.*简称.*别名/, /支持.*暂不支持.*规划中.*平台/,
+        /最新版本号.*查看方式.*分发渠道.*更新差异/, /正版获取途径.*登录.*未登录.*功能/,
+        /高频功能.*默认行为.*配额.*冷却/, /报错.*风控弹窗.*自助.*人工.*不含内部风控细节.*代码.*接口路径/
+    ]) assert.match(baseline,topic);
+    assert.match(baseline,/标题.*自然提问.*正文.*核心名词.*中英文同义词/);
 }
 
 function readSkillZip(bytes) {
@@ -291,7 +310,8 @@ async function check({ origin, admin, data, restartBinary }) {
             });
             for (const text of [full,instructions]) {
                 for (const term of ['list_projects','compressed conversation summaries','external coding worker',
-                    'propose_publication','propose_api_change','manual review','automatic approval','returned state'])
+                    'propose_publication','propose_api_change','manual review','automatic approval','returned state',
+                    'list_publications','history=true','approvalPolicy','needsRefresh'])
                     assert.ok(text.includes(term),term);
             }
         }

@@ -112,6 +112,41 @@ public sealed partial class CoreStore
         return new { id, state, requestId };
     }
 
+    internal async Task<object> PublicationDefinitionsAsync(ProjectAccess scope,string query,bool history,int offset)
+    {
+        if(query is null || query.Length>200 || offset is <0 or >100000) throw InvalidInput();
+        await using var conn=await db.OpenConnectionAsync();
+        await using var tx=await conn.BeginTransactionAsync();
+        await RequireConnectorAsync(conn,tx,scope,false);
+        await using var policy=Query(conn,tx,"SELECT publication_approval FROM projecthub.projects WHERE id=$1",scope.ProjectId);
+        var approvalPolicy=await policy.ExecuteScalarAsync() as string ?? throw UnknownResource();
+        await using var cmd=Query(conn,tx,$"""
+            SELECT d.id,d.item_id,d.source_version,k.commit_id,k.title,d.title,d.body,d.state,
+                ({CurrentSource}),({ApprovablePublication}),d.created_at,d.published_at
+            FROM projecthub.publication_drafts d
+            JOIN projecthub.knowledge_versions k ON (k.project_id,k.item_id,k.version)=(d.project_id,d.item_id,d.source_version)
+            WHERE d.project_id=$1 AND ($2 OR (d.state='live' AND {CurrentSource}))
+              AND ($3='' OR strpos(lower(d.title || ' ' || d.body || ' ' || k.title),lower($3))>0)
+            ORDER BY (d.state='live' AND ({CurrentSource})) DESC, (d.state='live' AND NOT ({CurrentSource})) DESC,
+                (d.state='draft') DESC,d.created_at DESC,d.id LIMIT 51 OFFSET $4
+            """,scope.ProjectId,history,query.Trim(),offset);
+        List<object> rows=[];
+        await using var r=await cmd.ExecuteReaderAsync();
+        while(await r.ReadAsync())
+        {
+            var state=r.GetString(7);
+            var sourceCurrent=r.GetBoolean(8);
+            rows.Add(new {
+                id=r.GetGuid(0),itemId=r.GetGuid(1),sourceVersion=r.GetInt64(2),sourceCommitId=r.GetGuid(3),
+                sourceTitle=r.GetString(4),title=r.GetString(5),body=r.GetString(6),state,sourceCurrent,
+                visibleToPublic=state=="live" && sourceCurrent,needsRefresh=state=="live" && !sourceCurrent,
+                approvable=r.GetBoolean(9),createdAt=r.GetDateTime(10),publishedAt=r.IsDBNull(11)?(DateTime?)null:r.GetDateTime(11)
+            });
+        }
+        CaptureMatches(Math.Min(rows.Count,50));
+        return new {approvalPolicy,items=rows.Take(50),nextOffset=rows.Count>50?(int?)(offset+50):null};
+    }
+
     internal async Task<object> ReadPublishedAsync(ProjectAccess scope,string? query,bool snapshot)
     {
         if(scope.Connector.Audience is not ("published" or "support") || query?.Length>1500) throw InvalidInput();

@@ -90,6 +90,7 @@ public static class AdminUi
         "feedback.analysis" => WebText.T("提交分析","Submit analysis"),
         "feedback.publish" => WebText.T("发布答复","Publish response"),
         "feedback.return" => WebText.T("退回反馈","Return feedback"),
+        "publication.read" => WebText.T("查询公开资料","Read public content"),
         "publication.propose" => WebText.T("拟写共享稿","Draft shared text"),
         "publication.publish" => WebText.T("发布共享资料","Publish shared text"),
         "publication.withdraw" => WebText.T("撤回共享资料","Withdraw shared text"),

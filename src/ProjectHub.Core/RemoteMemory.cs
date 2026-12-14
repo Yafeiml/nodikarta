@@ -101,6 +101,7 @@ internal static class RemoteMemory
                     "get_feedback_detail" => "feedback.detail",
                     "claim_feedback" => "feedback.claim",
                     "submit_feedback_analysis" => "feedback.analysis",
+                    "list_publications" => "publication.read",
                     "propose_publication" => "publication.propose",
                     "list_project_apis" or "get_api_definition" => "api.read",
                     "propose_api_change" => "api.propose",

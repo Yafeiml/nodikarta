@@ -1,9 +1,18 @@
 using System.ComponentModel;
+using System.Text.Json;
 using ModelContextProtocol.Server;
 namespace ProjectHub.Core;
 
 internal sealed class WorkspaceTools
 {
+    [McpServerTool(Name="list_publications",ReadOnly=true),
+     Description("Browse public content and approvalPolicy. By default only externally visible live entries with current sources are listed. Set history=true to include pending drafts, live entries hidden by source changes (needsRefresh), withdrawn and rejected entries. Filter by title, body or source title with query. Continue at nextOffset.")]
+    public static async Task<JsonElement> ListPublications(CoreStore store,ProjectAccess scope,string query="",bool history=false,int offset=0)
+    {
+        // The MCP defaults omit nulls. Keep publishedAt and nextOffset explicit for this tool.
+        return JsonSerializer.SerializeToElement(await store.PublicationDefinitionsAsync(scope,query,history,offset));
+    }
+
     [McpServerTool(Name="propose_publication",Destructive=false,Idempotent=true),
      Description("Suggest customer-safe text from a confirmed current internal knowledge commit. Omit implementation, secrets, private data, links and source references. Project policy determines the returned state: draft for owner review or live immediately for external agents if eligible. Reuse requestId on retry.")]
     public static Task<object> Draft(CoreStore store,ProjectAccess scope,Guid requestId,Guid commitId,string title,string body) =>

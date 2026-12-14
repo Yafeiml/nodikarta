@@ -36,6 +36,12 @@ async function run({origin,admin,submitForm,data}){
     assert.deepEqual(await list(external),[...common,'submit_feedback'].sort());
     assert.ok((await list(reader)).includes('list_project_apis'));
     assert.ok(!(await list(reader)).includes('list_feedback'));
+    for(const client of [reader,writer]){
+        const descriptor=(await client.rpc('tools/list',{})).tools.find(t=>t.name==='list_publications');
+        assert.equal(descriptor?.annotations?.readOnlyHint,true);
+    }
+    for(const client of [published,external])
+        await client.tool('list_publications',{history:true},/forbidden/);
     assert.equal((await post('/connectors?handler=Update',{keyId,keyVersion:2,projectIds:id,accessModes:'readWrite'})).status,409);
     for(const name of ['get_memory_overview','get_knowledge_history','list_assets','get_asset','get_asset_decisions','download_asset',
         'verify_knowledge_quotes','get_memory_receipt','submit_knowledge_commit','queue_memory_review','check_project_memory','list_project_apis',
@@ -54,6 +60,21 @@ async function run({origin,admin,submitForm,data}){
     assert.equal(draft.state,'draft');
     assert.deepEqual(await writer.tool('propose_publication',proposal),draft);
     assert.deepEqual(await read(published),[]);
+    const publications=(client,args={})=>client.tool('list_publications',args);
+    assert.deepEqual((await publications(reader)).items,[]);
+    const pending=await publications(writer,{history:true});
+    assert.equal(pending.approvalPolicy,'manual');
+    assert.equal(pending.items.length,1);
+    const {createdAt,publishedAt,...entry}=pending.items[0];
+    assert.ok(Number.isFinite(Date.parse(createdAt)));
+    assert.equal(publishedAt,null);
+    assert.deepEqual(entry,{
+        id:draft.id,itemId:commit.itemId,sourceVersion:1,sourceCommitId:commit.commitId,sourceTitle:msg.title,
+        title:proposal.title,body:proposal.body,state:'draft',sourceCurrent:true,visibleToPublic:false,
+        needsRefresh:false,approvable:true
+    });
+    assert.deepEqual((await publications(other,{history:true,query:'Shipping'})).items,[]);
+    await other.tool('list_publications',{projectId:id,history:true},/forbidden/);
     const review=(draft,decision,projectId=id)=>post('/publications?handler=Review',{projectId,id:draft.id,decision});
     assert.equal((await review(draft,'publish',foreign)).status,409);
     assert.equal((await post('/publications?handler=Review',{id:draft.id,projectId:id,decision:'publish'},'')).status,400);
@@ -72,8 +93,22 @@ async function run({origin,admin,submitForm,data}){
     const second=await writer.tool('propose_publication',{...proposal,requestId:randomUUID()});
     assert.equal((await review(second,'publish')).status,302);
     assert.equal((await read(external)).length,1);
+    const livePage=await publications(reader);
+    assert.equal(livePage.approvalPolicy,'manual');
+    assert.deepEqual(livePage.items.map(x=>[x.id,x.state,x.sourceCurrent,x.visibleToPublic,x.needsRefresh,x.approvable]),
+        [[second.id,'live',true,true,false,false]]);
+    assert.ok(Number.isFinite(Date.parse(livePage.items[0].publishedAt)));
+    for(const query of ['  shIPPing  ','TAKES 3','sECRETrEF'])
+        assert.deepEqual((await publications(reader,{query,history:false})).items,livePage.items);
+    assert.deepEqual((await publications(reader,{query:'Restricted source'})).items,[]);
     const current=await writer.tool('submit_knowledge_commit',{...msg,body:'New internal instructions',itemId:commit.itemId,baseVersion:1,requestId:randomUUID()});
     assert.deepEqual(await read(external),[]);
+    assert.deepEqual((await publications(reader)).items,[]);
+    const hidden=await publications(reader,{history:true});
+    assert.deepEqual(hidden.items.map(x=>[x.id,x.state,x.sourceCurrent,x.visibleToPublic,x.needsRefresh,x.approvable]),[
+        [second.id,'live',false,false,true,false],[draft.id,'withdrawn',false,false,false,false]
+    ]);
+    assert.equal(hidden.items[0].sourceCommitId,commit.commitId);
     console.log('PASS owner approval, replay, withdrawal, superseded source, no internal evidence, no cross-project read');
     phase='contracts';
     const input={requestId:randomUUID(),method:'GET',route:'/api/orders/{id}',purpose:'Order status',release:'3.0.0',parameters:'id:uuid',returns:'amount:number,state:string'};
@@ -164,6 +199,8 @@ async function run({origin,admin,submitForm,data}){
     assert.equal((await policy('publications','auto')).status,302);
     assert.equal(policyState(id),'manual|auto');
     assert.equal(policyState(foreign),'manual|manual');
+    assert.equal((await publications(reader)).approvalPolicy,'auto');
+    assert.equal((await publications(other)).approvalPolicy,'manual');
     await other.tool('propose_publication',projectText,/not_found/);
     const live=await writer.tool('propose_publication',projectText);
     assert.equal(live.state,'live');
@@ -194,6 +231,11 @@ async function run({origin,admin,submitForm,data}){
     const foreignText=await publish(await newRecord(other),'North region only.',other);
     const oldText=await publish(current,'Earlier proposal.'),newestText=await publish(current,'Latest proposal.');
     const remainingText=await publish(await newRecord(writer),'Another item.');
+    const history=await publications(reader,{history:true});
+    assert.equal(history.approvalPolicy,'manual');
+    assert.deepEqual(history.items.filter(x=>x.approvable).map(x=>x.id).sort(),[newestText.id,remainingText.id].sort());
+    assert.deepEqual(history.items.filter(x=>x.state==='draft').map(x=>x.id).sort(),
+        [stale.id,oldText.id,newestText.id,remainingText.id].sort());
     const approvalPage=async (tab,projectId,language='en')=>{
         const response=await admin('/'+tab+(projectId?'?projectId='+projectId:''),{headers:{'Accept-Language':language}});
         assert.equal(response.status,200);
@@ -299,6 +341,9 @@ async function run({origin,admin,submitForm,data}){
         [dates,options,android,replacement].map(row=>row.id).sort());
     assert.equal((await review(oldText,'publish')).status,409);
     assert.equal((await review(oldText,'reject')).status,302);
+    const rejected=await publications(reader,{history:true,query:'earlier proposal'});
+    assert.deepEqual(rejected.items.map(x=>[x.id,x.state,x.approvable,x.visibleToPublic,x.needsRefresh]),
+        [[oldText.id,'rejected',false,false,false]]);
     console.log('PASS same-source manual approvals, eligible counts, normalized batch replacement and independent sources');
 
     phase='automatic sibling FAQs';
@@ -357,5 +402,32 @@ async function run({origin,admin,submitForm,data}){
     for(const client of [published,external])
         assert.deepEqual((await client.tool('search_project_knowledge',{query:'安卓 iOS delivery'})).items,[]);
     console.log('PASS revision 3 hides every revision 2 FAQ while preserving the unrelated source');
+
+    phase='publication history ordering and pagination';
+    const ids=[];
+    for(let i=0;i<51;i++){
+        const row=await writer.tool('propose_publication',{requestId:randomUUID(),commitId:revised.commitId,
+            title:'Paging FAQ '+i,body:'Test answer.'});
+        ids.push(row.id);
+    }
+    const ordered=await publications(reader,{history:true});
+    assert.equal(ordered.items[0].id,remainingText.id);
+    assert.deepEqual(ordered.items.slice(1,7).filter(x=>x.needsRefresh).map(x=>x.id).sort(),
+        [dates,options,android,replacement,updated,revisedPickup].map(x=>x.id).sort());
+    assert.ok(ordered.items.slice(7).every(x=>x.state==='draft'));
+    const filter={history:true,query:'Paging FAQ'};
+    const firstPage=await publications(reader,filter);
+    assert.equal(firstPage.items.length,50);
+    assert.equal(firstPage.nextOffset,50);
+    const lastPage=await publications(reader,{...filter,offset:firstPage.nextOffset});
+    assert.equal(lastPage.items.length,1);
+    assert.equal(lastPage.nextOffset,null);
+    assert.deepEqual([...firstPage.items,...lastPage.items].map(x=>x.id),ids.reverse());
+    assert.deepEqual((await publications(reader,{query:'x'.repeat(200),offset:100000})).items,[]);
+    for(const bad of [{query:null},{query:'x'.repeat(201)},{offset:-1},{offset:100001}])
+        await reader.tool('list_publications',bad,/invalid_argument/);
+    assert.equal(data(`SELECT count(*) FROM audit_log WHERE project_id='${id}' AND entry='mcp'
+        AND action='publication.read' AND result='success' AND match_count=50`),'2');
+    console.log('PASS public inventory, source revisions, approval policy, history priority, paging, limits and read audit');
 }
 fixture(run).catch(e=>{console.error('FAIL',phase,e.message,e.stack?.match(/core-sharing.cjs:\d+/)?.[0]);process.exitCode=1});

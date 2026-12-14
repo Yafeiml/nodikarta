@@ -51,7 +51,7 @@ Running development, promotion, support, and testing across multiple hosts aroun
 ## How It Feels in Practice
 
 - **Each team can check what changed**<br>
-  When you approve artwork on your workstation, save the decision and pin the exact file version. A teammate on another machine can check the reason and use the approved original. After saving a user-facing rule, an agent with **Internal · Edit** access proposes a separate, redacted draft. Review it against the source in **Public content**. Public bots can find the answer only after approval. Revising or superseding the decision hides the old answer automatically.
+  When you approve artwork on your workstation, save the decision and pin the exact file version. A teammate on another machine can check the reason and use the approved original. For a user-facing rule, you can authorize an **Internal · Edit** agent to propose a redacted answer. With manual approval, review it against the source in **Public content** before publishing. Revising or superseding the decision hides the old answer. Internal agents can [check which answers need updating](docs/operations/CORE_REMOTE_MCP.md#review-public-answers).
 
 - **Shut down, travel, or switch machines without breaking stride**<br>
   Power off your main workstation for the night while agents on an always-on host use approved public text for promotion and Q&A. On the road, start a new chat with an authorized assistant and ask what remains open. It can look up the latest decisions, past trade-offs and pending approvals.
@@ -81,14 +81,14 @@ Invite a colleague to the projects they work on, individually or through a group
 
 ## Getting Started
 
-Nodicarta Core 3.0.5 keeps decisions, evidence and shared originals on an always-on host. Each agent gets its own project permission and can use project knowledge without a source checkout.
+Nodicarta Core 3.0.6 keeps decisions, evidence and shared originals on an always-on host. Each agent gets its own project permission and can use project knowledge without a source checkout.
 
 Upgrading an existing Core? [Back up and upgrade](deploy/public/README.md#backup-upgrade-and-restore) first. Review customer-facing keys, which retain their existing internal permissions.
 
 **1. Install Core and its database.** On a Linux x86-64 machine with Docker Engine, the Docker Compose plugin and curl installed, run this command. It starts Core and PostgreSQL, generates the database credentials and connects Core to its database.
 
 ```sh
-(installer=$(mktemp) && trap 'rm -f "$installer"' EXIT && curl -fsSL https://raw.githubusercontent.com/Yafeiml/nodikarta/v3.0.5/deploy/public/install.sh -o "$installer" && sh "$installer")
+(installer=$(mktemp) && trap 'rm -f "$installer"' EXIT && curl -fsSL https://raw.githubusercontent.com/Yafeiml/nodikarta/v3.0.6/deploy/public/install.sh -o "$installer" && sh "$installer")
 ```
 
 **2. Open your Core web page.** When installation finishes, the terminal prints the web address and a one-time setup code. Open that address, enter the code and create your administrator account. Sign in and choose **Projects → Create project**.
@@ -104,7 +104,7 @@ Core shows the key once. Save it in the client’s private settings before closi
 **Several project folders on one computer.** With Node.js 22 or later, install the [lightweight launcher](launcher/README.md) in PowerShell 7 or a Unix shell. Run this command to install or update the launcher and its managed Skill.
 
 ```sh
-npm install -g --ignore-scripts --allow-remote=root https://github.com/Yafeiml/nodikarta/releases/download/v3.0.5/nodicarta-3.0.5.tgz && nodicarta setup
+npm install -g --ignore-scripts --allow-remote=root https://github.com/Yafeiml/nodikarta/releases/download/v3.0.6/nodicarta-3.0.6.tgz && nodicarta setup
 ```
 
 Add the printed `nodicarta mcp` stdio configuration to your client once. Run the following command from any folder.

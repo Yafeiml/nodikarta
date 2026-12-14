@@ -51,7 +51,7 @@
 ## 日常运转起来是什么样子
 
 - **项目有变更，各方都能查到最新依据**<br>
-  你在开发机上定稿一张海报，让智能体记下选择理由，关联到指定版本的原件。另一台机器上的同事就能查到依据、取用定稿。保存面向用户的规则后，内部读写智能体会主动另拟脱敏草稿。你在「公开资料」核对原文并批准后，公开机器人才能查到答复。原决定修订或被取代后，旧答复自动隐藏。
+  你在开发机上定稿一张海报，让智能体记下选择理由，关联到指定版本的原件。另一台机器上的同事就能查到依据、取用定稿。保存面向用户的规则后，你可以授权内部读写智能体提议脱敏答复。采用人工审批时，你在「公开资料」核对原文并批准后，公开机器人才能查到答复。原决定修订或被取代后，旧答复自动隐藏。内部智能体可以[查出哪些答复需要更新](docs/operations/CORE_REMOTE_MCP.zh-CN.md#盘点公开资料)。
 
 - **关机、出差、换电脑，项目运转不断档**<br>
   夜里主力开发机关机休息，常驻主机上的问答机器人和推广助手依然能查阅已发布的内容。白天带着笔记本外出，你可以在已授权的智能体里新开对话，问一句「上次还剩哪些事没定」，让它查回最新进展、历史取舍与待确认事项。
@@ -81,14 +81,14 @@
 
 ## 开始使用
 
-脉络 Core 3.0.5 在一台持续在线的主机上保存项目决定、依据和共享原件。每个智能体单独授权，接手的一端无需持有项目源码。
+脉络 Core 3.0.6 在一台持续在线的主机上保存项目决定、依据和共享原件。每个智能体单独授权，接手的一端无需持有项目源码。
 
 已有 Core 时，请先[备份并升级](deploy/public/README.zh-CN.md#备份升级和还原)。原密钥会保留内部权限，请逐一核查对客机器人的授权。
 
 **1. 安装 Core 和数据库。** 准备一台已装好 Docker Engine、Docker Compose 插件和 curl 的 Linux x86-64 主机，运行下面这一条命令。安装器会启动 Core 和 PostgreSQL，自动生成数据库密码并为 Core 配好连接。
 
 ```sh
-(installer=$(mktemp) && trap 'rm -f "$installer"' EXIT && curl -fsSL https://raw.githubusercontent.com/Yafeiml/nodikarta/v3.0.5/deploy/public/install.sh -o "$installer" && sh "$installer")
+(installer=$(mktemp) && trap 'rm -f "$installer"' EXIT && curl -fsSL https://raw.githubusercontent.com/Yafeiml/nodikarta/v3.0.6/deploy/public/install.sh -o "$installer" && sh "$installer")
 ```
 
 **2. 打开 Core 网页。** 安装完成后，终端会显示网页地址和一次性安装码。在浏览器打开这个地址，输入安装码，创建管理员账号。登录后，点「项目 → 创建项目」。
@@ -104,7 +104,7 @@ API 密钥只显示一次，请在关闭弹窗前存入客户端密钥设置。�
 **一台电脑上有多个项目目录。** 准备 Node.js 22 或更高版本，在 PowerShell 7 或 Unix 终端安装[轻量启动器](launcher/README.zh-CN.md)。运行下方命令即可安装或更新启动器和受管 Skill。
 
 ```sh
-npm install -g --ignore-scripts --allow-remote=root https://github.com/Yafeiml/nodikarta/releases/download/v3.0.5/nodicarta-3.0.5.tgz && nodicarta setup
+npm install -g --ignore-scripts --allow-remote=root https://github.com/Yafeiml/nodikarta/releases/download/v3.0.6/nodicarta-3.0.6.tgz && nodicarta setup
 ```
 
 将安装命令输出的 `nodicarta mcp` 标准输入输出（stdio）配置加入客户端一次。在任意目录运行以下命令。

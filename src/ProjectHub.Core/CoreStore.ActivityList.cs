@@ -70,8 +70,8 @@ public sealed partial class CoreStore
                     CASE WHEN a.action IN (
                         'knowledge.search','knowledge.history','knowledge.snapshot','knowledge.verify_quotes',
                         'asset.search','asset.get','asset.download','asset.decisions','connector.discover','connector.lookup',
-                        'project.brief','project.snapshot','memory.overview','memory.receipt','api.read','feedback.groups','feedback.mine',
-                        'feedback.status','feedback.list','feedback.detail'
+                        'project.brief','project.snapshot','memory.overview','memory.receipt','api.read','publication.read',
+                        'feedback.groups','feedback.mine','feedback.status','feedback.list','feedback.detail'
                     ) THEN ROW(a.action,a.result,a.project_id,a.device_id,a.connector_id,a.actor_id,a.client_name,
                         a.client_version,a.entry,a.source_ip,a.object_id,a.object_version,a.match_count,a.is_replay,
                         CASE WHEN a.action='knowledge.verify_quotes' THEN a.detail END) END AS read_key

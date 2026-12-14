@@ -49,12 +49,15 @@ internal static class ProjectGuidance
         decision scope. For a new decision supply validity.kind=decision and its scope. Only use supersedesItemId
         for a different decision replaced in the same scope. Pin agreed asset versions. Include handoff.state=open
         and nextStep or pendingApproval for unfinished work. Close it only with evidence of resolution or withdrawal.
-        With Internal edit access, propose relevant changes without waiting for a reminder. For both
+        With Internal edit access, propose changes only within the user's authorization and project rules. For both
         propose_publication and propose_api_change, project policy may require manual review or allow
         automatic approval. Rely on the returned state. A draft is not yet live or public.
         After saving a confirmed decision, check for clear user-facing facts such as usage, rules,
-        limits or answers to common questions for users or group chats. If present, immediately use
-        propose_publication with the saved commitId and a separate redacted title and body. Omit code,
+        limits or answers to common questions for users or group chats. Before proposing public content,
+        use list_publications with history=true to check approvalPolicy, avoid duplicate entries and find
+        titles hidden by a source revision (needsRefresh=true). If approvalPolicy is auto and only drafting
+        is authorized, keep the draft local. For authorized proposals or refreshes, use propose_publication
+        with the current commitId and a separate redacted title and body. Omit code,
         APIs, internal evidence, secrets and personal data. Keep uncertain facts internal.
         Read released APIs by default via list_project_apis and get_api_definition. After verifying an HTTP
         API addition, change or retirement, extract the method, relative path, field names and types, purpose
