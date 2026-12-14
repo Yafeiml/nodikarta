@@ -11,12 +11,12 @@
 从 Core 后台「智能体接入 → 目录绑定」下载启动器。在下载目录中执行下面的命令。
 
 ```sh
-npm install -g --ignore-scripts ./nodicarta-3.0.3.tgz && nodicarta setup
+npm install -g --ignore-scripts ./nodicarta-3.0.4.tgz && nodicarta setup
 ```
 
 从 2.x 升级时，先升级 Core，再安装配套启动器。依次运行 `ndct v`、`ndct k s`、`ndct p`，核对版本、Skill 和授权项目。在已绑定目录运行 `ndct s` 并重连 MCP。未改权的目录沿用原绑定。使用 2.1.2 的旧密钥时，请在增加项目前先[迁移旧版授权](#迁移旧登录)。
 
-启动器 3.0.3 的帮助、提示和错误信息跟随操作系统的显示语言。中文环境使用简体中文，其他语言使用英语。Linux 按 `LC_ALL`、`LC_MESSAGES`、`LANG` 的顺序确定语言。命令名、项目名称和 MCP 数据保持原样。
+启动器 3.0.4 的帮助、提示和错误信息跟随操作系统的显示语言。中文环境使用简体中文，其他语言使用英语。Linux 按 `LC_ALL`、`LC_MESSAGES`、`LANG` 的顺序确定语言。命令名、项目名称和 MCP 数据保持原样。
 
 运行 `ndct up --check` 仅检查版本。要安装更新，运行 `ndct up`，核对来源和版本后确认。可用 `ndct up https://core.example.org` 指定可信的自托管或商业版 Core 地址。省略地址时优先使用 `NODICARTA_UPDATE_URL`，其次使用本机已保存的 Core 地址。若 Core 未提供自动更新接口，请从后台「智能体接入」手动下载安装包。
 

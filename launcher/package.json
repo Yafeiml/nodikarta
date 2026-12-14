@@ -1,6 +1,6 @@
 {
   "name": "nodicarta",
-  "version": "3.0.3",
+  "version": "3.0.4",
   "description": "Workspace-scoped stdio launcher for Nodicarta remote MCP",
   "license": "MIT",
   "private": true,
