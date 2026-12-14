@@ -5,7 +5,7 @@ namespace ProjectHub.Core;
 internal sealed class WorkspaceTools
 {
     [McpServerTool(Name="propose_publication",Destructive=false,Idempotent=true),
-     Description("Suggest a customer-safe text derived from a confirmed current internal knowledge commit. Omit implementation, secrets, private data, links and source references. Requires owner review before visibility. Reuse requestId on retry.")]
+     Description("Suggest customer-safe text from a confirmed current internal knowledge commit. Omit implementation, secrets, private data, links and source references. Project policy determines the returned state: draft for owner review or live immediately for external agents if eligible. Reuse requestId on retry.")]
     public static Task<object> Draft(CoreStore store,ProjectAccess scope,Guid requestId,Guid commitId,string title,string body) =>
         store.DraftPublicationAsync(scope,requestId,commitId,title,body);
 
@@ -20,7 +20,7 @@ internal sealed class WorkspaceTools
         store.ApiDefinitionsAsync(scope,"",apiId,true,0);
 
     [McpServerTool(Name="propose_api_change",Destructive=false,Idempotent=true),
-     Description("Suggest a structured HTTP contract for owner review. Method uppercase, route relative path, release version, baseVersion latest revision including drafts or 0. Use comma-separated field:type, optional field?:type. Types string,integer,number,boolean,object,array,uuid,date,datetime. No URLs, code, headers, samples, secrets or personal data.")]
+     Description("Suggest a structured HTTP contract. Project policy determines the returned state: draft for owner review or live immediately. Method uppercase, route relative path, release version, baseVersion latest revision including drafts or 0. Use comma-separated field:type, optional field?:type. Types string,integer,number,boolean,object,array,uuid,date,datetime. No URLs, code, headers, samples, secrets or personal data.")]
     public static Task<object> Suggest(CoreStore store,ProjectAccess scope,Guid requestId,string method,string route,
         string purpose,string release,string parameters="",string returns="",long baseVersion=0) =>
         store.SuggestApiAsync(scope,requestId,method,route,purpose,release,parameters,returns,baseVersion);

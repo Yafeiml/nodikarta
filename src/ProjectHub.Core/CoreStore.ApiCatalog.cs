@@ -1,11 +1,12 @@
-using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using Npgsql;
 
 namespace ProjectHub.Core;
 
 public sealed record ApiRow(Guid Id, Guid ProjectId,string ProjectName,string Method,string Route,string Purpose,
-    string Parameters,string Returns,string Release,string State,long Version,DateTimeOffset Created);
+    string Parameters,string Returns,string Release,string State,long Version,DateTimeOffset Created,
+    [property: JsonIgnore] bool Approvable = false);
 
 public sealed partial class CoreStore
 {
@@ -39,8 +40,8 @@ public sealed partial class CoreStore
         await using var conn=await db.OpenConnectionAsync();
         await using var tx=await conn.BeginTransactionAsync();
         var grant=await RequireConnectorAsync(conn,tx,scope,true);
-        await using var gate=Query(conn,tx,"SELECT id FROM projecthub.projects WHERE id=$1 FOR UPDATE",scope.ProjectId);
-        await gate.ExecuteScalarAsync();
+        await using var gate=Query(conn,tx,"SELECT api_approval FROM projecthub.projects WHERE id=$1 FOR UPDATE",scope.ProjectId);
+        var automatic=await gate.ExecuteScalarAsync() is "auto";
         await using var replay=Query(conn,tx,"""
             SELECT id,state,(project_id,method,route,purpose,parameters,returns,release,version)=($3,$4,$5,$6,$7,$8,$9,$10)
             FROM projecthub.api_revisions WHERE author_id=$1 AND request_id=$2
@@ -53,35 +54,56 @@ public sealed partial class CoreStore
             }
         await using var last=Query(conn,tx,"SELECT coalesce(max(version),0) FROM projecthub.api_revisions WHERE project_id=$1 AND method=$2 AND route=$3",scope.ProjectId,method,route);
         if((long)(await last.ExecuteScalarAsync())! != baseVersion) throw VersionConflict();
+        if(automatic)
+        {
+            await using var retire=Query(conn,tx,"""
+                UPDATE projecthub.api_revisions SET state='retired'
+                WHERE project_id=$1 AND method=$2 AND route=$3 AND state='live'
+                """,scope.ProjectId,method,route);
+            await retire.ExecuteNonQueryAsync();
+        }
         var id=Guid.NewGuid();
+        var state=automatic?"live":"draft";
         await using var insert=Query(conn,tx,"""
-            INSERT INTO projecthub.api_revisions(id,project_id,method,route,purpose,parameters,returns,release,author_id,request_id,version)
-            VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
-            """,id,scope.ProjectId,method,route,purpose,parameters,returns,release,grant.ConnectorId,requestId,baseVersion+1);
+            INSERT INTO projecthub.api_revisions(id,project_id,method,route,purpose,parameters,returns,release,author_id,request_id,version,state)
+            VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+            """,id,scope.ProjectId,method,route,purpose,parameters,returns,release,grant.ConnectorId,requestId,baseVersion+1,state);
         await insert.ExecuteNonQueryAsync();
-        await AuditAsync(conn,tx,grant.ConnectorId,"api.propose",scope.ProjectId,id,baseVersion+1,requestId,connectorId:grant.ConnectorId);
+        await AuditAsync(conn,tx,grant.ConnectorId,"api.propose",scope.ProjectId,id,baseVersion+1,requestId,
+            detail:automatic?"auto":null,connectorId:grant.ConnectorId);
         await tx.CommitAsync();
-        return new {id,state="draft",version=baseVersion+1,requestId};
+        return new {id,state,version=baseVersion+1,requestId};
     }
 
+    // As with single releases, a newer live or retired revision also blocks rollback.
+    private const string ApprovableApi = """
+        a.state='draft' AND NOT EXISTS (SELECT 1 FROM projecthub.api_revisions newer
+            WHERE newer.project_id=a.project_id AND newer.method=a.method AND newer.route=a.route AND newer.version>a.version)
+        """;
     private const string ApiColumns="a.id,a.project_id,p.name,a.method,a.route,a.purpose,a.parameters,a.returns,a.release,a.state,a.version,a.created_at";
-    private static async Task<List<ApiRow>> ReadApisAsync(NpgsqlCommand cmd)
-    {
-        var rows=new List<ApiRow>();
-        await using var r=await cmd.ExecuteReaderAsync();
-        while(await r.ReadAsync()) rows.Add(new(r.GetGuid(0),r.GetGuid(1),r.GetString(2),r.GetString(3),r.GetString(4),r.GetString(5),
-            r.GetString(6),r.GetString(7),r.GetString(8),r.GetString(9),r.GetInt64(10),r.GetDateTime(11)));
-        return rows;
-    }
-    internal async Task<List<ApiRow>> AdminApisAsync(Guid owner, Guid? project,string query,string filter,int offset)
+    private static ApiRow ReadApi(NpgsqlDataReader r) => new(r.GetGuid(0),r.GetGuid(1),r.GetString(2),r.GetString(3),
+        r.GetString(4),r.GetString(5),r.GetString(6),r.GetString(7),r.GetString(8),r.GetString(9),r.GetInt64(10),r.GetDateTime(11));
+    internal async Task<(List<ApiRow> Rows,long TotalCount,long ApprovableDraftCount)> AdminApisAsync(Guid owner, Guid? project,string query,string filter,int offset)
     {
         await using var cmd=AdminQuery($"""
-            SELECT {ApiColumns} FROM projecthub.api_revisions a JOIN projecthub.projects p ON p.id=a.project_id
-            WHERE p.owner_id=$1 AND ($2::uuid IS NULL OR a.project_id=$2)
-              AND strpos(lower(a.method||' '||a.route||' '||a.purpose),lower($3))>0 AND ($4='all' OR a.state=$4)
-            ORDER BY (a.state='draft') DESC,a.created_at DESC,a.id LIMIT 26 OFFSET $5
-            """,owner,project,query,filter,offset);
-        return await ReadApisAsync(cmd);
+            WITH scoped AS NOT MATERIALIZED (
+                SELECT {ApiColumns},({ApprovableApi}) AS approvable
+                FROM projecthub.api_revisions a JOIN projecthub.projects p ON p.id=a.project_id
+                WHERE p.owner_id=$1 AND ($2::uuid IS NULL OR a.project_id=$2)
+            ), matching AS NOT MATERIALIZED (
+                SELECT * FROM scoped WHERE strpos(lower(method||' '||route||' '||purpose),lower($3))>0 AND ($4='all' OR state=$4)
+            )
+            SELECT page.*,counts.total,(SELECT count(*) FROM scoped WHERE approvable) FROM (SELECT count(*) total FROM matching) counts
+            LEFT JOIN (SELECT * FROM matching ORDER BY (state='draft') DESC,created_at DESC,id LIMIT $6 OFFSET $5) page ON true
+            ORDER BY (page.state='draft') DESC,page.created_at DESC,page.id
+            """,owner,project,query,filter,offset,Pages.AdminUi.PageSize);
+        var rows=new List<ApiRow>();
+        await using var r=await cmd.ExecuteReaderAsync();
+        await r.ReadAsync();
+        var total=r.GetInt64(13);
+        var approvable=r.GetInt64(14);
+        do { if(!r.IsDBNull(0)) rows.Add(ReadApi(r) with { Approvable=r.GetBoolean(12) }); } while(await r.ReadAsync());
+        return (rows,total,approvable);
     }
     internal async Task<object> ApiDefinitionsAsync(ProjectAccess scope,string query,Guid? apiId,bool history,int offset)
     {
@@ -95,10 +117,21 @@ public sealed partial class CoreStore
               AND strpos(lower(a.method||' '||a.route||' '||a.purpose),lower($4))>0
             ORDER BY a.method,a.route,a.version DESC LIMIT 51 OFFSET $5
             """,scope.ProjectId,history,apiId,query.Trim(),offset);
-        var rows=await ReadApisAsync(cmd);
+        var rows=new List<ApiRow>();
+        await using var r=await cmd.ExecuteReaderAsync();
+        while(await r.ReadAsync()) rows.Add(ReadApi(r));
         if(apiId!=null && rows.Count==0) throw UnknownResource();
         return new {items=rows.Take(50), nextOffset=rows.Count>50?(int?)(offset+50):null};
     }
+
+    internal Task<(int Approved,int Skipped)?> BatchReleaseApisAsync(Guid owner,long sessionVersion,Guid? projectId,Guid[]? ids) =>
+        BatchApproveAsync(owner,sessionVersion,projectId,ids,"api.release","projecthub.api_revisions a",ApprovableApi,
+            """
+            UPDATE projecthub.api_revisions old SET state='retired' FROM projecthub.api_revisions next
+            WHERE next.id=ANY($1) AND old.project_id=next.project_id AND old.method=next.method
+                AND old.route=next.route AND old.state='live'
+            """,
+            "UPDATE projecthub.api_revisions SET state='live' WHERE id=ANY($1) AND state='draft'");
 
     internal async Task<bool> ReviewApiAsync(Guid owner,long session,Guid project,Guid id,string decision)
     {

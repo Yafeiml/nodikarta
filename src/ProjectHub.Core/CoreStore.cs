@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Identity;
 using Npgsql;
 
@@ -9,10 +10,15 @@ public sealed record AdminIdentity(Guid Id, string Username, long SessionVersion
 public sealed record ProjectEntry(Guid ProjectId, string Name, long Version);
 public sealed class ProjectRequestConflictException() : InvalidOperationException("同一请求标识已经用于其他项目名称。");
 
-public sealed partial class CoreStore(NpgsqlDataSource db, IHttpContextAccessor? requests = null)
+public sealed partial class CoreStore(NpgsqlDataSource db, IHttpContextAccessor? requests = null,
+    IDataProtectionProvider? protection = null)
 {
     private static readonly PasswordHasher<string> Hasher = new();
     private static readonly string DummyHash = Hasher.HashPassword("", Convert.ToHexString(RandomNumberGenerator.GetBytes(32)));
+    // Password reset can run without the host. Never issue a recoverable key without its key ring.
+    private readonly IDataProtector? connectorProtector = protection?.CreateProtector("ProjectHub.Core.ConnectorToken.v1");
+    private IDataProtector ConnectorProtector => connectorProtector
+        ?? throw new InvalidOperationException("Connector secrets require the host data protection provider.");
 
     public static bool IsValidPassword(string? password) => password is { Length: >= 12 and <= 128 };
     public static bool IsValidUsername(string? name) => IsValidName(name, 64);
@@ -47,7 +53,7 @@ public sealed partial class CoreStore(NpgsqlDataSource db, IHttpContextAccessor?
         await prepare.ExecuteNonQueryAsync();
         await using var read = new NpgsqlCommand("SELECT coalesce(max(version), 0) FROM projecthub.schema_version", conn, tx);
         var version = (int)(await read.ExecuteScalarAsync())!;
-        if (version > 16)
+        if (version > 18)
             throw new InvalidOperationException("数据库版本高于当前 Core 支持的版本。");
         if (version == 0)
         {
@@ -171,6 +177,24 @@ public sealed partial class CoreStore(NpgsqlDataSource db, IHttpContextAccessor?
         {
             await using var migrate = new NpgsqlCommand(TrustedFeedbackSchema + DelegationSchema +
                 "INSERT INTO projecthub.schema_version(version) VALUES (16);", conn, tx);
+            await migrate.ExecuteNonQueryAsync();
+        }
+        if (version < 17)
+        {
+            await using var migrate = new NpgsqlCommand("""
+                ALTER TABLE projecthub.connector_keys ADD COLUMN IF NOT EXISTS protected_token text;
+                INSERT INTO projecthub.schema_version(version) VALUES (17);
+                """, conn, tx);
+            await migrate.ExecuteNonQueryAsync();
+        }
+        if (version < 18)
+        {
+            await using var migrate = new NpgsqlCommand("""
+                ALTER TABLE projecthub.projects
+                    ADD COLUMN IF NOT EXISTS api_approval text NOT NULL DEFAULT 'manual' CHECK (api_approval IN ('manual','auto')),
+                    ADD COLUMN IF NOT EXISTS publication_approval text NOT NULL DEFAULT 'manual' CHECK (publication_approval IN ('manual','auto'));
+                INSERT INTO projecthub.schema_version(version) VALUES (18);
+                """, conn, tx);
             await migrate.ExecuteNonQueryAsync();
         }
         // Preserve attribution for older imports without requiring any client tables on a fresh install.

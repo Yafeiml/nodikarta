@@ -38,12 +38,13 @@ async function run({origin,admin,submitForm,data}) {
     const a=await project('Alpha'), b=await project('Beta'), c=await project('Gamma');
     const d=await project('Delta'), outside=await project('Outside');
     const csrf=(await (await admin('/connectors')).text()).match(/name="__RequestVerificationToken"[^>]*value="([^"]+)"/)[1];
-    function post(path,fields,permissions=[]) {
+    function post(path,fields,permissions=[],feedback=[]) {
         const body=new URLSearchParams({__RequestVerificationToken:csrf,...fields});
         for(const [id,mode] of permissions) {
             body.append('projectIds',id);
             body.append('accessModes',mode);
         }
+        for(const id of feedback) body.append('feedbackProjectIds',id);
         return admin(path,{method:'POST',body});
     }
     const manage=(handler,...args)=>post('/connectors?handler='+handler,...args);
@@ -54,14 +55,14 @@ async function run({origin,admin,submitForm,data}) {
         assert.ok(token,'expected one-time credential');
         return {token,...remote(origin,token),pin:projectId=>remote(origin,token,{'X-Nodicarta-Project':projectId})};
     }
-    async function issue(name,permissions,legacy=false) {
+    async function issue(name,permissions,{legacy=false,feedback=[]}={}) {
         const fields={name,requestId:randomUUID()};
         if(legacy) [fields.projectId,fields.accessMode]=permissions[0];
-        const client=await credential(await manage('Create',fields,legacy?[]:permissions));
+        const client=await credential(await manage('Create',fields,legacy?[]:permissions,feedback));
         const keyId=data("SELECT id FROM connector_keys WHERE request_id='"+fields.requestId+"'");
         assert.match(keyId,uuid);
         return {...client,keyId,revoke:()=>manage('Revoke',{connectorId:keyId}),
-            update:(keyVersion,rows)=>manage('Update',{keyId,keyVersion},rows)};
+            update:(keyVersion,rows,ids)=>manage('Update',{keyId,keyVersion},rows,ids)};
     }
     async function launcher(token,action,params={},status=200) {
         const response=await fetch(origin+'/launcher/'+action,{method:'POST',redirect:'manual',
@@ -77,8 +78,8 @@ async function run({origin,admin,submitForm,data}) {
         await projects(folder,[[projectId,mode]]);
         return folder;
     }
-    const legacy=await issue('Existing read only',[[a,read]],true);
-    const retired=await issue('Retired',[[a,write]],true);
+    const legacy=await issue('Existing read only',[[a,read]],{legacy:true});
+    const retired=await issue('Retired',[[a,write]],{legacy:true});
     assert.equal((await retired.revoke()).status,302);
     await blocked(retired);
 
@@ -243,6 +244,49 @@ async function run({origin,admin,submitForm,data}) {
     await internal(legacy,saved.itemId);
     await legacy.tool(commit,{...note,requestId:randomUUID()},/forbidden/);
     console.log('PASS rotation preserves mixed scopes, revocation closes all sessions, legacy read-only and revoked keys stay restricted');
+
+    phase='per-project feedback checkbox';
+    const publicRows=[[a,published],[b,published]];
+    const toggled=await issue('Feedback checkbox',publicRows,{feedback:[b]});
+    await projects(toggled,[[a,published],[b,support]]);
+    assert.deepEqual(await names(toggled.pin(a)),publicTools);
+    assert.deepEqual(await names(toggled.pin(b)),supportTools);
+
+    const invalid=()=>({name:'Invalid feedback',requestId:randomUUID()});
+    const keyCount=data('SELECT count(*) FROM connector_keys');
+    assert.equal((await manage('Create',{...invalid(),projectId:a,accessMode:published},[],[a])).status,400);
+    for(const [mode,ids] of [
+        [read,[a]], [write,[a]], [support,[a]], [published,[a,outside]],
+        [published,[a,a.toUpperCase()]], [published,[a.replaceAll('-','')]],
+        [published,['not-a-uuid']], [published,['']], [published,['00000000-0000-0000-0000-000000000000']]
+    ]) {
+        const rows=[[a,mode]];
+        assert.equal((await manage('Create',invalid(),rows,ids)).status,400,'create '+mode+' '+ids);
+        assert.equal((await toggled.update(1,rows,ids)).status,400,'update '+mode+' '+ids);
+    }
+    assert.equal(data('SELECT count(*) FROM connector_keys'),keyCount);
+    await projects(toggled,[[a,published],[b,support]]);
+
+    assert.equal((await toggled.update(1,publicRows,[a])).status,302);
+    await projects(toggled,[[a,support],[b,published]]);
+    assert.deepEqual(await names(toggled.pin(a)),supportTools);
+    assert.deepEqual(await names(toggled.pin(b)),publicTools);
+    assert.equal((await toggled.update(2,publicRows,[b,a])).status,302);
+    await projects(toggled,[[a,support],[b,support]]);
+    const internalRows=[[a,read],[b,write]];
+    assert.equal((await toggled.update(3,internalRows)).status,302);
+    await projects(toggled,internalRows);
+    assert.ok(!(await names(toggled)).includes(submit));
+    assert.equal((await toggled.update(4,publicRows,[a,b])).status,302);
+    await projects(toggled,[[a,support],[b,support]]);
+    assert.deepEqual(await names(toggled),supportTools);
+    assert.equal((await toggled.update(5,publicRows)).status,302);
+    await projects(toggled,publicRows);
+    assert.deepEqual(await names(toggled),publicTools);
+    // The older support value can coexist with a checkbox on a different project.
+    assert.equal((await toggled.update(6,[[a,support],[b,published]],[b])).status,302);
+    await projects(toggled,[[a,support],[b,support]]);
+    console.log('PASS feedback checkbox creation, toggles, internal transitions and invalid feedback rejection');
 }
 
 fixture(run).catch(error=>{

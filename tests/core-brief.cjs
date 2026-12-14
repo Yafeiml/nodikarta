@@ -131,7 +131,10 @@ async function browserCheck(origin,cookies,id,url) {
             await page.context().addCookies([...cookies].map(([name,value])=>({name,value,url:origin})));
             page.setDefaultTimeout(5000);
             await page.goto('/projects');
-            await page.locator('a[href="'+url+'"]').click();
+            await page.locator('.projects .entity-name[href="/projects/'+id+'"]').click();
+            await page.waitForURL('/projects/'+id);
+            await page.locator('.rule-tabs a[href="'+url+'"]').click();
+            await page.waitForURL(url);
             assert.equal(new URL(page.url()).pathname,url);
             await page.getByRole('heading',{name:locale==='zh-CN'?'现行决定':'Current decisions'}).waitFor();
             for(const width of [350,390,800,1440]) {
@@ -149,7 +152,7 @@ async function browserCheck(origin,cookies,id,url) {
             await page.locator('a[href="'+url+'"]').waitFor();
             await page.close();
         }
-        console.log('PASS project list and detail links, cited sources, bilingual mobile and desktop layouts');
+        console.log('PASS project list to workspace to brief, cited sources, bilingual mobile and desktop layouts');
     } finally {await browser.close();}
 }
 

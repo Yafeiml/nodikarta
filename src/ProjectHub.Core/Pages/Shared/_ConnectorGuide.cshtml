@@ -1,0 +1,185 @@
+@model (ConnectorsModel Page, bool LauncherOnly)
+@{
+    if (Model.LauncherOnly)
+    {
+        <div class="guide-panel">
+            @{ await LauncherSteps("launcher-", Model.Page.ProjectId ?? Model.Page.Selected?.ProjectId); }
+        </div>
+        return;
+    }
+    var editing = Model.Page.Editing!;
+    var needsSecret = Model.Page.Token is null;
+    var config = needsSecret ? Model.Page.McpTemplate(editing.Id) : Model.Page.McpConfig;
+    // Let the launcher prompt when the target project is ambiguous.
+    Guid? project = Model.Page.ProjectId is Guid id ? editing.Active.FirstOrDefault(g => g.ProjectId == id)?.ProjectId
+        : editing.Active.Count == 1 ? editing.Active[0].ProjectId : null;
+}
+<div class="seg guide-seg" role="tablist" aria-labelledby="key-guide-tab">
+    <button type="button" id="guide-mcp-tab" role="tab" aria-selected="true" aria-controls="guide-mcp">@T("1. MCP 接入", "1. MCP setup")</button>
+    <button type="button" id="guide-skill-tab" role="tab" aria-selected="false" aria-controls="guide-skill" tabindex="-1">@T("2. Skill 安装", "2. Skill install")</button>
+    <button type="button" id="guide-launcher-tab" role="tab" aria-selected="false" aria-controls="guide-launcher" tabindex="-1">@T("3. 启动器（开发机推荐）", "3. Launcher (Dev recommended)")</button>
+</div>
+@if (editing.RequiresProject)
+{
+    <small>@T("每次操作前先用 list_projects 核对权限，再传入对应的 projectId。", "Check access with list_projects and pass the intended projectId for each operation.")</small>
+}
+@if (editing.Active.Any(g => g.Audience == "support")) { <partial name="_SupportBoundary"/> }
+<section id="guide-mcp" class="guide-panel" role="tabpanel" aria-labelledby="guide-mcp-tab">
+    <p class="guide-note">
+        @T("适合云端、群聊机器人或单项目客户端直连；本机多项目开发建议改用", "Connect cloud clients, group bots or a single project directly. For local work across projects, use")
+        <button type="button" class="text-button" data-guide-target="guide-launcher" aria-controls="guide-launcher">@T("3. 启动器", "3. Launcher")</button>
+    </p>
+    <section class="client-config">
+        <h3>@T("方式一 · 手动配置（Streamable HTTP）", "Option 1 · Manual setup (Streamable HTTP)")</h3>
+        <div class="config-line">
+            <strong>@T("服务地址", "Server URL")</strong>
+            <code id="config-url">@Model.Page.Endpoint</code>
+            <button type="button" class="text-button" data-copy="#config-url">@T("复制地址", "Copy URL")</button>
+        </div>
+        <div class="config-line">
+            <strong>Authorization</strong>
+            <code>Bearer &lt;@T("令牌", "token")&gt;</code>
+            <button type="button" class="text-button" data-copy-text="@(needsSecret ? null : "Bearer " + Model.Page.Token)"
+                    data-authorization disabled="@needsSecret">@T("复制请求头值", "Copy header value")</button>
+        </div>
+        <div class="config-line">
+            <strong>mcpServers JSON</strong>
+            <button type="button" class="text-button" data-copy="#mcp-config" disabled="@needsSecret">@T("复制 JSON 配置", "Copy JSON config")</button>
+        </div>
+        <details class="config-preview">
+            <summary>@T("查看 JSON（含令牌）", "Preview JSON with token")</summary>
+            <textarea id="mcp-config" class="connector-secret" rows="9" aria-label="MCP JSON" spellcheck="false" autocomplete="off" readonly>@config</textarea>
+        </details>
+        <small>@T("请求头值和 JSON 均含令牌，请勿发到聊天或提交到仓库。", "The header value and JSON contain your token. Keep both out of chats and repositories.")</small>
+        @if (needsSecret) { <p class="secret-error" role="status" hidden></p> }
+    </section>
+    <section class="agent-setup">
+        <div>
+            <h3>@T("方式二 · 让智能体自动配置", "Option 2 · Set up with an agent")</h3>
+            <p>@T("让智能体配置 MCP（不含令牌）", "Ask your agent to configure MCP without the token")</p>
+        </div>
+        <button type="button" class="primary" data-copy="#agent-setup">@T("复制 MCP 指令", "Copy MCP prompt")</button>
+        <details class="config-preview">
+            <summary>@T("查看指令（不含令牌）", "Preview prompt without token")</summary>
+            <textarea id="agent-setup" rows="5" readonly aria-label="@T("MCP 指令", "MCP prompt")">@Model.Page.SetupPrompt</textarea>
+        </details>
+    </section>
+</section>
+<section id="guide-skill" class="guide-panel" role="tabpanel" aria-labelledby="guide-skill-tab" hidden>
+    <p class="guide-note">@T("使用当前实例自托管地址，无需访问 GitHub；已通过启动器安装（或在 ndct 中选「7 检查或更新 Skill」）时可跳过。", "Install from this instance without GitHub. Skip this step if you installed the Skill through the launcher or chose “7 Check or update Skill” in ndct.")</p>
+    <partial name="_SkillInstall" model='@((Model.Page, "config-"))'/>
+    @if (Model.Page.AlwaysOnRule is {} alwaysOnRule)
+    {
+        <section class="always-on-rule">
+            <div class="config-line">
+                <h3 id="always-on-rule-title">@T("方式三 · 贴入项目常驻规则（推荐）", "Option 3 · Pin in project rules (recommended)")</h3>
+                <button type="button" class="text-button" data-copy="#guide-always-on-rule">@T("复制常驻规则", "Copy rules")</button>
+            </div>
+            <p class="guide-note">@T("Skill 默认按需加载；将以下 3 条加入 AGENTS.md / CLAUDE.md，可确保开发、改接口与发版收口稳定触发脉络。", "Skills load on demand. Add these 3 lines to AGENTS.md or CLAUDE.md so coding, API updates and releases reliably sync with Nodicarta.")</p>
+            <textarea id="guide-always-on-rule" rows="5" readonly aria-labelledby="always-on-rule-title">@alwaysOnRule</textarea>
+        </section>
+    }
+    <details class="config-preview project-guide">
+        <summary>@T("附 · 项目规则指引", "Project instructions")</summary>
+        @if (Model.Page.SkillInstructions is {} shortInstructions)
+        {
+            <div class="connector-field">
+                <label for="guide-skill-instructions">@T("精简指引（已安装 Skill）", "Short instructions with Skill installed")</label>
+                <button type="button" class="text-button" data-copy="#guide-skill-instructions">@T("复制精简指引", "Copy short instructions")</button>
+            </div>
+            <textarea id="guide-skill-instructions" rows="3" readonly>@shortInstructions</textarea>
+        }
+        <div class="connector-field">
+            <label for="project-instructions">@T("完整指引", "Full instructions")</label>
+            <button type="button" class="text-button" data-copy="#project-instructions">@T("复制完整指引", "Copy full instructions")</button>
+        </div>
+        <textarea id="project-instructions" rows="4" readonly>@Model.Page.ProjectInstructions</textarea>
+    </details>
+</section>
+<section id="guide-launcher" class="guide-panel binding-guide" role="tabpanel" aria-labelledby="guide-launcher-tab" hidden>
+    <div class="guide-recommendation">
+        <strong>@T("开发机建议优先使用启动器并完成目录绑定", "Recommended on dev machines: use the launcher with folder binding")</strong>
+        <ul>
+            <li>@T("按代码目录隔离独立单项目凭据，切换仓库自动匹配项目与权限，避免多项目串库误写", "Separate credentials by folder so each repository uses its own project and permissions, preventing writes to the wrong project.")</li>
+            <li>@T("高权限主密钥不写入各仓库明文配置，降低误提交与泄露风险", "Keep the primary key out of repository configuration to reduce accidental commits and leaks.")</li>
+            <li>@T("安装时自动同步受管 Skill，无需分别手动配置 MCP 与 Skill", "Setup syncs the managed Skill so you can configure MCP and the Skill together.")</li>
+        </ul>
+    </div>
+    @{ await LauncherSteps("guide-launcher-", project); }
+</section>
+
+@functions {
+    private async Task LauncherSteps(string prefix, Guid? project)
+    {
+        var packaged = Model.Page.HasLauncherPackage;
+        var file = Model.Page.LauncherFile;
+        var package = packaged ? $"./{file}"
+            : $"--allow-remote=root https://github.com/Yafeiml/nodikarta/releases/download/v{RemoteMemory.CoreVersion}/{file}";
+        var endpoint = Model.Page.LauncherEndpoint;
+        void Command(string action, string label, string command)
+        {
+            var fieldId = prefix + action;
+            <div class="command-line">
+                <input id="@fieldId" class="connector-secret" aria-label="@label" readonly value="@command">
+                <button type="button" class="text-button" data-copy="#@fieldId">@T("复制命令", "Copy command")</button>
+            </div>
+        }
+        <section class="guide-step">
+            <div class="connector-field">
+                <h3>@T("① 下载并安装启动器与 Skill", "① Download and install the launcher and Skill")</h3>
+                <small>@T("需要 Node.js 22+（Windows 需 PowerShell 7）", "Requires Node.js 22+ and PowerShell 7 on Windows")</small>
+            </div>
+            @if (packaged)
+            {
+                <a class="micro-button" asp-page="/Connectors" asp-page-handler="Launcher" download="@file">@T("下载启动器", "Download launcher") · @file</a>
+            }
+            @{ Command("install", T("安装启动器与 Skill", "Install the launcher and Skill"), $"npm install -g --ignore-scripts {package} && ndct setup"); }
+            <small>@T("安装启动器并同步内置 Skill，把输出的 stdio 配置合并到客户端一次；之后随时可在 ndct 中选「9 查看 MCP 配置」或「7 检查或更新 Skill」。",
+                "This installs the launcher and syncs the bundled Skill. Merge the printed stdio settings into your client once. Later, choose “9 Show MCP settings” or “7 Check or update Skill” in ndct.")</small>
+        </section>
+        <section class="guide-step">
+            <h3>@T("② 打开 ndct 控制台添加密钥并绑定目录", "② Open the ndct console to add a key and bind a folder")</h3>
+            @{ Command("open", T("打开 ndct 控制台", "Open the ndct console"), "ndct"); }
+            @if (endpoint is not null)
+            {
+                <div class="config-line">
+                    <strong>@T("Core 地址", "Core URL")</strong>
+                    <code id="@(prefix)url">@endpoint</code>
+                    <button type="button" class="text-button" data-copy="#@(prefix)url">@T("复制地址", "Copy URL")</button>
+                </div>
+                @if (Model.Page.ConfirmLanHttp)
+                {
+                    <p class="guide-note">@T("HTTP 会明文传输密钥和项目资料。仅在可信局域网中核对地址后输入 y，按回车取消。", "HTTP sends your key and project data in plain text. Only type y after checking the address on a trusted LAN. Press Enter to cancel.")</p>
+                }
+            }
+            else
+            {
+                <p class="guide-note">@T("当前地址不适用于启动器。按提示输入 Core 的 HTTPS 地址，或使用可信局域网内的私有 IPv4 地址和端口。", "This address cannot be used by the launcher. Enter the Core HTTPS URL or a private IPv4 address and port on a trusted LAN.")</p>
+            }
+            <p class="guide-note">@T($"在项目根目录运行 ndct，选「1 添加密钥」（/login），输入{(endpoint is null ? "" : "上方 ")}Core 地址并粘贴本密钥，按提示选择当前目录和项目后回车绑定。",
+                $"Run ndct in the project root and choose “1 Add API key” (/login). Enter the Core URL{(endpoint is null ? "" : " above")} and paste the key at the hidden prompt. Select the current folder and project, then press Enter to bind.")</p>
+            <p class="guide-note">@T("其他项目目录只需进入目录运行 ndct，选「2 绑定或切换项目」（/bind）。",
+                "For another project, run ndct in its folder and choose “2 Bind or switch project” (/bind).")</p>
+        </section>
+        <section class="guide-step">
+            <h3>@T("③ 核对权限并重连 MCP", "③ Verify access and reconnect MCP")</h3>
+            <p class="guide-note">@T("在 ndct 选「3 核对当前权限」（/status）确认当前目录的项目与读写边界，然后重连客户端 MCP。",
+                "In ndct, choose “3 Verify access” (/status) to confirm the project and read/write permissions for this folder, then reconnect MCP in your client.")</p>
+        </section>
+        <details class="config-preview">
+            <summary>@T("更多控制台菜单与命令行速查", "More console options and command-line reference")</summary>
+            <p class="guide-note">@T("4 授权项目（刷新列表）/projects · 5 解绑目录 /unbind · 6 移除本机密钥 /logout · 7 检查或更新 Skill /skill · 8 命令帮助 /help · 9 查看 MCP 配置 /setup · 10 更换密钥 /rotate · 11 检查或更新启动器 /update",
+                "4 Authorized projects (refresh list) /projects · 5 Unbind a folder /unbind · 6 Remove local key /logout · 7 Check or update Skill /skill · 8 Command help /help · 9 Show MCP settings /setup · 10 Replace rotated key /rotate · 11 Check or update launcher /update")</p>
+            @{ Command("login", T("添加密钥", "Add API key"), "nodicarta login" + (endpoint is null ? "" : " " + endpoint)); }
+            @if (endpoint is not null)
+            {
+                <p class="guide-note">@T("如需更换 Core 地址，运行", "To enter a different Core URL, run") <code>nodicarta login</code>@T("。", ".")</p>
+            }
+            <p class="guide-note">@T("单个项目按回车绑定，输入 n 可稍后绑定。多个项目输入序号绑定，直接回车会跳过。", "For one project, press Enter to bind or type n to bind later. For several projects, enter a project number to bind or press Enter to skip.")</p>
+            @{ Command("bind", T("绑定或切换项目", "Bind or switch project"), "nodicarta bind" + (project is Guid pid ? " " + pid : "")); }
+            <small>@T("多把密钥授权同一项目时，追加 --key-id 本机密钥ID。", "If multiple keys grant access to this project, append --key-id KEY_ID.")</small>
+            @{ Command("status", T("核对当前权限", "Verify access"), "nodicarta status"); }
+            <a href="@T("https://github.com/Yafeiml/nodikarta/blob/main/launcher/README.zh-CN.md","https://github.com/Yafeiml/nodikarta/blob/main/launcher/README.md")" target="_blank" rel="noreferrer">@T("启动器使用说明", "Launcher guide")</a>
+        </details>
+    }
+}

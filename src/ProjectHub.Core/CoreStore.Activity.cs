@@ -7,7 +7,7 @@ public sealed record AdminActivity(long Id, DateTimeOffset OccurredAt, string Ac
     Guid? ProjectId, Guid? HistoricalSourceId, Guid? ActorId, Guid? ObjectId, Guid? RequestId, string? HistoricalLabel,
     string? ActorLabel, string? Client, string? ClientVersion, string? Entry, string? Ip, string? TraceId,
     string? Detail, Guid? ReplacedBySourceId, long? ObjectVersion, int? MatchCount, DateTimeOffset? OriginAt, bool IsReplay,
-    Guid? ConnectorId = null, string? ConnectorLabel = null);
+    Guid? ConnectorId = null, string? ConnectorLabel = null, int EventCount = 1, DateTimeOffset? FirstOccurredAt = null);
 public sealed record ActivityCoverage(DateTimeOffset StartedAt, long MissedCount, DateTimeOffset? FirstMissedAt, DateTimeOffset? LastMissedAt);
 
 public sealed partial class CoreStore
@@ -56,12 +56,13 @@ public sealed partial class CoreStore
     {
         await using var cmd = new NpgsqlCommand("""
             INSERT INTO projecthub.audit_log(actor_id,action,project_id,object_id,object_version,
-                request_id,detail,client_name,entry,source_ip,trace_id,result,is_diagnostic,match_count,connector_id)
+                request_id,detail,client_name,client_version,entry,source_ip,trace_id,result,is_diagnostic,match_count,connector_id)
             VALUES ($1::uuid,$2,$3::uuid,$4::uuid,$5::bigint,$6::uuid,$7::text,$8::text,$9::text,
-                $10::inet,$11::text,$12,$13,$14::int,$15::uuid)
+                $10::text,$11::inet,$12::text,$13,$14,$15::int,$16::uuid)
             """, conn, tx);
         object?[] values = [actorId, action, projectId, objectId, version, requestId, detail,
-            source?.Client, source?.Entry, source?.Ip, source?.Trace, result, diagnostic, source?.MatchCount, source?.ConnectorId];
+            source?.Client, source?.ClientVersion, source?.Entry, source?.Ip, source?.Trace,
+            result, diagnostic, source?.MatchCount, source?.ConnectorId];
         foreach (var value in values) cmd.Parameters.Add(new NpgsqlParameter { Value = value ?? DBNull.Value });
         await cmd.ExecuteNonQueryAsync(cancellation);
     }

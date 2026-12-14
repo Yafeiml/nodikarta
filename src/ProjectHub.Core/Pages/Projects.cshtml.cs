@@ -11,7 +11,7 @@ public sealed class ProjectsModel(CoreStore store) : PageModel
     public IReadOnlyList<AdminProject> Projects { get; private set; } = [];
     public string Search { get; private set; } = "";
     public int Number { get; private set; }
-    public bool More { get; private set; }
+    public long TotalCount { get; private set; }
     public string Name { get; private set; } = "";
     public Guid RequestId { get; private set; } = Guid.NewGuid();
     public string? Error { get; private set; }
@@ -20,9 +20,7 @@ public sealed class ProjectsModel(CoreStore store) : PageModel
     {
         Search = q?.Trim() ?? "";
         Number = Math.Clamp(number, 1, 1_000_000);
-        var rows = await store.AdminProjectsAsync(AdminSession.OwnerId(User), Search, AdminUi.Offset(Number), AdminUi.PageSize + 1);
-        Projects = rows.Take(AdminUi.PageSize).ToList();
-        More = rows.Count > AdminUi.PageSize;
+        (Projects, TotalCount) = await store.AdminProjectsAsync(AdminSession.OwnerId(User), Search, AdminUi.Offset(Number), AdminUi.PageSize);
     }
 
     public async Task<IActionResult> OnPostAsync()

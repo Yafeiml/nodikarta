@@ -14,14 +14,13 @@ public sealed class MemberHomeModel(CoreStore store,IConfiguration configuration
     public string? Token { get; private set; }
     public MemberProject? Selected { get; private set; }
     public string? PasswordError { get; private set; }
-    public string LauncherFile => $"nodicarta-{RemoteMemory.CoreVersion}.tgz";
-    private string LauncherPath => Path.Combine(AppContext.BaseDirectory,"launcher-dist",LauncherFile);
-    public bool HasLauncherPackage => System.IO.File.Exists(LauncherPath);
+    public string LauncherFile => LauncherPackage.FileName;
+    public bool HasLauncherPackage => LauncherPackage.Available;
     private Guid Member=>MemberSession.Id(User);
     private long SessionVersion=>MemberSession.Version(User);
 
-    public IActionResult OnGetLauncher() => HasLauncherPackage
-        ? PhysicalFile(LauncherPath,"application/gzip",LauncherFile) : NotFound();
+    public IActionResult OnGetLauncher() => LauncherPackage.Open() is { } stream
+        ? File(stream,"application/gzip",LauncherFile) : NotFound();
 
     public IActionResult OnGetSkill() => File(NodicartaSkill.Archive(),"application/zip","nodicarta-skill.zip");
 

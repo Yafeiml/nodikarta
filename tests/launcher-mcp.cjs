@@ -15,7 +15,7 @@ const call = (name,args={})=>({name,arguments:args});
 const frame = payload=>JSON.stringify({jsonrpc:'2.0',...payload})+'\n';
 const tools = [{name:'list_projects'},{name:'get_project_snapshot'}];
 
-async function fixture(t, useRoots=false) {
+async function fixture(t, useRoots=false, clientInfo) {
     const state = {requests:[],resolutions:[],mode:'ok'};
     const project = {projectId:randomUUID(),name:'Test project',accessMode:'readOnly'};
     const key = token();
@@ -23,10 +23,11 @@ async function fixture(t, useRoots=false) {
         let raw='';
         for await (const chunk of req) raw+=chunk;
         const {method,params,id} = JSON.parse(raw);
-        state.requests.push({method,params,id});
+        const clientHeaders=Object.fromEntries(Object.entries(req.headers).filter(([key])=>key.startsWith('x-nodicarta-')));
+        state.requests.push({method,params,id,clientHeaders});
         assert.equal(req.method,'POST');
         assert.ok(req.headers.authorization==='Bearer '+key);
-        assert.ok(!raw.includes(key)&&!raw.includes(root));
+        assert.ok(!raw.includes(key)&&!raw.includes(root)&&!JSON.stringify(req.headers).includes(root));
         assert.match(req.headers.accept,/text\/event-stream/);
         if (state.mode==='redirect') return res.writeHead(307,{Location:'/elsewhere'}).end();
         if (state.mode==='revoked') return res.writeHead(401).end(key);
@@ -83,7 +84,7 @@ async function fixture(t, useRoots=false) {
         server.close();
     });
     const capabilities=useRoots?{roots:{listChanged:true}}:{};
-    const hello=await one('initialize',{protocolVersion:'2025-06-18',capabilities});
+    const hello=await one('initialize',{protocolVersion:'2025-06-18',capabilities,clientInfo});
     assert.equal(hello.result.protocolVersion,'2025-06-18');
     assert.equal(state.requests.length,0);
     send({method:'notifications/initialized'});
@@ -102,6 +103,38 @@ test('stdio, SSE and JSON, no transport metadata forwarded, Core tool errors pre
     assert.equal(failure.content[0].text,'forbidden');
     assert.ok(f.resolutions.every(r=>r.roots===null));
     assert.equal((await f.one('roots/list')).error.code,-32601);
+    assert.ok(f.requests.every(r=>Object.keys(r.clientHeaders).length===0));
+});
+
+test('only sanitized host labels accompany session identity, discovery and tool calls',async t=>{
+    const f=await fixture(t,false,{name:'  Cherry Studio ',version:' 1.2.0 ',title:root,websiteUrl:root});
+    const _meta={'io.modelcontextprotocol/clientInfo':{name:'Override',version:'9'},path:root};
+    assert.deepEqual((await f.one('tools/list',{_meta})).result.tools,tools);
+    const result=await f.one('tools/call',{...call('get_project_snapshot'),_meta});
+    assert.equal(result.result.content[0].text,'榉木廊');
+    assert.deepEqual(f.requests.map(r=>r.params),[call('list_projects'),{},call('list_projects'),call('get_project_snapshot')]);
+    for (const request of f.requests) {
+        assert.deepEqual(request.clientHeaders,{'x-nodicarta-client':'Cherry Studio','x-nodicarta-client-version':'1.2.0'});
+        assert.notEqual(request.id,result.id);
+    }
+    assert.deepEqual(await identify(f.grant),f.project);
+    assert.deepEqual(f.requests.at(-1).clientHeaders,{});
+});
+
+test('invalid host names suppress both headers, invalid versions leave just the name',async t=>{
+    const check=async(clientInfo,expected)=>{
+        const f=await fixture(t,false,clientInfo);
+        assert.deepEqual((await f.one('tools/list')).result.tools,tools);
+        assert.equal(f.requests.length,2);
+        for (const r of f.requests) assert.deepEqual(r.clientHeaders,expected);
+    };
+    const unsafe=['','   ',42,{},'host,a','ncl_0123456789abcdef','prefix NCM_0123456789ABCDEF',
+        'C:\\private','/workspace','a\tb','a\r\nb','非 ASCII'];
+    for (const name of [...unsafe,'a'.repeat(65)]) await check({name,version:'1.0'},{});
+    for (const version of [...unsafe,'v 1','a'.repeat(49)])
+        await check({name:'Host',version},{'x-nodicarta-client':'Host'});
+    const name='a'.repeat(64),version='1'.repeat(48);
+    await check({name,version},{'x-nodicarta-client':name,'x-nodicarta-client-version':version});
 });
 
 test('unbound sessions have no project tools and cannot choose a path in arguments',async t=>{

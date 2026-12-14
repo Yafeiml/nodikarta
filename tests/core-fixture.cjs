@@ -76,7 +76,7 @@ async function projectId(page, name) {
 
 async function openProjectCreation(page) {
     await page.goto('/projects');
-    const button = page.locator('.page-head [data-open="create-project"]');
+    const button = page.locator('.ledger-bar .bar-tools [data-open="create-project"]');
     if (await button.count() && !await page.locator('#create-project').isVisible()) await button.click();
     return page.locator('form').filter({has: page.locator('#name')});
 }

@@ -33,8 +33,8 @@ function resolveLanguage({platform,env,osLanguage}) {
 const language=resolveLanguage({platform:process.platform,env:process.env,osLanguage:displayLanguage()});
 const t=(zh,en)=>language==='zh'?zh:en;
 function accessLabel({accessMode,audience},cli=false) {
-    if (audience==='published') return t('仅已发布','Published only');
-    if (audience==='support') return t('客服','Support');
-    return accessMode==='readWrite'?t('读写',cli?'readWrite':'Read/write'):t('只读',cli?'readOnly':'Read only');
+    if (audience==='published') return t('公开资料 · 只读','Public · Read');
+    if (audience==='support') return t('公开资料 · 含反馈','Public · Feedback');
+    return accessMode==='readWrite'?t('内部资料 · 读写','Internal · Edit'):t('内部资料 · 只读','Internal · Read');
 }
 module.exports={t,resolveLanguage,accessLabel};

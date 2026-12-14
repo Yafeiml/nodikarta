@@ -27,6 +27,7 @@ internal static class RemoteMemory
 
     public static void AddRemoteMemory(this IServiceCollection services)
     {
+        services.AddSingleton<McpClientCache>();
         services.AddScoped(provider => provider.GetRequiredService<IHttpContextAccessor>().HttpContext!
             .Features.Get<ProjectAccess>() ?? throw new InvalidOperationException("Connector required"));
         services.AddScoped(provider => provider.GetRequiredService<IHttpContextAccessor>().HttpContext!
@@ -38,6 +39,21 @@ internal static class RemoteMemory
             options.ServerInstructions = ProjectGuidance.ServerInstructions;
         })
         .WithHttpTransport(options => options.SessionMode = HttpServerSessionMode.Stateless)
+        .WithMessageFilters(filters => filters.AddIncomingFilter(next => (context, ct) =>
+        {
+            var http = context.Services?.GetRequiredService<IHttpContextAccessor>().HttpContext;
+            if (http?.Features.Get<CoreActivityRequest>() is { Entry: "mcp", ClientFromHeader: false } activity &&
+                http.Features.Get<ConnectorSession>() is { } session)
+            {
+                var agent = http.Request.Headers.UserAgent.ToString();
+                var cache = http.RequestServices.GetRequiredService<McpClientCache>();
+                var client = cache.Resolve(session.Token, activity.Ip, agent, ReportedClient(context.JsonRpcMessage))
+                    ?? McpClient.FromUserAgent(agent);
+                activity.Client = client?.Name;
+                activity.ClientVersion = client?.Version;
+            }
+            return next(context, ct);
+        }))
         // Some hosts give the model content[].text as-is, without another JSON
         // decode. Keep names readable there and retain the default HTML escapes.
         .WithTools<ProjectBriefTools>()
@@ -148,6 +164,37 @@ internal static class RemoteMemory
                 }
             });
         });
+    }
+
+    private static McpClient? ReportedClient(JsonRpcMessage message)
+    {
+        if (message.Context?.ClientInfo is { } info && McpClient.From(info.Name, info.Version) is { } client)
+            return client;
+
+        // The SDK exposes JsonNode parameters, with JsonElement-backed values on the HTTP transport.
+        static string? ReadString(JsonNode? value) =>
+            value is JsonValue field && field.TryGetValue<string>(out var text) ? text : null;
+        static McpClient? ReadInfo(JsonNode? node) => node is JsonObject obj
+            ? McpClient.From(ReadString(obj["name"]), ReadString(obj["version"])) : null;
+
+        var parameters = message switch
+        {
+            JsonRpcRequest request => request.Params,
+            JsonRpcNotification notification => notification.Params,
+            _ => null
+        };
+        if (parameters is not JsonObject args) return null;
+        try
+        {
+            if (args["_meta"] is JsonObject meta &&
+                ReadInfo(meta["io.modelcontextprotocol/clientInfo"]) is { } current) return current;
+            return message is JsonRpcRequest { Method: "initialize" } ? ReadInfo(args["clientInfo"]) : null;
+        }
+        catch (Exception error) when (error is JsonException or InvalidOperationException or ArgumentException)
+        {
+            // Invalid Unicode or duplicate JSON keys in optional metadata cannot block the RPC.
+            return null;
+        }
     }
 
     // Build the preview from the same annotated tool methods that the server

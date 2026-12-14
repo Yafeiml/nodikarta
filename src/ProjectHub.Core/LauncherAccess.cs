@@ -1,14 +1,98 @@
 using System.Net.Http.Headers;
+using System.Security.Cryptography;
 using System.Text.Json;
 using Npgsql;
 using Microsoft.AspNetCore.Http.Features;
 
 namespace ProjectHub.Core;
 
+internal static class LauncherPackage
+{
+    internal static readonly string FileName = $"nodicarta-{RemoteMemory.CoreVersion}.tgz";
+    private static readonly string DirectoryPath = Path.Combine(AppContext.BaseDirectory, "launcher-dist");
+    private static readonly string PackagePath = Path.Combine(DirectoryPath, FileName);
+    internal sealed record Digest(long Length, DateTime LastWriteTimeUtc, string Sha256);
+    private static readonly Lock Gate = new();
+    private static Digest? cached;
+
+    internal static bool Available => Inspect() is not null;
+
+    private static FileInfo? Inspect()
+    {
+        var directory = new DirectoryInfo(DirectoryPath);
+        var file = new FileInfo(PackagePath);
+        return directory.Exists && directory.LinkTarget is null &&
+            (directory.Attributes & FileAttributes.ReparsePoint) == 0 &&
+            file.Exists && file.LinkTarget is null &&
+            (file.Attributes & (FileAttributes.Directory | FileAttributes.Device | FileAttributes.ReparsePoint)) == 0 &&
+            file.Length is >= 1 and <= 10_485_760 ? file : null;
+    }
+
+    // Serve the checked handle, so a later rename cannot redirect the download.
+    internal static FileStream? Open()
+    {
+        if (!Available) return null;
+        FileStream stream;
+        try
+        {
+            stream = File.Open(PackagePath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+        }
+        catch (IOException ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return null;
+        }
+        try
+        {
+            if (stream.CanSeek && Inspect() is { } file && stream.Length == file.Length &&
+                File.GetLastWriteTimeUtc(stream.SafeFileHandle) == file.LastWriteTimeUtc) return stream;
+            stream.Dispose();
+            return null;
+        }
+        catch
+        {
+            stream.Dispose();
+            throw;
+        }
+    }
+
+    internal static Digest? GetDigest()
+    {
+        lock (Gate)
+        {
+            var file = Inspect();
+            if (file is null) return cached = null;
+            if (cached is not null && cached.Length == file.Length && cached.LastWriteTimeUtc == file.LastWriteTimeUtc)
+                return cached;
+            using var stream = Open();
+            if (stream is null) return cached = null;
+            return cached = new(stream.Length, File.GetLastWriteTimeUtc(stream.SafeFileHandle),
+                Convert.ToHexStringLower(SHA256.HashData(stream)));
+        }
+    }
+}
+
 internal static class LauncherAccess
 {
     internal static void MapLauncherAccess(this WebApplication app)
     {
+        app.MapGet("/launcher/release", (HttpContext context) =>
+        {
+            if (context.Request.Headers.ContainsKey("Origin")) return Results.StatusCode(403);
+            var version = RemoteMemory.CoreVersion;
+            var fileName = LauncherPackage.FileName;
+            return LauncherPackage.GetDigest() is { } digest
+                ? Results.Json(new { version, fileName, sha256 = digest.Sha256, size = digest.Length, available = true })
+                : Results.Json(new { version, fileName, available = false });
+        }).AllowAnonymous();
+
+        app.MapGet("/launcher/package", (HttpContext context) =>
+        {
+            if (context.Request.Headers.ContainsKey("Origin")) return Results.StatusCode(403);
+            if (LauncherPackage.Open() is not { } stream) return Results.NotFound();
+            context.Response.Headers.ContentDisposition = $"attachment; filename=\"{LauncherPackage.FileName}\"";
+            return Results.File(stream, "application/gzip");
+        }).AllowAnonymous();
+
         app.MapPost("/launcher/{operation}", async (HttpContext context, string operation, CoreStore store) =>
         {
             var request=context.Request;

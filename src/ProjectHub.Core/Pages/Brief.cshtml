@@ -1,6 +1,9 @@
 @page "/projects/{projectId:guid}/brief"
 @model BriefModel
 @{
+    Layout = "_ProjectShell";
+    ViewData["ProjectShell"] = Model.Project;
+    ViewData["ProjectTab"] = "brief";
     var b=Model.Brief;
     var heading=T("项目说明书","Project brief");
     ViewData["Title"]=b.ProjectName+" · "+heading;
@@ -20,9 +23,9 @@
                         @if(item.Kind=="fact"){<span>@T("历史事实","Historical fact")</span>}
                         @if(item.Scope is {} scope){<span class="brief-tag">@scope</span>}
                         @if(item.Subject is {} subject){<span class="brief-tag">@subject</span>}
-                        @if(item.ObservedAt is {} time){<span>@T("实测于","Observed") <partial name="_Time" model="time"/></span>}
-                        else {<partial name="_Time" model="item.CreatedAt"/>}
                         @if(item.ReviewScope){<a class="brief-alert" asp-page="/Memory" asp-route-projectId="@b.ProjectId">@T("同范围有多条决定，请核对","Several decisions in this scope. Review")</a>}
+                        @if(item.ObservedAt is {} time){<span class="brief-observed">@T("实测于","Observed") <partial name="_Time" model="time"/></span>}
+                        else {<partial name="_Time" model="item.CreatedAt"/>}
                     </div>
                     <h3><a href="@Source(item.ItemId,item.Version)">@item.Title <small>v@(item.Version)</small></a></h3>
                     <p>@item.Body</p>
@@ -39,98 +42,88 @@
                             }
                         </div>
                     }
-                    @if(item.Truncated){<a class="brief-more" href="@Source(item.ItemId,item.Version)">@T("摘录 · 查看完整记录","Excerpt · View full record") →</a>}
+                    @if(item.Truncated){<a class="brief-more" href="@Source(item.ItemId,item.Version)">@T("摘录 · 查看完整记录","Excerpt · View full record")</a>}
                 </article>
             }
         </section>
     }
 }
-<link rel="stylesheet" href="~/brief.css" asp-append-version="true">
-<div class="workspace project-detail project-brief">
-    <nav class="crumb" aria-label="@T("面包屑","Breadcrumb")"><a asp-page="/Projects">@T("项目","Projects")</a> / <a asp-page="/Project" asp-route-id="@b.ProjectId">@b.ProjectName</a> / @heading</nav>
-    <header class="page-head">
-        <div>
-            <h1>@b.ProjectName</h1>
-            <div class="meta"><span>@T("按当前记录生成","Generated from project records")</span><partial name="_Time" model="b.AsOf"/>
-                <span>@T("各栏最多列出最近 5 条","Up to 5 recent entries per section")</span></div>
-        </div>
-        <a class="secondary" asp-page="/Connectors" asp-route-projectId="@b.ProjectId">@T("智能体接入","Connectors")</a>
-    </header>
-    <nav class="tabs" aria-label="@T("项目详情","Project details")">
-        <a asp-page="/Brief" asp-route-projectId="@b.ProjectId" aria-current="page">@heading</a>
-        <a asp-page="/Project" asp-route-id="@b.ProjectId">@T("项目记忆","Knowledge")</a>
-        <a asp-page="/Project" asp-route-id="@b.ProjectId" asp-route-tab="assets">@T("附件","Attachments")</a>
-        <a asp-page="/ApiCatalog" asp-route-projectId="@b.ProjectId">@T("接口清单","API catalog")</a>
-        <a asp-page="/Feedback" asp-route-projectId="@b.ProjectId">@T("反馈中心","Feedback")</a>
-        <a asp-page="/Publications" asp-route-projectId="@b.ProjectId">@T("对外发布","Publications")</a>
-        <a asp-page="/Memory" asp-route-projectId="@b.ProjectId">@T("记忆检查","Memory checks")</a>
-        <a asp-page="/Project" asp-route-id="@b.ProjectId" asp-route-tab="activity">@T("活动记录","Activity log")</a>
-    </nav>
-    <div class="brief-columns">
-        <div>
-            @{await EntrySection("decisions",T("现行决定","Current decisions"),b.Decisions,T("暂无现行决定。","No current decisions."));}
-            @{await EntrySection("background",T("未分类记录","Unclassified records"),b.Background,T("暂无未分类记录。","No unclassified records."));}
-            @{await EntrySection("observations",T("最后实测","Last observations"),b.Observations,T("暂无实测记录。","No observations on record."));}
-            @{await EntrySection("history",T("历史依据","Historical evidence"),b.History,T("暂无历史事实或旧修订。","No historical facts or earlier revisions."));}
-        </div>
-        <div>
-            <section id="handoffs" class="panel">
-                <div class="panel-head">
-                    <h2>@T("待办与待确认","Open handoffs") <span class="list-count">@b.Handoffs.Count</span></h2>
-                    <a asp-page="/Memory" asp-route-projectId="@b.ProjectId">@T("记忆检查","Memory checks")</a>
-                </div>
-                @if(b.Handoffs.Count==0){<p class="brief-empty">@T("暂无未结交接。","No open handoffs.")</p>}
-                @foreach(var item in b.Handoffs.Items)
-                {
-                    <article class="brief-row">
-                        <h3><a href="@Source(item.ItemId,item.Version)">@item.Title <small>v@(item.Version)</small></a></h3>
-                        @if(item.NextStep is {} step){<p><span class="brief-tag">@T("下一步","Next")</span> @step</p>}
-                        @if(item.PendingApproval is {} pending){<p><span class="brief-alert">@T("待确认","Pending")</span> @pending</p>}
-                    </article>
-                }
-            </section>
-            @if (b.Feedback is {} feedback)
-            {
-                <section id="feedback" class="panel">
-                    <div class="panel-head"><h2>@T("用户反馈","Feedback") <span class="list-count">@feedback.Total</span></h2>
-                        <a asp-page="/Feedback" asp-route-projectId="@b.ProjectId">@T("反馈中心","Feedback center")</a>
-                    </div>
-                    @if(feedback.Total==0){<p class="brief-empty">@T("暂无用户反馈。","No feedback received.")</p>}
-                    else {
-                        <dl class="brief-metrics">
-                            <div><dt>@T("未解决","Unresolved")</dt><dd>@feedback.Open</dd></div>
-                            <div><dt>@T("待审核","In review")</dt><dd>@feedback.InReview</dd></div>
-                            <div><dt>@T("等用户确认","Awaiting user")</dt><dd>@feedback.AwaitingConfirmation</dd></div>
-                        </dl>
-                    }
-                </section>
-            }
-            <section id="publications" class="panel">
-                <div class="panel-head"><h2>@T("已发布说明","Published guidance") <span class="list-count">@b.Publications.Count</span></h2>
-                    <a asp-page="/Publications" asp-route-projectId="@b.ProjectId" asp-route-filter="live">@T("对外发布","Publications")</a>
-                </div>
-                @if(b.Publications.Count==0){<p class="brief-empty">@T("暂无有效的对外说明。","No active public guidance.")</p>}
-                @foreach(var item in b.Publications.Items){
-                    <article class="brief-row">
-                        <h3>@item.Title</h3>
-                        <p>@item.Body@(item.Truncated?"…":"")</p>
-                        <div class="brief-source"><a href="@Source(item.ItemId,item.Version)">@T("内部来源","Internal source") · v@(item.Version)</a><partial name="_Time" model="item.PublishedAt"/></div>
-                    </article>
-                }
-            </section>
-            <section id="apis" class="panel">
-                <div class="panel-head"><h2>@T("已上线接口","Released APIs") <span class="list-count">@b.ReleasedApis.Count</span></h2>
-                    <a asp-page="/ApiCatalog" asp-route-projectId="@b.ProjectId" asp-route-filter="live">@T("接口清单","API catalog")</a>
-                </div>
-                @if(b.ReleasedApis.Count==0){<p class="brief-empty">@T("暂无已确认上线的接口。","No confirmed API releases.")</p>}
-                @foreach(var api in b.ReleasedApis.Items){
-                    <article class="brief-row">
-                        <h3><a asp-page="/ApiCatalog" asp-route-projectId="@b.ProjectId" asp-route-filter="live" asp-route-q="@(api.Route[..Math.Min(200,api.Route.Length)])"><span class="brief-tag">@api.Method</span> <code>@api.Route</code></a></h3>
-                        <p>@api.Purpose</p>
-                        <div class="brief-origin">@api.Release · v@(api.Version)</div>
-                    </article>
-                }
-            </section>
-        </div>
+<div class="ledger-bar">
+    <div class="bar-summary">
+        <strong>@heading</strong>
+        <span><partial name="_Time" model="b.AsOf"/></span>
+        <span>@T("按当前记录生成，各栏最多列出最近 5 条","Generated from project records, up to 5 entries per section")</span>
     </div>
+    <div class="bar-tools">
+        <a class="secondary" asp-page="/Project" asp-route-id="@b.ProjectId">@T("浏览全部记忆","Browse all memory")</a>
+    </div>
+</div>
+<div class="panel ledger-scroll" tabindex="0" role="region" aria-label="@heading">
+<div class="brief-columns">
+    <div>
+        @{await EntrySection("decisions",T("现行决定","Current decisions"),b.Decisions,T("暂无现行决定。","No current decisions."));}
+        @{await EntrySection("background",T("未分类记录","Unclassified records"),b.Background,T("暂无未分类记录。","No unclassified records."));}
+        @{await EntrySection("observations",T("最后实测","Last observations"),b.Observations,T("暂无实测记录。","No observations on record."));}
+        @{await EntrySection("history",T("历史依据","Historical evidence"),b.History,T("暂无历史事实或旧修订。","No historical facts or earlier revisions."));}
+    </div>
+    <div>
+        <section id="handoffs" class="panel">
+            <div class="panel-head">
+                <h2>@T("待办与待确认","Open handoffs") <span class="list-count">@b.Handoffs.Count</span></h2>
+                <a asp-page="/Memory" asp-route-projectId="@b.ProjectId">@T("记忆检查","Memory checks")</a>
+            </div>
+            @if(b.Handoffs.Count==0){<p class="brief-empty">@T("暂无未结交接。","No open handoffs.")</p>}
+            @foreach(var item in b.Handoffs.Items)
+            {
+                <article class="brief-row">
+                    <h3><a href="@Source(item.ItemId,item.Version)">@item.Title <small>v@(item.Version)</small></a></h3>
+                    @if(item.NextStep is {} step){<p><span class="brief-tag">@T("下一步","Next")</span> @step</p>}
+                    @if(item.PendingApproval is {} pending){<p><span class="brief-alert">@T("待确认","Pending")</span> @pending</p>}
+                </article>
+            }
+        </section>
+        @if (b.Feedback is {} feedback)
+        {
+            <section id="feedback" class="panel">
+                <div class="panel-head"><h2>@T("用户反馈","Feedback") <span class="list-count">@feedback.Total</span></h2>
+                    <a asp-page="/Feedback" asp-route-projectId="@b.ProjectId">@T("反馈中心","Feedback center")</a>
+                </div>
+                @if(feedback.Total==0){<p class="brief-empty">@T("暂无用户反馈。","No feedback received.")</p>}
+                else {
+                    <dl class="brief-metrics">
+                        <div><dt>@T("未解决","Unresolved")</dt><dd>@feedback.Open</dd></div>
+                        <div><dt>@T("待审核","In review")</dt><dd>@feedback.InReview</dd></div>
+                        <div><dt>@T("等用户确认","Awaiting user")</dt><dd>@feedback.AwaitingConfirmation</dd></div>
+                    </dl>
+                }
+            </section>
+        }
+        <section id="publications" class="panel">
+            <div class="panel-head"><h2>@T("已发布说明","Published guidance") <span class="list-count">@b.Publications.Count</span></h2>
+                <a asp-page="/Publications" asp-route-projectId="@b.ProjectId" asp-route-filter="live">@T("公开资料","Public content")</a>
+            </div>
+            @if(b.Publications.Count==0){<p class="brief-empty">@T("暂无有效的对外说明。","No active public guidance.")</p>}
+            @foreach(var item in b.Publications.Items){
+                <article class="brief-row">
+                    <h3>@item.Title</h3>
+                    <p>@item.Body@(item.Truncated?"…":"")</p>
+                    <div class="brief-source"><a href="@Source(item.ItemId,item.Version)">@T("内部来源","Internal source") · v@(item.Version)</a><partial name="_Time" model="item.PublishedAt"/></div>
+                </article>
+            }
+        </section>
+        <section id="apis" class="panel">
+            <div class="panel-head"><h2>@T("已上线接口","Released APIs") <span class="list-count">@b.ReleasedApis.Count</span></h2>
+                <a asp-page="/ApiCatalog" asp-route-projectId="@b.ProjectId" asp-route-filter="live">@T("接口清单","API catalog")</a>
+            </div>
+            @if(b.ReleasedApis.Count==0){<p class="brief-empty">@T("暂无已确认上线的接口。","No confirmed API releases.")</p>}
+            @foreach(var api in b.ReleasedApis.Items){
+                <article class="brief-row">
+                    <h3><a asp-page="/ApiCatalog" asp-route-projectId="@b.ProjectId" asp-route-filter="live" asp-route-q="@(api.Route[..Math.Min(200,api.Route.Length)])"><span class="brief-tag">@api.Method</span> <code>@api.Route</code></a></h3>
+                    <p>@api.Purpose</p>
+                    <div class="brief-origin">@api.Release · v@(api.Version)</div>
+                </article>
+            }
+        </section>
+    </div>
+</div>
 </div>

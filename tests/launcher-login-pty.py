@@ -226,7 +226,7 @@ def check(cli, host):
         login(cli, workspace, env, [ask, *approve, (hidden, "\x03")], success=False)
         assert count() == 0 and not file.exists()
         result = login(cli, workspace, env, [ask, *approve, (hidden, TOKEN + "\r"), ("[Y/n]", "n\r")])
-        assert all(label in result for label in ("API key added", "Local key ID", KEY_HINT, "Demo Garden", "readWrite"))
+        assert all(label in result for label in ("API key added", "Local key ID", KEY_HINT, "Demo Garden", "Internal · Edit"))
         state = json.loads(file.read_text())
         assert len(state["grants"]) == 1 and not state["bindings"]
         login(cli, workspace, env, [*approve, (hidden, TOKEN + "\r"), ("[Y/n]", "\r")], url + "/mcp")
@@ -238,7 +238,7 @@ def check(cli, host):
                 dialog = [("Core 地址", other + "\r"), ("[y/N]", "是\r"),
                           ("输入隐藏", TOKEN + "\r"), ("[Y/n]", "是\r")]
                 result = login(cli, workspace, dict(env, LANG="zh_CN.UTF-8"), dialog, "--replace", success=False)
-                assert all(part in result for part in ("明文", other, "已添加密钥", "读写", "未更改目录绑定"))
+                assert all(part in result for part in ("明文", other, "已添加密钥", "内部资料 · 读写", "未更改目录绑定"))
                 after = json.loads(file.read_text())
                 assert requests() > 0 and len(after["grants"]) == 2
                 assert after["bindings"] == state["bindings"]
@@ -274,7 +274,7 @@ def check_multi(cli):
         check_stdio(cli,other,env)
         print("PASS b skips on Enter and binds only the explicitly selected project")
         result = login(cli, workspace, env, [hidden, ("Project number","9\r"), ("Project number","2\r")], url)
-        assert "Second Garden" in result and "readOnly" in result
+        assert "Second Garden" in result and "Internal · Read" in result
         after = json.loads(file.read_text())
         assert len(after["grants"]) == 1 and len(after["bindings"]) == 2 and TOKEN not in file.read_text()
         check_stdio(cli,workspace,env,("Second Garden","readOnly"))
@@ -291,13 +291,13 @@ def check_messages(cli):
         english = dict(env, LC_ALL="fr_FR.UTF-8")
         result = login(cli, workspace, env, [("输入隐藏", TOKEN + "\r"),
                                               ("项目序号", "2\r")], url, command="l")
-        assert all(text in result for text in ("已添加密钥", "本机密钥 ID", KEY_HINT, "读写", "只读"))
+        assert all(text in result for text in ("已添加密钥", "本机密钥 ID", KEY_HINT, "内部资料 · 读写", "内部资料 · 只读"))
         assert all(text not in result for text in ("readOnly", "readWrite", "Signed in", "登录 ID", "API key added"))
         assert "常用命令" in login(cli, workspace, env, [], command="h")
         assert "Quick reference" in login(cli, workspace, english, [], command="h")
-        assert "只读" in login(cli, workspace, env, [], command="p")
+        assert "内部资料 · 只读" in login(cli, workspace, env, [], command="p")
         status = login(cli, workspace, env, [], command="s")
-        assert "Core 已确认项目权限" in status and "只读" in status
+        assert "Core 已确认项目权限" in status and "内部资料 · 只读" in status
         assert "Verified by Core" in login(cli, workspace, english, [], command="s")
         assert "目录已解绑" in login(cli, workspace, env, [], command="u")
         before = count()
@@ -382,6 +382,7 @@ def check_menu(cli):
         missing = Path(tmp) / "missing"
         result = menu("2", ("Choose a folder", "0\r"), "b", other, ("Folder path", "\r"),
                       "2", other, ("Folder path", str(missing) + "\r"), "q")
+        assert "Last known Internal · Edit" in result
         assert "Project number to bind" not in result and not missing.exists()
         assert json.loads(file.read_text()) == original
 
@@ -420,7 +421,7 @@ def check_menu(cli):
         check_stdio(cli, workspace, env)
 
         result = menu("b", ("选择目录", "1\r"), ("项目序号", "2\r"), ("[y/N]", "是\r"), "3", "q", language=chinese)
-        assert "Core 已确认项目权限" in result and "只读" in result
+        assert "Core 已确认项目权限" in result and "内部资料 · 只读" in result
         switched = json.loads(file.read_text())
         assert len(switched["bindings"]) == 1 and switched["bindings"] != original["bindings"]
         check_stdio(cli, workspace, env, ("Second Garden", "readOnly"))

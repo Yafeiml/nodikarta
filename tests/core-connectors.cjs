@@ -153,7 +153,7 @@ module.exports = async function checkConnectors({origin, admin, submitForm, data
         const issued = responses.find(r=>r.ok);
         assert.match(issued.headers.get('cache-control'), /no-store/);
         const html = await issued.text();
-        const token = html.match(/<input id="connector-token"[^>]*value="(ncm_[A-F0-9]{64})"/)?.[1];
+        const token = html.match(/<code id="connector-token"[^>]*class="secret-plain"[^>]*>(ncm_[A-F0-9]{64})<\/code>/)?.[1];
         assert.ok(token && html.includes('Streamable HTTP') && html.includes('mcpServers'));
         assert.ok(!/octop-config|codex-config|bearer_token_env_var|X-Nodicarta-Client/i.test(html));
         const prompt=html.match(/<textarea id="agent-setup"[^>]*>([^<]+)<\/textarea>/)?.[1];

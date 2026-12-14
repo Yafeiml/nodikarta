@@ -22,7 +22,6 @@ public sealed class ConnectorsModel(CoreStore store, IConfiguration configuratio
     public IReadOnlyList<KeyView> Keys { get; private set; } = [];
     public KeyView? Editing { get; private set; }
     public KeyView? Configured { get; private set; }
-    public IReadOnlyDictionary<Guid, string> Permissions { get; private set; } = new Dictionary<Guid, string>();
     public Guid? ProjectId { get; private set; }
     public Guid RequestId { get; } = Guid.NewGuid();
     public string Name { get; private set; } = "";
@@ -33,17 +32,19 @@ public sealed class ConnectorsModel(CoreStore store, IConfiguration configuratio
     public string? SetupPrompt { get; private set; }
     public string? ProjectInstructions { get; private set; }
     public string? SkillInstructions { get; private set; }
+    public string? AlwaysOnRule { get; private set; }
     public ManagedConnector? Selected { get; private set; }
     public ConnectorHandoff? Handoff { get; private set; }
     public ConnectorReceipt? RequestedReceipt { get; private set; }
     public string Endpoint { get; private set; } = "";
+    public string SelfHostedSkillZipUrl { get; private set; } = "";
+    public string SelfHostedSkillEntryUrl { get; private set; } = "";
     public string? LauncherEndpoint { get; private set; }
     public bool ConfirmLanHttp { get; private set; }
-    public string LauncherFile => $"nodicarta-{RemoteMemory.CoreVersion}.tgz";
-    private string LauncherPath => Path.Combine(AppContext.BaseDirectory, "launcher-dist", LauncherFile);
-    public bool HasLauncherPackage => System.IO.File.Exists(LauncherPath);
-    public IActionResult OnGetLauncher() => HasLauncherPackage
-        ? PhysicalFile(LauncherPath, "application/gzip", LauncherFile) : NotFound();
+    public string LauncherFile => LauncherPackage.FileName;
+    public bool HasLauncherPackage => LauncherPackage.Available;
+    public IActionResult OnGetLauncher() => LauncherPackage.Open() is { } stream
+        ? File(stream, "application/gzip", LauncherFile) : NotFound();
 
     private void PrepareLauncherLogin()
     {
@@ -68,7 +69,8 @@ public sealed class ConnectorsModel(CoreStore store, IConfiguration configuratio
     public async Task<IActionResult> OnGetAsync(Guid? projectId = null, Guid? connectorId = null, Guid? receiptId = null,
         Guid? editKey = null)
     {
-        if (!ModelState.IsValid || (receiptId.HasValue && !connectorId.HasValue)) return BadRequest();
+        if (!ModelState.IsValid || (receiptId.HasValue && !connectorId.HasValue)
+            || (editKey.HasValue && connectorId.HasValue)) return BadRequest();
         Projects = await store.ListProjectsAsync(OwnerId);
         if (projectId.HasValue && !Projects.Any(p => p.ProjectId == projectId)) return NotFound();
         ProjectId = projectId;
@@ -84,15 +86,16 @@ public sealed class ConnectorsModel(CoreStore store, IConfiguration configuratio
         {
             Editing = Keys.SingleOrDefault(k => k.Id == editKey && k.Active.Count > 0 && k.Active[0].MemberId is null);
             if (Editing is null) return NotFound();
-            Permissions = Editing.Active.ToDictionary(g => g.ProjectId, g => g.Audience=="internal"?g.AccessMode:g.Audience);
         }
-        else if ((projectId ?? (Projects.Count == 1 ? Projects[0].ProjectId : (Guid?)null)) is Guid preselect)
-            Permissions = new Dictionary<Guid, string> { [preselect] = "published" };
         var root = configuration["ProjectHub:PublicUrl"];
-        Endpoint = string.IsNullOrWhiteSpace(root)
-            ? UriHelper.BuildAbsolute(Request.Scheme, Request.Host, Request.PathBase, "/mcp")
-            : new Uri(new Uri(root), "/mcp").AbsoluteUri;
+        var origin = string.IsNullOrWhiteSpace(root)
+            ? UriHelper.BuildAbsolute(Request.Scheme, Request.Host, Request.PathBase).TrimEnd('/')
+            : new Uri(root).GetLeftPart(UriPartial.Authority);
+        Endpoint = origin + "/mcp";
+        SelfHostedSkillZipUrl = origin + "/skills/nodicarta.zip";
+        SelfHostedSkillEntryUrl = origin + "/skills/nodicarta/SKILL.md";
         PrepareLauncherLogin();
+        if (Editing is not null) SetInstructions(Editing, Editing.Active[0]);
         if (connectorId.HasValue)
         {
             Selected = grants.FirstOrDefault(c => c.Id == connectorId.Value && (!projectId.HasValue || c.ProjectId == projectId));
@@ -108,34 +111,86 @@ public sealed class ConnectorsModel(CoreStore store, IConfiguration configuratio
         return Page();
     }
 
+    public async Task<IActionResult> OnPostCopySecretAsync([FromForm] Guid keyId)
+    {
+        Response.Headers.CacheControl = "no-store";
+        if (!ModelState.IsValid || keyId == Guid.Empty || Request.Form["keyId"].Count != 1) return BadRequest();
+        try
+        {
+            var (status, token) = await store.RevealConnectorSecretAsync(OwnerId, AdminSession.Version(User), keyId);
+            return status switch
+            {
+                ConnectorSecretStatus.Available => new JsonResult(new { token }),
+                ConnectorSecretStatus.Legacy => ConflictMessage(WebText.T(
+                    "旧密钥未留存可复制密文，请在「管理」中轮转密钥后即可随时复制。",
+                    "This older key has no encrypted copy. Rotate it under Manage to enable copying.")),
+                ConnectorSecretStatus.DecryptionFailed => ConflictMessage(WebText.T(
+                    "密钥无法解密。请检查数据保护密钥，或在「管理」中轮转密钥。",
+                    "Unable to decrypt this key. Check your data protection keys or rotate the key under Manage.")),
+                _ => new JsonResult(new { message = WebText.T("密钥不可用。", "Key unavailable.") })
+                    { StatusCode = StatusCodes.Status404NotFound }
+            };
+        }
+        catch (UnauthorizedAccessException)
+        {
+            await HttpContext.SignOutAsync();
+            return Unauthorized();
+        }
+
+        static JsonResult ConflictMessage(string message) =>
+            new(new { message }) { StatusCode = StatusCodes.Status409Conflict };
+    }
+
     // Preserve the original single-project POST without allowing a mixed or
     // partial request to drop a project or apply permissions to the wrong ID.
     private IReadOnlyList<ConnectorPermission> ReadPermissions(bool allowLegacy = false)
     {
         var form = Request.Form;
         var legacy = form.ContainsKey("projectId") || form.ContainsKey("accessMode");
-        if (legacy && (!allowLegacy || form.ContainsKey("projectIds") || form.ContainsKey("accessModes")))
+        // Without scripts every project has one selector, including ungranted
+        // projects. Never combine this representation with a checkbox form.
+        var manual = form.ContainsKey("manualProjectIds") || form.ContainsKey("manualAccessModes");
+        if (legacy && (!allowLegacy || manual) ||
+            (legacy || manual) && (form.ContainsKey("projectIds") || form.ContainsKey("accessModes") ||
+                form.ContainsKey("feedbackProjectIds")))
             throw new ArgumentException();
-        var projects = form[legacy ? "projectId" : "projectIds"];
-        var modes = form[legacy ? "accessMode" : "accessModes"];
-        if (projects.Count is 0 or > 256 || projects.Count != modes.Count || (legacy && projects.Count != 1))
+        var projects = form[legacy ? "projectId" : manual ? "manualProjectIds" : "projectIds"];
+        var modes = form[legacy ? "accessMode" : manual ? "manualAccessModes" : "accessModes"];
+        if (projects.Count == 0 || (!manual && projects.Count > 256) || projects.Count != modes.Count || (legacy && projects.Count != 1))
             throw new ArgumentException();
+        var feedback = new HashSet<Guid>();
+        foreach (var value in form["feedbackProjectIds"])
+        {
+            if (!Guid.TryParseExact(value, "D", out var id) || id == Guid.Empty || !feedback.Add(id))
+                throw new ArgumentException();
+        }
         var permissions = new List<ConnectorPermission>(projects.Count);
+        var seen = new HashSet<Guid>();
         for (var i = 0; i < projects.Count; i++)
         {
-            if (!Guid.TryParseExact(projects[i], "D", out var id)) throw new ArgumentException();
-            permissions.Add(modes[i] is "published" or "support"
-                ? new(id,"readOnly",modes[i]!) : new(id,modes[i]!));
+            if (!Guid.TryParseExact(projects[i], "D", out var id) || id == Guid.Empty || !seen.Add(id))
+                throw new ArgumentException();
+            if (manual && modes[i] == "none") continue;
+            permissions.Add(modes[i] switch
+            {
+                "published" => new(id, "readOnly", feedback.Remove(id) ? "support" : "published"),
+                "support" when !feedback.Contains(id) => new(id, "readOnly", "support"),
+                "readOnly" or "readWrite" => new(id, modes[i]!),
+                _ => throw new ArgumentException()
+            });
         }
+        if (feedback.Count != 0 || permissions.Count is 0 or > 256) throw new ArgumentException();
         return permissions;
     }
 
-    public async Task<IActionResult> OnPostCreateAsync([FromForm] string? name, [FromForm] Guid requestId)
+    public async Task<IActionResult> OnPostCreateAsync([FromForm] string? name, [FromForm] Guid requestId,
+        [FromQuery] Guid? projectId = null)
     {
         Name = name?.Trim() ?? "";
         try
         {
-            if (!ModelState.IsValid || Request.Form["requestId"].Count != 1) return BadRequest();
+            if (!ModelState.IsValid || Request.Form["requestId"].Count != 1 || Request.Query["projectId"].Count > 1)
+                return BadRequest();
             var permissions = ReadPermissions(allowLegacy:true);
             var offer = await store.IssueConnectorAsync(OwnerId, AdminSession.Version(User), Name, permissions, requestId);
             if (offer is null)
@@ -145,7 +200,9 @@ public sealed class ConnectorsModel(CoreStore store, IConfiguration configuratio
                 return await OnGetAsync();
             }
 
-            return await ShowConfigurationAsync(offer, permissions.Count == 1 ? permissions[0].ProjectId : null);
+            // Keep the originating list filter only when it can show the new key.
+            if (!permissions.Any(p => p.ProjectId == projectId)) projectId = null;
+            return await ShowConfigurationAsync(offer, projectId, 1);
         }
         catch (ArgumentException)
         {
@@ -193,33 +250,38 @@ public sealed class ConnectorsModel(CoreStore store, IConfiguration configuratio
         }
     }
 
-    private async Task<IActionResult> ShowConfigurationAsync(ConnectorOffer offer, Guid? projectId, long? expectedVersion = null)
+    private async Task<IActionResult> ShowConfigurationAsync(ConnectorOffer offer, Guid? projectId, long expectedVersion)
     {
         var page = await OnGetAsync(projectId);
         if (page is not PageResult) return page;
         Configured = Keys.SingleOrDefault(k => k.Id == offer.Id);
-        if (Configured is null || Configured.Active.Count == 0 ||
-            (expectedVersion.HasValue && Configured.Version != expectedVersion.Value))
+        if (Configured is null || Configured.Active.Count == 0 || Configured.Version != expectedVersion)
         {
             Response.StatusCode = StatusCodes.Status409Conflict;
             UpdateError = WebText.T("生成后密钥或权限再次变更。请核对现有授权，必要时重新轮转。",
                 "The key or its permissions changed again after issue. Check current access and rotate again if needed.");
             return page;
         }
-        // Only this POST response carries the secret. Never put it in a redirect, cookie or URL.
-        Name = Configured.Name;
+        // Never put a secret in a GET response, redirect, cookie or URL.
+        Editing = Configured;
         Token = offer.Token;
-        var key = ConfigurationKey(offer.Id);
         SetInstructions(Configured,Configured.Active[0]);
-        McpConfig = JsonSerializer.Serialize(new
+        McpConfig = BuildMcpConfig(offer.Id, offer.Token);
+        return page;
+    }
+
+    public string McpTemplate(Guid? keyId) => BuildMcpConfig(keyId, "<token>")
+        .Replace(@"\u003Ctoken\u003E", "<token>", StringComparison.Ordinal);
+
+    private string BuildMcpConfig(Guid? keyId, string token) =>
+        JsonSerializer.Serialize(new
         {
             mcpServers = new Dictionary<string, object>
             {
-                [key] = new { type = "http", url = Endpoint, headers = new { Authorization = "Bearer " + Token } }
+                [keyId is Guid id ? ConfigurationKey(id) : "nodicarta"] =
+                    new { type = "http", url = Endpoint, headers = new { Authorization = "Bearer " + token } }
             }
         }, ConfigJson);
-        return page;
-    }
 
     public async Task<IActionResult> OnPostUpdateAsync([FromForm] Guid keyId, [FromForm] long keyVersion,
         [FromQuery] Guid? projectId = null)
@@ -236,8 +298,8 @@ public sealed class ConnectorsModel(CoreStore store, IConfiguration configuratio
                     "Access changed or a project is unavailable. Nothing was saved. Review the current grants.");
                 return await OnGetAsync(projectId);
             }
-            TempData["Notice"] = WebText.T("已保存项目权限，请重新连接 MCP。启动器可用 nodicarta projects 刷新项目，权限变更的目录需核对后重新绑定。",
-                "Access saved. Reconnect MCP. Use nodicarta projects to refresh the launcher and rebind folders with changed permissions.");
+            TempData["Notice"] = WebText.T("已保存项目权限，请重连 MCP；使用启动器可运行 ndct 选「4 授权项目」刷新列表。",
+                "Project access saved. Reconnect MCP. If you use the launcher, run ndct and choose “4 Authorized projects” to refresh the list.");
             return RedirectToPage("/Connectors", new { projectId });
         }
         catch (ArgumentException)
@@ -268,19 +330,24 @@ public sealed class ConnectorsModel(CoreStore store, IConfiguration configuratio
         SkillInstructions = ProjectGuidance.WithSkill(key, accessMode, requiresProject);
         // Multi-project instructions must work for every selected grant,
         // regardless of the first project in the list.
+        IReadOnlyList<ManagedConnector> grants = requiresProject ? view.Active : [selected];
+        var canWrite = grants.Any(g => g.Audience == "internal" && g.AccessMode == "readWrite");
+        var hasInternal = grants.Any(g => g.Audience == "internal");
+        var hasExternal = grants.Any(g => g.Audience != "internal");
+        var hasSupport = grants.Any(g => g.Audience == "support");
+        AlwaysOnRule = active ? ProjectGuidance.AlwaysOnRule(key, canWrite, hasInternal, hasExternal, hasSupport, requiresProject) : null;
         if (requiresProject)
         {
-            var activeGrants=view.Active;
-            if (activeGrants.Any(g=>g.Audience!="internal"))
+            if (hasExternal)
             {
                 var guide=$"Use only {key}. Call list_projects without arguments. Select the intended project, ask if unclear, and pass its projectId on every project tool call. " +
                     "Check audience and accessMode separately for each project. Never transfer information between projects. " +
                     "For published or support use only approved answers from get_project_snapshot or search_project_knowledge. ";
-                if(activeGrants.Any(g=>g.Audience=="support"))
+                if (hasSupport)
                     guide+="Support may submit a redacted report using submit_feedback. ";
-                if(activeGrants.Any(g=>g.Audience=="internal"))
+                if (hasInternal)
                     guide+="For internal projects, retrieve records and verify the evidence. ";
-                if(activeGrants.Any(g=>g.AccessMode=="readWrite"))
+                if (canWrite)
                     guide+="Only for a project with readWrite access, submit confirmed changes with submit_knowledge_commit and verify the receipt.";
                 SkillInstructions=$"Use the nodicarta skill. {guide}";
                 ProjectInstructions=guide;

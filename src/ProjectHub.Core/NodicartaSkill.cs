@@ -19,23 +19,33 @@ internal static class NodicartaSkill
 
     public static byte[] Archive() => (byte[])Package.Value.Clone();
 
+    public static byte[]? ReadFile(string? file)
+    {
+        var name = "nodicarta/" + file;
+        return Files.Contains(name, StringComparer.Ordinal) ? ReadResource(name) : null;
+    }
+
+    private static byte[] ReadResource(string name)
+    {
+        var utf8 = new UTF8Encoding(false, true);
+        using var source = typeof(NodicartaSkill).Assembly.GetManifestResourceStream(name)
+            ?? throw new InvalidOperationException($"Missing packaged skill resource: {name}");
+        using var reader = new StreamReader(source, utf8, detectEncodingFromByteOrderMarks: false);
+        return utf8.GetBytes(reader.ReadToEnd().TrimStart('\uFEFF').ReplaceLineEndings("\n"));
+    }
+
     private static byte[] Build()
     {
         using var output = new MemoryStream();
-        var utf8 = new UTF8Encoding(false, true);
         using (var archive = new ZipArchive(output, ZipArchiveMode.Create, leaveOpen: true, Encoding.UTF8))
         {
             foreach (var name in Files)
             {
-                using var source = typeof(NodicartaSkill).Assembly.GetManifestResourceStream(name)
-                    ?? throw new InvalidOperationException($"Missing packaged skill resource: {name}");
-                using var reader = new StreamReader(source, utf8, detectEncodingFromByteOrderMarks: false);
-                var markdown = reader.ReadToEnd().TrimStart('\uFEFF').ReplaceLineEndings("\n");
                 var entry = archive.CreateEntry(name, CompressionLevel.NoCompression);
                 entry.LastWriteTime = new DateTimeOffset(1980, 1, 1, 0, 0, 0, TimeSpan.Zero);
                 entry.ExternalAttributes = 0x20; // Regular DOS archive file.
                 using var target = entry.Open();
-                target.Write(utf8.GetBytes(markdown));
+                target.Write(ReadResource(name));
             }
         }
 

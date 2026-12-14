@@ -5,11 +5,13 @@ namespace ProjectHub.Core;
 
 public sealed partial class CoreStore
 {
+    internal const int OpenHandoffPageSize = 30;
+
     // One row per head. Old revisions and invalidated decisions stay in history and do not
     // cause a stream of duplicate alerts when a deliverable acquires a new edition.
-    // The page anchor is an immutable commit in this project, never the current
-    // row number. Its position remains usable after it is closed or superseded.
-    private const string MemoryOverviewQuery = $"""
+    // Cursor requests use an immutable commit and zero offset, even after the
+    // anchor is closed or superseded. Only numbered Web requests use an offset.
+    private static readonly string MemoryOverviewQuery = $"""
         WITH latest AS (
             SELECT DISTINCT ON (item_id) project_id,commit_id,item_id,version,title,body,evidence,validity,created_at,handoff
             FROM projecthub.knowledge_versions WHERE project_id=$1 ORDER BY item_id,version DESC
@@ -29,10 +31,10 @@ public sealed partial class CoreStore
         ), open_items AS (
             SELECT * FROM summary WHERE handoff->>'state'='open'
         ), open_page AS (
-            SELECT o.*,row_number() OVER (ORDER BY o.created_at DESC,o.item_id) AS pos
+            SELECT o.*,row_number() OVER (ORDER BY o.created_at DESC,o.item_id) - $3 AS pos
             FROM open_items o LEFT JOIN anchor a ON true
             WHERE $2::uuid IS NULL OR o.created_at<a.created_at OR (o.created_at=a.created_at AND o.item_id>a.item_id)
-            ORDER BY o.created_at DESC,o.item_id LIMIT 31
+            ORDER BY o.created_at DESC,o.item_id LIMIT {OpenHandoffPageSize + 1} OFFSET $3
         ), issues AS (
             SELECT s.*,f.issue FROM summary s CROSS JOIN LATERAL (
                 SELECT 'duplicate' AS issue WHERE s.duplicates>1
@@ -53,11 +55,12 @@ public sealed partial class CoreStore
         SELECT jsonb_build_object(
             'openCount',(SELECT count(*) FROM open_items),
             'open',coalesce((SELECT jsonb_agg(jsonb_build_object('itemId',item_id,'version',version,
-                'title',title,'handoff',handoff) ORDER BY pos) FROM open_page WHERE pos<=30),'[]'::jsonb),
-            'openNextCursor',(SELECT commit_id FROM open_page WHERE pos=30 AND EXISTS (SELECT 1 FROM open_page WHERE pos=31)),
+                'title',title,'handoff',handoff) ORDER BY pos) FROM open_page WHERE pos<={OpenHandoffPageSize}),'[]'::jsonb),
+            'openNextCursor',(SELECT commit_id FROM open_page WHERE pos={OpenHandoffPageSize}
+                AND EXISTS (SELECT 1 FROM open_page WHERE pos={OpenHandoffPageSize + 1})),
             'openPreviousCursor',(SELECT o.commit_id FROM open_items o CROSS JOIN anchor a
                 WHERE o.created_at>a.created_at OR (o.created_at=a.created_at AND o.item_id<=a.item_id)
-                ORDER BY o.created_at,o.item_id DESC OFFSET 30 LIMIT 1),
+                ORDER BY o.created_at,o.item_id DESC OFFSET {OpenHandoffPageSize} LIMIT 1),
             'topics',coalesce((SELECT jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
                 'kind',kind,'scope',scope,'count',total,'itemId',latest_id,'title',title)) ORDER BY changed DESC,latest_id)
                 FROM topics),'[]'::jsonb),
@@ -74,14 +77,19 @@ public sealed partial class CoreStore
         await using var conn = await db.OpenConnectionAsync();
         await using var tx = await conn.BeginTransactionAsync();
         await RequireReaderAsync(conn, tx, scope);
-        await using var query = Query(conn, tx, MemoryOverviewQuery, scope.ProjectId, openAfter);
+        await using var query = Query(conn, tx, MemoryOverviewQuery, scope.ProjectId, openAfter, 0);
         return await RecordAsync(query);
     }
 
-    internal async Task<JsonElement> GetAdminOverviewAsync(Guid ownerId, Guid projectId, Guid? openAfter)
+    internal async Task<JsonElement> GetAdminOverviewAsync(Guid ownerId, Guid projectId, Guid? openAfter, int openPage = 1)
     {
-        await using var query = AdminQuery("SELECT overview.* FROM (" + MemoryOverviewQuery +
-            ") overview WHERE EXISTS (SELECT 1 FROM projecthub.projects WHERE owner_id=$3 AND id=$1)", projectId, openAfter, ownerId);
+        var offset = openAfter.HasValue ? 0 : (openPage - 1) * OpenHandoffPageSize;
+        await using var query = AdminQuery($"""
+            SELECT overview.details || jsonb_build_object('checkCount',
+                (SELECT count(*) FROM projecthub.memory_checks WHERE project_id=p.id))
+            FROM ({MemoryOverviewQuery}) overview(details)
+            JOIN projecthub.projects p ON p.id=$1 AND p.owner_id=$4
+            """, projectId, openAfter, offset, ownerId);
         return await RecordAsync(query);
     }
 }

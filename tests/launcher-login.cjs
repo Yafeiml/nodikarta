@@ -10,18 +10,20 @@ const {coreAddress,checkConnection,project}=require('../launcher/connection.cjs'
 const {identify}=require('../launcher/mcp.cjs');
 const {t,resolveLanguage,accessLabel}=require('../launcher/locale.cjs');
 
-test('project labels distinguish each audience without changing legacy labels',()=>{
+test('CLI and menu share project labels for all access levels, including legacy grants',()=>{
     const read={projectId:randomUUID(),name:'Sample',accessMode:'readOnly'};
     const write={...read,accessMode:'readWrite'};
     assert.deepEqual(project(read),read);
-    assert.equal(accessLabel(read),t('只读','Read only'));
-    assert.equal(accessLabel(write,true),t('读写','readWrite'));
-    for (const [audience,label] of [['published',t('仅已发布','Published only')],['support',t('客服','Support')]]) {
-        const item=project({...read,audience});
+    for (const [item,label] of [
+        [read,t('内部资料 · 只读','Internal · Read')],
+        [write,t('内部资料 · 读写','Internal · Edit')],
+        [project({...read,audience:'published'}),t('公开资料 · 只读','Public · Read')],
+        [project({...read,audience:'support'}),t('公开资料 · 含反馈','Public · Feedback')]
+    ]) {
         assert.equal(accessLabel(item),label);
         assert.equal(accessLabel(item,true),label);
-        assert.throws(()=>project({...write,audience}));
     }
+    for (const audience of ['published','support']) assert.throws(()=>project({...write,audience}));
     for (const audience of ['unknown',null,[]]) assert.throws(()=>project({...read,audience}));
 });
 
@@ -94,12 +96,17 @@ test('ndct shares the original CLI, advertises aliases and resolves help without
     assert.equal(inspect(['v']).trim(),version);
     assert.equal(inspect(['h']),inspect(['--help']));
     assert.match(inspect([]),/ndct b\b/);
+    assert.match(inspect([]),/ndct up\s+nodicarta update \[URL\]/);
+    const update=inspect(['update','--help'],{NODICARTA_UPDATE_URL:'invalid'});
+    assert.match(update,/ndct up\nndct up --check\nndct up https:\/\/core\.example\.org/);
+    assert.match(update,/nodicarta update \[URL\] \[--check\] \[--yes\] \[--no-skill\] \[--allow-downgrade\]/);
+    assert.equal(inspect(['h','up']),update);
     assert.equal(inspect(['h','u']),inspect(['help','unbind']));
     assert.equal(inspect(['--help','b']),inspect(['help','bind']));
     assert.equal(inspect(['-h','o']),inspect(['help','logout']));
     for(const [short,name] of Object.entries({
         l:'login',p:'projects',s:'status',b:'bind',u:'unbind',o:'logout',
-        mg:'migrate',i:'setup',k:'skill',m:'mcp'
+        mg:'migrate',i:'setup',k:'skill',m:'mcp',up:'update'
     })) {
         assert.equal(inspect([short,'--help']),inspect([name,'--help']),short);
     }

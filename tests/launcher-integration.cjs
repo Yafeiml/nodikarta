@@ -33,7 +33,7 @@ function deadline(promise,ms) {
 async function run({origin,admin,submitForm,data}) {
     assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
     const {t}=require(path.join(path.dirname(cli),'locale.cjs'));
-    const permission=mode=>t(mode==='readWrite'?'读写':'只读',mode);
+    const permission=mode=>mode==='readWrite'?t('内部资料 · 读写','Internal · Edit'):t('内部资料 · 只读','Internal · Read');
     const tmp=fs.realpathSync.native(os.tmpdir());
     const root=fs.mkdtempSync(path.join(tmp,'nodicarta-cli-'));
     const workspace=path.join(root,'design studio'), child=path.join(workspace,'draft');
@@ -51,7 +51,7 @@ async function run({origin,admin,submitForm,data}) {
         assert.equal(result.status,expected,args[0]+' exit status');
         return expected===1 ? result.stderr : result.stdout;
     }
-    async function launch(cwd,roots=null,commandName='mcp') {
+    async function launch(cwd,roots=null,commandName='mcp',clientInfo={name:'test-host',version:'1.0.0'}) {
         const proc=spawn(process.execPath,[cli,commandName],{env,cwd,windowsHide:true,stdio:['pipe','pipe','pipe']});
         const stopped=once(proc,'close');
         let errors='',counter=0;
@@ -86,7 +86,7 @@ async function run({origin,admin,submitForm,data}) {
             }
         }
         const hello=await rpc('initialize',{protocolVersion:'2025-06-18',capabilities:roots?{roots:{listChanged:true}}:{},
-            clientInfo:{name:'test-host',version:'1.0.0'}});
+            clientInfo:clientInfo??undefined});
         assert.ok(hello.capabilities.tools);
         send({method:'notifications/initialized'});
         host.tools=async()=> (await rpc('tools/list')).tools.map(t=>t.name);
@@ -164,6 +164,10 @@ async function run({origin,admin,submitForm,data}) {
         const save='submit_knowledge_commit', history='get_knowledge_history';
         assert.ok((await writer.tools()).includes(save));
         assert.ok(!(await reader.tools()).includes(save));
+        for (const info of [null,{name:'nci_0123456789abcdef',version:'1.0.0'}]) {
+            const anonymous=await launch(child,null,'mcp',info);
+            assert.ok((await anonymous.tools()).includes(save));
+        }
         for(const [host,g] of [[writer,a],[reader,b]]) {
             const {items}=await host.call('list_projects');
             assert.deepEqual(items.map(p=>[p.projectId,p.accessMode]),[[g.projectId,g.accessMode]]);
@@ -176,6 +180,16 @@ async function run({origin,admin,submitForm,data}) {
         assert.equal((await reader.call(history,{itemId:original.itemId})).items[0].body,'Beta only');
         assert.deepEqual((await reader.call(history,{itemId:saved.itemId})).items,[]);
         assert.deepEqual((await writer.call(history,{itemId:original.itemId})).items,[]);
+        phase='stdio host attribution';
+        assert.equal(data(`SELECT client_name,client_version FROM audit_log
+            WHERE action='knowledge.commit' AND request_id='${input.requestId}' AND connector_id='${a.id}'`),'test-host|1.0.0');
+        assert.equal(data(`SELECT count(DISTINCT action) FROM audit_log WHERE connector_id='${a.id}'
+            AND client_name='test-host' AND client_version='1.0.0'
+            AND action IN ('connector.lookup','connector.discover','knowledge.history')`),'3');
+        assert.equal(data(`SELECT count(*),count(*) FILTER (WHERE client_name IS NULL AND client_version IS NULL)
+            FROM audit_log WHERE connector_id='${a.id}' AND action='connector.discover'`),'3|2');
+        console.log('PASS sanitized MCP host and version on identity, discovery, reads and writes, anonymous sessions stay unlabelled');
+        phase='stdio and project scopes';
         if((await writer.tools()).includes('get_project_brief')) {
             for (const [host,g,own,foreign] of [[writer,a,saved,original],[reader,b,original,saved]]) {
                 const brief=await host.call('get_project_brief');

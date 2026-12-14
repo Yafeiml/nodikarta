@@ -1,0 +1,109 @@
+@{
+    Layout = "_Layout";
+    var tab = (string)ViewData["ProjectTab"]!;
+    var pageClass = tab switch
+    {
+        "brief" => "project-brief", "apis" => "catalog", "publications" => "publication-list",
+        "memory" => "memory-checks", _ => ""
+    };
+
+    void Tab(string name, string label, string? url, long? count = null, long pending = 0)
+    {
+        <a class="rtab" data-tab="@name" href="@url" aria-current="@(tab == name ? "page" : null)">
+            @label
+            @if (count.HasValue) { <span class="rtab-n">@count</span> }
+            @if (pending > 0)
+            {
+                var alert = T($"{pending} 项待复核", $"{pending} pending review");
+                <span class="seal-dot" role="img" aria-label="@alert" title="@alert"></span>
+            }
+        </a>
+    }
+
+    void QueueItem(long count, string label, string? url)
+    {
+        if (count > 0)
+        {
+            <a class="queue-item" href="@url">
+                <span class="queue-left"><span class="seal-dot"></span>@label</span>
+                <span class="queue-cnt">@count</span>
+            </a>
+        }
+    }
+}
+@if (ViewData["ProjectShell"] is ProjectShellView project)
+{
+    var id = project.Id;
+    var scope = new { projectId = id };
+    <div class="workspace project-detail @pageClass">
+        <nav class="rule-tabs tabs" aria-label="@T("项目详情", "Project details")">
+            @{
+                Tab("brief", T("项目说明书", "Project brief"), Url.Page("/Brief", scope));
+                Tab("knowledge", T("项目记忆", "Knowledge"), Url.Page("/Project", new { id, tab = "knowledge" }), project.KnowledgeCount);
+                Tab("assets", T("附件", "Attachments"), Url.Page("/Project", new { id, tab = "assets" }), project.AssetCount);
+                Tab("apis", T("接口清单", "API catalog"), Url.Page("/ApiCatalog", scope), project.ApiCount);
+                Tab("feedback", T("反馈中心", "Feedback"), Url.Page("/Feedback", scope), project.FeedbackCount);
+                Tab("publications", T("公开资料", "Public content"), Url.Page("/Publications", scope), project.PublicationCount);
+                Tab("memory", T("记忆检查", "Memory checks"), Url.Page("/Memory", scope), pending: project.PendingProposalCount);
+                Tab("activity", T("活动记录", "Activity log"), Url.Page("/Project", new { id, tab = "activity" }));
+            }
+        </nav>
+        <div class="archive-grid">
+            <div class="ledger-col">
+                @RenderBody()
+            </div>
+            <aside class="marginalia" aria-label="@T("项目案卷旁注", "Project notes")">
+                <section class="marg-sec">
+                    <h2>@T("案卷脉络构成", "Knowledge breakdown")</h2>
+                    <svg class="ratio-bar" viewBox="0 0 @Math.Max(1, project.KnowledgeCount) 1" preserveAspectRatio="none" aria-hidden="true">
+                        <rect class="current" x="0" width="@project.DecisionCount" height="1" />
+                        <rect class="observed" x="@project.DecisionCount" width="@project.ObservationCount" height="1" />
+                        <rect class="history" x="@(project.DecisionCount + project.ObservationCount)" width="@project.HistoryCount" height="1" />
+                    </svg>
+                    <div class="ratio-legend">
+                        <div class="ratio-row"><span class="ratio-key"><span class="swatch current"></span>@T("现行决定", "Current decisions")</span><span class="mono">@project.DecisionCount</span></div>
+                        <div class="ratio-row"><span class="ratio-key"><span class="swatch observed"></span>@T("最后实测", "Last observations")</span><span class="mono">@project.ObservationCount</span></div>
+                        <div class="ratio-row"><span class="ratio-key"><span class="swatch history"></span>@T("历史依据与其他", "History and other")</span><span class="mono">@project.HistoryCount</span></div>
+                    </div>
+                </section>
+                @if (project.PendingPublicationCount + project.PendingApiCount + project.PendingProposalCount + project.FollowUpCount > 0)
+                {
+                    <section class="marg-sec">
+                        <h2>@T("待审与待处理", "Pending actions")</h2>
+                        <div class="queue-list">
+                            @{
+                                var drafts = new { projectId = id, filter = "draft" };
+                                QueueItem(project.PendingPublicationCount, T("公开资料待审核", "Review public content"), Url.Page("/Publications", drafts));
+                                QueueItem(project.PendingApiCount, T("接口待确认上线", "Confirm API releases"), Url.Page("/ApiCatalog", drafts));
+                                QueueItem(project.PendingProposalCount, T("记忆提议待复核", "Review proposals"), Url.Page("/Memory", scope));
+                                QueueItem(project.FollowUpCount, T("反馈待回访", "Follow up on reports"), Url.Page("/Feedback", new { projectId = id, state = "followup" }));
+                            }
+                        </div>
+                    </section>
+                }
+                <section class="marg-sec">
+                    <div class="boundary-head">
+                        <h2>@T("当前接入边界", "Current access")</h2>
+                        <a class="project-access" asp-page="/Connectors" asp-route-projectId="@id">@T("管理", "Manage") <small>@project.ConnectorCount</small></a>
+                    </div>
+                    <div class="boundary-list">
+                        @foreach (var key in project.Keys)
+                        {
+                            <div class="boundary-row">
+                                <div class="boundary-top"><span>@key.Name</span><span class="mono">@AdminUi.Short(key.Id)</span></div>
+                                <div class="boundary-sub">@AdminUi.AccessLabel(key.Audience, key.AccessMode)</div>
+                            </div>
+                        }
+                        @if (project.ConnectorCount == 0) { <span class="boundary-sub">@T("暂无有效密钥", "No active keys")</span> }
+                    </div>
+                </section>
+            </aside>
+        </div>
+    </div>
+}
+else
+{
+    <div class="workspace @pageClass">
+        @RenderBody()
+    </div>
+}

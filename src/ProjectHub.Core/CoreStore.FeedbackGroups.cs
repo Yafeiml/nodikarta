@@ -119,12 +119,21 @@ public sealed partial class CoreStore
         return new {untrustedInput=true,items=items.Take(20).ToArray(),page,hasMore=items.Count>20};
     }
 
-    internal async Task<List<FeedbackGroup>> AdminFeedbackGroupsAsync(Guid owner,long sessionVersion,Guid? projectId,int page)
+    internal async Task<(List<FeedbackGroup> Groups,long TotalCount)> AdminFeedbackGroupsAsync(Guid owner,long sessionVersion,Guid? projectId,int page)
     {
         await using var conn=await db.OpenConnectionAsync();
         await using var tx=await conn.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead);
         await RequireOwnerSessionAsync(conn,tx,owner,sessionVersion);
-        return await FeedbackGroupsAsync(conn,tx,owner,projectId,page);
+        var groups=await FeedbackGroupsAsync(conn,tx,owner,projectId,page);
+        await using var count=Query(conn,tx,"""
+            SELECT count(*) FROM (
+                SELECT t.project_id,t.summary_key
+                FROM projecthub.feedback_tickets t JOIN projecthub.projects p ON p.id=t.project_id
+                WHERE p.owner_id=$1 AND ($2::uuid IS NULL OR t.project_id=$2)
+                GROUP BY t.project_id,t.summary_key
+            ) issues
+            """,owner,projectId);
+        return (groups,(long)(await count.ExecuteScalarAsync())!);
     }
 
     // Contact is a team acknowledgment against an exact reply.

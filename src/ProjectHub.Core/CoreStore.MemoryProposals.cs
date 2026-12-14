@@ -131,13 +131,15 @@ public sealed partial class CoreStore
         return await ReceiptAsync(conn, tx, connector, input.RequestId);
     }
 
+    internal const int ProposalPageSize = 10;
+
     internal async Task<List<MemoryProposal>> PendingProposalsAsync(Guid owner, Guid project, int offset)
     {
         await using var cmd = AdminQuery("""
             WITH page AS MATERIALIZED (
                 SELECT m.* FROM projecthub.memory_checks m JOIN projecthub.projects p ON p.id=m.project_id
                 WHERE p.owner_id=$1 AND p.id=$2 AND m.outcome='proposed'
-                ORDER BY m.started_at,m.connector_id,m.request_id LIMIT 11 OFFSET $3
+                ORDER BY m.started_at,m.connector_id,m.request_id LIMIT $4 OFFSET $3
             )
             SELECT c.id,c.name,m.proposal,c.revoked_at IS NOT NULL,m.source_job_id,m.error_code,head.record,m.source_summary
             FROM page m JOIN projecthub.connectors c ON c.project_id=m.project_id AND c.id=m.connector_id
@@ -147,7 +149,7 @@ public sealed partial class CoreStore
                 ORDER BY k.version DESC LIMIT 1
             ) head ON true
             ORDER BY m.started_at,m.connector_id,m.request_id
-            """, owner, project, offset);
+            """, owner, project, offset, ProposalPageSize);
         await using var reader = await cmd.ExecuteReaderAsync();
         var result = new List<MemoryProposal>();
         while (await reader.ReadAsync())

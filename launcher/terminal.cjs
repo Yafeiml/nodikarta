@@ -79,7 +79,8 @@ const hints=[
     t('检查本机 Skill，按需安装随包版本。','Check the local Skill and install the bundled copy.'),
     t('查看完整命令、简写和使用示例。','Browse commands, shortcuts and examples.'),
     t('查看可复制的 MCP 配置，不改动 Skill。','View the MCP configuration without changing the Skill.'),
-    t('使用 Core 轮转后的新密钥，保留目录绑定。','Use the rotated Core key and keep local bindings.')
+    t('使用 Core 轮转后的新密钥，保留目录绑定。','Use the rotated Core key and keep local bindings.'),
+    t('从自托管或商业版 Core 检查并更新启动器与内置 Skill。','Check and update the launcher and bundled Skill from your Core or cloud URL.')
 ];
 function start() {
     const input=process.stdin,out=process.stdout;
@@ -119,16 +120,18 @@ function start() {
     }
     function home(p,w,h) {
         const split=w>=72;
-        let top=heading(w,h<19);
-        if (!split && h>=19 && h<25) top=top.slice(1,-1);
+        // On short terminals, give the commands priority over the header and rules.
+        const tight=h<commands.length+5;
+        let top=tight?[]:heading(w,h<commands.length+9);
+        if (!split && top.length>1 && h<25) top=top.slice(1,-1);
         const query=p.value.startsWith('/');
         const list=matches(p.value);
         const left=split?Math.min(42,Math.floor(w*.48)):w;
         const right=w-left-5;
         let focus=list[p.index];
-        const room=h-top.length-4;
+        const room=h-top.length-(tight?2:4);
         const local=summary(!split).map(x=>x.replace(/^  /,''));
-        const small=split?[]:local.slice(0,Math.min(8,Math.max(1,room-11))).map(x=>clip(x,w));
+        const small=split?[]:local.slice(0,Math.min(8,Math.max(0,room-commands.length-1))).map(x=>clip(x,w));
         const slots=Math.max(1,room-small.length-(small.length?1:0));
         const from=clamp(p.index-Math.floor(slots/2),list.length-slots);
         const rows=list.slice(from,from+slots).map(c=>{
@@ -147,7 +150,7 @@ function start() {
                 panel.length=room-1;
                 panel.push(dim(t('选 4 查看全部授权项目','Choose 4 for all projects')));
             } else if (reserve) {
-                while (panel.length<Math.max(rows.length,room<12?room:11)-reserve) panel.push('');
+                while (panel.length<Math.min(room,commands.length)-reserve) panel.push('');
                 panel.push('',soft('ndct '+focus.alias),...help);
             }
             for (let i=0;i<Math.max(panel.length,rows.length);i++)
@@ -160,9 +163,10 @@ function start() {
             w<56?t('↑↓ 移动  Enter 确认  / 搜索  Esc 退出','↑↓ Move   Enter Select   / Find   Esc Exit'):
             t('↑↓ 选择    Enter 确认    / 搜索命令    Esc 或 0 退出','↑↓ Navigate    Enter Select    / Search    Esc or 0 Exit'));
         const body=[...small,...(small.length?['']:[]),...rows];
-        if (query) while (body.length<Math.min(room,(split?11:10)+small.length+(small.length?1:0))) body.push('');
+        if (query) while (body.length<Math.min(room,commands.length+small.length+(small.length?1:0))) body.push('');
         const rule=slots<list.length?dim('↑↓ '+(from+1)+'–'+(from+slots)+' / '+list.length):separator(w);
-        render([...top,separator(w),...body.slice(0,room),rule,mint('❯ ')+field,keys]);
+        const content=tight?body:[...top,separator(w),...body.slice(0,room),rule];
+        render([...content,mint('❯ ')+field,keys]);
     }
     function page(p,w,h) {
         const top=heading(w,h<21);
@@ -314,7 +318,8 @@ function start() {
                 if (!p.value && str==='/') p.value='/';
                 else if (p.value.startsWith('/')&&p.value.length<42) p.value+=str.toLowerCase();
                 else if (/^[0-9]$/.test(str)&&/^\d?$/.test(p.value)) p.value+=str;
-                else if (!p.value&&/^[lbspuokhirq]$/i.test(str)) p.value=str.toLowerCase();
+                else if (commands.some(c=>c.alias===p.value+str.toLowerCase())||!p.value&&str.toLowerCase()==='q')
+                    p.value+=str.toLowerCase();
                 else return;
             } else if (p.mode==='pick') {
                 if (!/^[0-9]$/.test(str)||p.value.length>=6) return;

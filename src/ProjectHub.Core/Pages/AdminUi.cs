@@ -4,14 +4,58 @@ public static class AdminUi
 {
     public const int PageSize = 25;
     public static int Offset(int page) => (Math.Clamp(page, 1, 1_000_000) - 1) * PageSize;
-    public static string Short(Guid id) => id.ToString("N")[..8];
-    public static string With(HttpRequest request, string key, string? value)
+    internal static bool ValidApprovalPolicy(IFormCollection form, Guid projectId, string mode) =>
+        form["projectId"].Count == 1 && projectId != Guid.Empty && form["mode"].Count == 1 && mode is "manual" or "auto";
+
+    internal static bool ValidApprovalBatch(IFormCollection form, Guid? projectId, string scope, Guid[]? ids)
     {
-        var pairs=request.Query.Where(p=>!p.Key.Equals(key,StringComparison.OrdinalIgnoreCase))
+        // A missing selection must never turn a selected-only request into a global approval.
+        if (form["projectId"].Count != (projectId.HasValue ? 1 : 0) || projectId == Guid.Empty ||
+            form["scope"].Count != 1 || form["ids"].Count != (ids?.Length ?? 0)) return false;
+        return scope switch
+        {
+            "all" => ids is null or { Length: 0 },
+            "selected" => ids is { Length: >= 1 and <= 256 } && !ids.Contains(Guid.Empty) && ids.Distinct().Count() == ids.Length,
+            _ => false
+        };
+    }
+
+    public static string Short(Guid id) => id.ToString("N")[..8];
+    public static string ExternalAccessGroup => WebText.T("对外公开（不含内部记忆、附件与接口）", "External (published text only)");
+    public static string InternalAccessGroup => WebText.T("内部协作（含记忆、附件与接口清单）", "Internal (memory, assets & APIs)");
+
+    public static string AccessLabel(string audience, string accessMode) => (audience, accessMode) switch
+    {
+        ("published", _) => WebText.T("公开资料 · 只读", "Public · Read"),
+        ("support", _) => WebText.T("公开资料 · 含反馈", "Public · Feedback"),
+        ("internal", "readOnly") => WebText.T("内部资料 · 只读", "Internal · Read"),
+        ("internal", "readWrite") => WebText.T("内部资料 · 读写", "Internal · Edit"),
+        _ => WebText.T("未知权限", "Unknown access")
+    };
+
+    public static string AuditDetail(string detail) => detail switch
+    {
+        "published" or "published.readOnly" => AccessLabel("published", "readOnly"),
+        "support" or "support.readOnly" => AccessLabel("support", "readOnly"),
+        "readOnly" or "internal.readOnly" => AccessLabel("internal", "readOnly"),
+        "readWrite" or "internal.readWrite" => AccessLabel("internal", "readWrite"),
+        "removed" => WebText.T("已移除", "Removed"),
+        "auto" => WebText.T("自动通过", "Automatic approval"),
+        "manual" => WebText.T("手动审核", "Manual review"),
+        "none" => WebText.T("无权限", "No access"),
+        _ => detail
+    };
+
+    public static string With(HttpRequest request, string key, string? value, string? removeKey = null)
+    {
+        var pairs=request.Query.Where(p=>!p.Key.Equals(key,StringComparison.OrdinalIgnoreCase)
+            && !p.Key.Equals(removeKey,StringComparison.OrdinalIgnoreCase))
             .SelectMany(p=>p.Value.Select(v=>KeyValuePair.Create<string,string?>(p.Key,v))).ToList();
         if (value!=null) pairs.Add(KeyValuePair.Create<string,string?>(key,value));
         return request.PathBase + request.Path + QueryString.Create(pairs);
     }
+    public static bool IsPreviewableImage(string? contentType) =>
+        contentType is "image/png" or "image/jpeg" or "image/webp" or "image/svg+xml";
     public static string Size(long bytes) => bytes switch {
         >= 1048576 => $"{bytes / 1048576d:0.#} MiB", >= 1024 => $"{bytes / 1024d:0.#} KiB", _ => $"{bytes} B" };
     public static string Validity(string? value) => value switch {
@@ -32,6 +76,8 @@ public static class AdminUi
         "feedback.groups" => WebText.T("查看问题聚合","Review related reports"),
         "feedback.followup" => WebText.T("登记回访","Record follow-up"),
         "project.brief" => WebText.T("查看项目说明书","Read project brief"),
+        "project.api_approval" => WebText.T("调整接口审批策略","Change API approval policy"),
+        "project.publication_approval" => WebText.T("调整公开资料审批策略","Change public content approval policy"),
         "group.created" => WebText.T("创建成员组","Create group"),
         "group.changed" => WebText.T("调整成员组","Update group"),
         "group.removed" => WebText.T("删除成员组","Delete group"),
@@ -98,11 +144,44 @@ public static class AdminUi
         "background" => WebText.T("后台续传","Background sync"), "admin" => WebText.T("Core 后台","Core console"), _ => WebText.T("未上报","Not reported") };
 }
 
+public sealed record PagerView(int Page, int TotalPages, long TotalItems, Func<int, string> PageUrl,
+    string AriaLabel, string? Note = null, DateTimeOffset? NoteTime = null)
+{
+    public static PagerView Create(int page, int pageSize, long totalItems, Func<int, string> pageUrl,
+        string ariaLabel, string? note = null, DateTimeOffset? noteTime = null)
+    {
+        var pages = 1 + Math.Max(0, totalItems - 1) / pageSize;
+        return new(page, (int)Math.Min(int.MaxValue, pages), totalItems, pageUrl, ariaLabel, note, noteTime);
+    }
+
+    // Keep seven slots including gaps. Expand the window at either edge.
+    public IEnumerable<int?> PageNumbers()
+    {
+        if (TotalPages <= 7) return Enumerable.Range(1, TotalPages).Select(i => (int?)i);
+        if (Page <= 4) return [1, 2, 3, 4, 5, null, TotalPages];
+        if (Page >= TotalPages - 3)
+            return [1, null, TotalPages - 4, TotalPages - 3, TotalPages - 2, TotalPages - 1, TotalPages];
+        return [1, null, Page - 1, Page, Page + 1, null, TotalPages];
+    }
+}
+
 public sealed record ActivityPanel(IReadOnlyList<AdminActivity> Rows, ActivityCoverage Coverage, Guid? ProjectId, Guid? HistoricalSourceId,
-    string View, ActivityFilter Clients, ActivityFilter Actions, ActivityFilter Results, string? Since, string? Until, long? Before, long? Next,
+    string View, ActivityFilter Clients, ActivityFilter Actions, ActivityFilter Results, string? Since, string? Until, long? Before, int Number, long TotalCount,
     IReadOnlyList<HistoricalSource> FilterHistory, Guid? ConnectorId, IReadOnlyList<ManagedConnector> FilterConnectors);
 
 public sealed record ActivityFilter(string Key, string Label, string All, string[] Options, string[] Selected,
     Func<string,string> Display, StringComparer Comparer);
 
 public sealed record ConnectorReceiptView(Guid ProjectId, ConnectorReceipt Receipt);
+
+public sealed record RecentProject(Guid Id, string Name, long KnowledgeCount);
+public sealed record ProjectShellKey(Guid Id, string Name, string Audience, string AccessMode);
+public sealed record ProjectShellView(Guid Id, string Name, long KnowledgeCount, long RevisionCount,
+    long AssetCount, long AssetVersions, long AssetBytes, long ApiCount, long FeedbackCount, long PublicationCount,
+    long PendingProposalCount, long DecisionCount, long ObservationCount, long PendingPublicationCount,
+    long PendingApiCount, long FollowUpCount, IReadOnlyList<ProjectShellKey> Keys,
+    string ApiApproval = "manual", string PublicationApproval = "manual")
+{
+    public long HistoryCount => KnowledgeCount - DecisionCount - ObservationCount;
+    public int ConnectorCount => Keys.Count;
+}

@@ -119,7 +119,7 @@ public sealed partial class CoreStore
         await using var conn=await db.OpenConnectionAsync();
         await using var tx=await conn.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead);
         var grant=await RequireConnectorAsync(conn,tx,scope,true);
-        var tickets=await FeedbackRowsAsync(conn,tx,null,grant.ProjectId,feedbackId,state,page,groupId);
+        var (tickets,_)=await FeedbackRowsAsync(conn,tx,null,grant.ProjectId,feedbackId,state,page,groupId);
         if(feedbackId.HasValue)
         {
             if(tickets.Count!=1) throw UnknownResource();
@@ -214,10 +214,7 @@ public sealed partial class CoreStore
     internal sealed record TicketEvent(long Version,DateTimeOffset HappenedAt,string State,string? Actor,
         string? Analysis,string? SuggestedReply,string? Reply,DateTimeOffset? ContactedAt);
 
-    private static async Task<List<TicketRow>> FeedbackRowsAsync(NpgsqlConnection conn,NpgsqlTransaction tx,
-        Guid? owner,Guid? projectId,Guid? id,string? state,int page,Guid? groupId)
-    {
-        await using var cmd=Query(conn,tx,$"""
+    private const string FilteredFeedback = $"""
             WITH visible AS (
                 SELECT t.*,p.name AS project_name,c.name AS source,a.name AS assigned,f.contacted_at,
                     {ClaimableFeedback} AS available
@@ -228,25 +225,44 @@ public sealed partial class CoreStore
                 LEFT JOIN projecthub.feedback_followups f ON f.ticket_id=t.id AND f.reply_version=t.version
                 WHERE ($1::uuid IS NULL OR p.owner_id=$1)
                   AND ($2::uuid IS NULL OR p.id=$2) AND ($3::uuid IS NULL OR t.id=$3)
-                  AND ($6::uuid IS NULL OR EXISTS (
+                  AND ($5::uuid IS NULL OR EXISTS (
                       SELECT 1 FROM projecthub.feedback_tickets anchor
-                      WHERE anchor.id=$6 AND anchor.project_id=t.project_id AND anchor.summary_key=t.summary_key))
+                      WHERE anchor.id=$5 AND anchor.project_id=t.project_id AND anchor.summary_key=t.summary_key))
+            ), filtered AS (
+                SELECT * FROM visible WHERE ($4::text IS NULL OR state=$4 OR ($4='available' AND available)
+                    OR ($4='followup' AND state='answered' AND contacted_at IS NULL))
             )
-            SELECT id,project_id,project_name,source,summary,state,version,updated_at,
-                CASE WHEN NOT available THEN assigned END, CASE WHEN NOT available THEN lease_until END,
-                public_reply,available,contacted_at
-            FROM visible WHERE ($4::text IS NULL OR state=$4 OR ($4='available' AND available)
-                OR ($4='followup' AND state='answered' AND contacted_at IS NULL))
-            ORDER BY CASE WHEN $4='followup' THEN updated_at END, updated_at DESC,id LIMIT 21 OFFSET $5
-            """,owner,projectId,id,state,(page-1)*20,groupId);
+            """;
+
+    private static async Task<(List<TicketRow> Rows,long TotalCount)> FeedbackRowsAsync(NpgsqlConnection conn,NpgsqlTransaction tx,
+        Guid? owner,Guid? projectId,Guid? id,string? state,int page,Guid? groupId)
+    {
+        // Evaluate lease expiry once. MCP only needs a lookahead row for hasMore.
+        await using var cmd=Query(conn,tx,$"""
+            {FilteredFeedback}, listed AS (
+                SELECT id,project_id,project_name,source,summary,state,version,updated_at,
+                    CASE WHEN NOT available THEN assigned END, CASE WHEN NOT available THEN lease_until END,
+                    public_reply,available,contacted_at
+                FROM filtered
+                ORDER BY CASE WHEN $4='followup' THEN updated_at END, updated_at DESC,id LIMIT $7 OFFSET $6
+            )
+            SELECT listed.*,counts.total FROM (SELECT count(*) total FROM filtered WHERE $1::uuid IS NOT NULL) counts
+            LEFT JOIN listed ON true
+            ORDER BY CASE WHEN $4='followup' THEN updated_at END, updated_at DESC,id
+            """,owner,projectId,id,state,groupId,(page-1)*20,owner.HasValue?20:21);
         await using var r=await cmd.ExecuteReaderAsync();
         List<TicketRow> rows=[];
-        while(await r.ReadAsync())
+        await r.ReadAsync();
+        var total=r.GetInt64(13);
+        do
+        {
+            if(r.IsDBNull(0)) break;
             rows.Add(new(r.GetGuid(0),r.GetGuid(1),r.GetString(2),r.GetString(3),r.GetString(4),r.GetString(5),
                 r.GetInt64(6),r.GetFieldValue<DateTimeOffset>(7),r.IsDBNull(8)?null:r.GetString(8),
                 r.IsDBNull(9)?null:r.GetFieldValue<DateTimeOffset>(9),r.IsDBNull(10)?null:r.GetString(10),r.GetBoolean(11),
                 r.IsDBNull(12)?null:r.GetFieldValue<DateTimeOffset>(12)));
-        return rows;
+        } while(await r.ReadAsync());
+        return (rows,total);
     }
 
     private static async Task<List<TicketEvent>> FeedbackEventsAsync(NpgsqlConnection conn,NpgsqlTransaction tx,Guid id,
@@ -268,15 +284,15 @@ public sealed partial class CoreStore
         return events;
     }
 
-    internal async Task<(List<TicketRow> Rows,List<TicketEvent> Events)> AdminFeedbackAsync(Guid owner,long sessionVersion,
+    internal async Task<(List<TicketRow> Rows,List<TicketEvent> Events,long TotalCount)> AdminFeedbackAsync(Guid owner,long sessionVersion,
         Guid? projectId,Guid? id,string? state,int page,Guid? groupId=null)
     {
         await using var conn=await db.OpenConnectionAsync();
         await using var tx=await conn.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead);
         await RequireOwnerSessionAsync(conn,tx,owner,sessionVersion);
-        var rows=await FeedbackRowsAsync(conn,tx,owner,projectId,id,state,page,groupId);
+        var (rows,total)=await FeedbackRowsAsync(conn,tx,owner,projectId,id,state,page,groupId);
         var events=id.HasValue&&rows.Count==1?await FeedbackEventsAsync(conn,tx,id.Value,includeMemberName:true):[];
-        return (rows,events);
+        return (rows,events,total);
     }
 
     internal async Task ReviewFeedbackAsync(Guid owner,long sessionVersion,Guid project,Guid id,long version,

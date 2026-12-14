@@ -7,35 +7,50 @@ namespace ProjectHub.Core.Pages;
 
 public sealed class MemoryModel(CoreStore store) : PageModel
 {
-    public AdminProject Project { get; private set; } = null!;
+    public ProjectShellView Project { get; private set; } = null!;
     public List<MemoryReview> Checks { get; private set; } = [];
     internal List<MemoryProposal> Proposals { get; private set; } = [];
     public int Number { get; private set; }
     public int ReviewPage { get; private set; }
+    public int OpenPage { get; private set; }
     public Guid? OpenAfter { get; private set; }
     public JsonElement Overview { get; private set; }
     public string? Error { get; private set; }
 
-    public async Task<IActionResult> OnGetAsync(Guid projectId, int number = 1, int reviewPage = 1, Guid? openAfter = null)
+    public string PageUrl(int? number = null, int? reviewPage = null, int? openPage = null)
     {
-        if (!ModelState.IsValid || number is < 1 or > 1000000 || reviewPage is < 1 or > 1000000) return BadRequest();
+        static int? Preserve(int page) => page > 1 ? page : null;
+        return Url.Page("/Memory", new {
+            projectId = Project.Id, number = number ?? Preserve(Number), reviewPage = reviewPage ?? Preserve(ReviewPage),
+            openPage = OpenAfter.HasValue ? null : openPage ?? Preserve(OpenPage), openAfter = OpenAfter
+        })!;
+    }
+
+    public async Task<IActionResult> OnGetAsync(Guid projectId, int number = 1, int reviewPage = 1, Guid? openAfter = null,
+        int openPage = 1)
+    {
+        if (!ModelState.IsValid || number is < 1 or > 1000000 || reviewPage is < 1 or > 1000000 ||
+            openPage is < 1 or > 1000000 ||
+            Request.Query.TryGetValue("openAfter", out var cursors) && (cursors.Count != 1 || openAfter is null))
+            return BadRequest();
         var owner = AdminSession.OwnerId(User);
-        var project = (await store.AdminProjectsAsync(owner, "", 0, 1, projectId)).FirstOrDefault();
+        var project = await store.GetProjectShellAsync(owner, projectId);
         if (project is null) return NotFound();
         Project = project;
         Number = number;
         ReviewPage = reviewPage;
+        OpenPage = openPage;
         OpenAfter = openAfter;
         try
         {
-            Overview = await store.GetAdminOverviewAsync(owner, projectId, openAfter);
+            Overview = await store.GetAdminOverviewAsync(owner, projectId, openAfter, openPage);
         }
         catch (MemoryApiError error) when (error.Status == 404)
         {
             return NotFound();
         }
-        Proposals = await store.PendingProposalsAsync(owner, projectId, (reviewPage - 1) * 10);
-        Checks = await store.GetMemoryChecksAsync(owner, projectId, (number - 1) * 30);
+        Proposals = await store.PendingProposalsAsync(owner, projectId, (reviewPage - 1) * CoreStore.ProposalPageSize);
+        Checks = await store.GetMemoryChecksAsync(owner, projectId, (number - 1) * CoreStore.MemoryCheckPageSize);
         return Page();
     }
 

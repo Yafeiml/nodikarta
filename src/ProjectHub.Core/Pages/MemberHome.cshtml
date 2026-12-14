@@ -2,8 +2,6 @@
 @model MemberHomeModel
 @{
     ViewData["Title"]=T("我的项目","My projects");
-    string Access(MemberProject p)=>p.Audience=="published"?T("仅已发布 · 只读","Published only · view")
-        : p.AccessMode=="readWrite"?T("内部读写","Internal · edit"):T("内部只读","Internal · view");
     void KeyFields(MemberProject p)
     {
         <input type="hidden" name="projectId" value="@p.ProjectId"/>
@@ -20,18 +18,18 @@
             <p class="meta">@User.Identity?.Name · @T("团队成员","Team member")</p>
         </div>
         <div class="dialog-actions">
-            <button type="button" class="secondary" data-open="member-password">@T("修改密码","Change password")</button>
+            <button type="button" class="secondary" data-open="member-password" commandfor="member-password" command="show-modal">@T("修改密码","Change password")</button>
             <form method="post" asp-page-handler="Logout"><button type="submit" class="secondary">@T("退出登录","Sign out")</button></form>
         </div>
     </header>
     <section class="panel">
         <div class="panel-head">
             <h2>@T("项目授权","Project access")</h2>
-            <button type="button" class="text-button" data-open="member-connect">@T("如何接入","Connection guide")</button>
+            <button type="button" class="micro-button" data-open="member-connect" commandfor="member-connect" command="show-modal">@T("如何接入","Connection guide")</button>
         </div>
-        <div class="table-scroll"><table class="team-table">
+        <div class="table-scroll" role="region" aria-label="@T("项目授权","Project access")" tabindex="0"><table class="team-table">
             <thead><tr>
-                <th>@T("项目","Project")</th><th>@T("权限","Access")</th><th>@T("个人密钥","Personal key")</th><th>@T("操作","Actions")</th>
+                <th scope="col">@T("项目","Project")</th><th scope="col">@T("权限","Access")</th><th scope="col">@T("个人密钥","Personal key")</th><th scope="col" class="actions">@T("操作","Actions")</th>
             </tr></thead>
             <tbody>
             @if(Model.Projects.Count==0)
@@ -42,28 +40,30 @@
             {
                 <tr data-project-id="@p.ProjectId" data-version="@p.MemberVersion" data-key-id="@p.KeyId" data-key-version="@p.KeyVersion">
                     <td data-label="@T("项目","Project")"><strong class="entity-name">@p.Name</strong><small><code>@AdminUi.Short(p.ProjectId)</code>
-                        <button type="button" class="text-button" data-copy-text="@p.ProjectId">@T("复制 ID","Copy ID")</button></small></td>
-                    <td data-label="@T("权限","Access")">@Access(p)
+                        <button type="button" class="micro-button" data-copy-text="@p.ProjectId">@T("复制 ID","Copy ID")</button></small></td>
+                    <td data-label="@T("权限","Access")">@AdminUi.AccessLabel(p.Audience, p.AccessMode)
                         @if(p.CanReview)
                         {
-                            <div><a asp-page="/MemberFeedback" asp-route-projectId="@p.ProjectId">@T("反馈审核","Review feedback")</a></div>
+                            <div><a class="micro-button" asp-page="/MemberFeedback" asp-route-projectId="@p.ProjectId">@T("反馈审核","Review feedback")</a></div>
                         }
                     </td>
                     @if(p.KeyId is Guid key)
                     {
                         <td data-label="@T("个人密钥","Personal key")"><code>@AdminUi.Short(key)</code></td>
-                        <td data-label="@T("操作","Actions")">
-                            <button class="text-button" type="button" data-open="rotate-@p.ProjectId">@T("轮转密钥","Rotate key")</button>
-                            <button class="text-button danger" type="button" data-open="revoke-@p.ProjectId">@T("撤销密钥","Revoke key")</button>
+                        <td class="actions" data-label="@T("操作","Actions")">
+                            <div class="row-actions">
+                                <button type="button" data-open="rotate-@p.ProjectId" commandfor="rotate-@p.ProjectId" command="show-modal">@T("轮转密钥","Rotate key")</button>
+                                <button class="danger" type="button" data-open="revoke-@p.ProjectId" commandfor="revoke-@p.ProjectId" command="show-modal">@T("撤销密钥","Revoke key")</button>
+                            </div>
                         </td>
                     }
                     else
                     {
                         <td data-label="@T("个人密钥","Personal key")"><span class="muted">@T("未领取","Not issued")</span></td>
-                        <td data-label="@T("操作","Actions")"><form method="post" asp-page-handler="Key" data-rotate-key>
+                        <td class="actions" data-label="@T("操作","Actions")"><form method="post" asp-page-handler="Key" class="row-actions" data-rotate-key>
                             @{KeyFields(p);}
                             <input type="hidden" name="operation" value="issue"/>
-                            <button class="secondary" type="submit">@T("领取密钥","Get key")</button>
+                            <button class="micro-button" type="submit">@T("领取密钥","Get key")</button>
                         </form></td>
                     }
                 </tr>
@@ -76,15 +76,18 @@
         @foreach(var op in new[]{"rotate","revoke"})
         {
             var rotate=op=="rotate";
-            <dialog id="@op-@p.ProjectId" aria-labelledby="title-@op-@p.ProjectId">
+            <dialog id="@op-@p.ProjectId" closedby="any" aria-labelledby="title-@op-@p.ProjectId">
+                <div class="dialog-head">
+                    <h2 id="title-@op-@p.ProjectId">@(rotate?T("轮转个人密钥？","Rotate personal key?"):T("撤销个人密钥？","Revoke personal key?"))</h2>
+                    <button type="button" class="close" data-close commandfor="@op-@p.ProjectId" command="close" aria-label="@T("关闭","Close")">×</button>
+                </div>
                 <form method="post" asp-page-handler="Key" class="stack" data-rotate-key>
                     @{KeyFields(p);}
                     <input type="hidden" name="operation" value="@op"/>
-                    <h2 id="title-@op-@p.ProjectId">@(rotate?T("轮转个人密钥？","Rotate personal key?"):T("撤销个人密钥？","Revoke personal key?"))</h2>
                     <strong class="entity-name">@p.Name · @AdminUi.Short(p.KeyId!.Value)</strong>
                     <p>@T("当前密钥和它签发的目录凭据将立即失效，其他项目不受影响。","The current key and its folder credentials expire immediately. Other projects are unaffected.")</p>
                     <div class="dialog-actions">
-                        <button type="button" class="secondary" data-close>@T("取消","Cancel")</button>
+                        <button type="button" class="secondary" data-close commandfor="@op-@p.ProjectId" command="close" autofocus>@T("取消","Cancel")</button>
                         <button type="submit" class="@(rotate?"primary":"danger")">@(rotate?T("确认轮转","Rotate"):T("确认撤销","Revoke"))</button>
                     </div>
                 </form>
@@ -93,50 +96,59 @@
     }
     @if(Model.Token is not null && Model.Selected is {} selected)
     {
-        <dialog id="connector-config" open data-auto-open="true" data-return="@Url.Page("/MemberHome")" aria-labelledby="member-key-title">
+        <dialog id="member-key-receipt" closedby="any" class="secret-receipt" open data-auto-open="true" data-return="@Url.Page("/MemberHome")" aria-labelledby="member-key-title">
             <div class="dialog-head">
                 <h2 id="member-key-title">@T("个人密钥已生成","Personal key issued")</h2>
-                <button type="button" class="close" data-close aria-label="@T("关闭","Close")">×</button>
+                <button type="button" class="close" data-close commandfor="member-key-receipt" command="close" aria-label="@T("关闭","Close")">×</button>
             </div>
             <div class="stack">
-                <p class="entity-name">@selected.Name · @Access(selected)</p>
+                <p class="entity-name">@selected.Name · @AdminUi.AccessLabel(selected.Audience, selected.AccessMode)</p>
                 <p>@T("只显示一次。请存入密码管理器，不要发送给其他成员。","Shown once. Save it in your password manager and keep it private.")</p>
-                <label class="field">@T("API 密钥","API key")
-                    <input id="member-key" type="password" value="@Model.Token" readonly autocomplete="off"/>
-                </label>
+                <div class="secret-card">
+                    <strong>@T("API 密钥","API key")</strong>
+                    <code class="secret-plain">@Model.Token</code>
+                    <input type="hidden" id="member-key" value="@Model.Token">
+                </div>
                 <code>@Model.Endpoint</code>
-                <p>@T("首次添加运行 ndct，选择 1。轮转后选择 10，更换本机密钥并重新连接 MCP。","Run ndct and choose 1 to add a key. After rotation, choose 10 to replace the local key and reconnect MCP.")</p>
+                <p>@T("在项目根目录运行 ndct，首次接入选「1 添加密钥」，轮转后选「10 更换密钥」。需要重新绑定时选「2 绑定或切换项目」，再选「3 核对当前权限」并重连 MCP。","Run ndct in the project root. Choose “1 Add API key” for initial setup or “10 Replace rotated key” after rotation. Use “2 Bind or switch project” if you need to rebind, then choose “3 Verify access” and reconnect MCP.")</p>
                 <div class="dialog-actions">
-                    <button class="secondary" type="button" data-close>@T("完成","Done")</button>
+                    <button class="secondary" type="button" data-close commandfor="member-key-receipt" command="close">@T("完成","Done")</button>
                     <button class="primary" type="button" data-copy="#member-key">@T("复制密钥","Copy key")</button>
                 </div>
             </div>
         </dialog>
     }
-    <dialog id="member-connect" aria-labelledby="member-connect-title">
+    <dialog id="member-connect" closedby="any" aria-labelledby="member-connect-title">
         <div class="dialog-head">
             <h2 id="member-connect-title">@T("接入项目","Connect to a project")</h2>
-            <button type="button" class="close" data-close aria-label="@T("关闭","Close")">×</button>
+            <button type="button" class="close" data-close commandfor="member-connect" command="close" aria-label="@T("关闭","Close")">×</button>
         </div>
         <div class="stack">
             <p>@T("每个项目使用独立密钥。远程 MCP 使用 Streamable HTTP，在客户端安全设置中配置 Bearer 密钥。","Each project uses its own key. For remote MCP, select Streamable HTTP and store the Bearer key in the client’s secret settings.")</p>
             <code id="member-endpoint">@Model.Endpoint</code>
-            <button type="button" class="secondary" data-copy="#member-endpoint">@T("复制 MCP 地址","Copy MCP URL")</button>
+            <button type="button" class="micro-button" data-copy="#member-endpoint">@T("复制 MCP 地址","Copy MCP URL")</button>
             @if(Model.HasLauncherPackage)
             {
                 <a asp-page-handler="Launcher" download="@Model.LauncherFile">@T("下载本机启动器","Download launcher") · @Model.LauncherFile</a>
-                <small>@T("在下载目录执行，需要 Node.js 22+ 和 npm。","Run from the download folder with Node.js 22+ and npm.")</small>
-                <code id="member-install">npm install -g --ignore-scripts ./@Model.LauncherFile &amp;&amp; nodicarta setup</code>
-                <button type="button" class="text-button" data-copy="#member-install">@T("复制安装命令","Copy installation command")</button>
+                <small>@T("在下载目录执行，需要 Node.js 22+ 和 npm（Windows 需 PowerShell 7）。","Run from the download folder with Node.js 22+ and npm. Windows requires PowerShell 7.")</small>
+                <code id="member-install">npm install -g --ignore-scripts ./@Model.LauncherFile &amp;&amp; ndct setup</code>
+                <button type="button" class="micro-button" data-copy="#member-install">@T("复制安装命令","Copy installation command")</button>
             }
-            <p>@T("使用本机启动器时，运行 ndct 并选择 1，输入上面的地址和密钥，再选择目录。","For local use, run ndct and choose 1. Enter the URL above and the key, then choose a folder.")</p>
+            <p>@T("在项目根目录运行 ndct，选「1 添加密钥」，输入上方地址和个人密钥，按提示绑定目录。其他目录选「2 绑定或切换项目」，轮转后选「10 更换密钥」。选「3 核对当前权限」确认项目和权限后重连 MCP。","Run ndct in the project root and choose “1 Add API key”. Enter the URL above and your personal key, then follow the prompts to bind the folder. Choose “2 Bind or switch project” for other folders or “10 Replace rotated key” after rotation. Choose “3 Verify access” to check the project and permissions, then reconnect MCP.")</p>
             <a asp-page-handler="Skill" download="nodicarta-skill.zip">@T("单独下载 Skill","Download Skill only") · ZIP</a>
+            <section class="skill-directory">
+                <h3>@T("自托管 Skill","Self-hosted Skill")</h3>
+                <div class="config-line">
+                    <a href="~/skills/nodicarta.zip" download="nodicarta-skill.zip">@T("下载 Skill ZIP","Download Skill ZIP")</a>
+                    <a href="~/skills/nodicarta/SKILL.md" target="_blank" rel="noopener">SKILL.md</a>
+                </div>
+            </section>
         </div>
     </dialog>
-    <dialog id="member-password" data-auto-open="@(Model.PasswordError is null?null:"true")" aria-labelledby="member-password-title">
+    <dialog id="member-password" closedby="any" data-auto-open="@(Model.PasswordError is null?null:"true")" aria-labelledby="member-password-title">
         <div class="dialog-head">
             <h2 id="member-password-title">@T("修改密码","Change password")</h2>
-            <button type="button" class="close" data-close aria-label="@T("关闭","Close")">×</button>
+            <button type="button" class="close" data-close commandfor="member-password" command="close" aria-label="@T("关闭","Close")">×</button>
         </div>
         <form method="post" asp-page-handler="Password" class="stack">
             @if(Model.PasswordError is not null){<p class="form-error" role="alert">@Model.PasswordError</p>}

@@ -27,6 +27,103 @@ async function eventually(check, label, seconds=12) {
     }
     throw Error('Timed out: ' + label);
 }
+async function checkMcpClients({reader, writer, project, admin}) {
+    // The local proxy is trusted at this point. Use a reserved subnet so we can
+    // check every audit row, including the absence of extra initialize events.
+    const at = (key, ip, ua, headers={}) => key.as({'X-Forwarded-For':'198.51.100.'+ip,'User-Agent':ua,...headers});
+    const initialize = (client, name, version) => client.rpc('initialize', {
+        protocolVersion:'2025-11-25', capabilities:{}, clientInfo:{name,version}
+    });
+    const metadata = (name,version) => ({_meta:{'io.modelcontextprotocol/clientInfo':{name,version}}});
+    const label = (name,version) => ({'X-Nodicarta-Client':name,'X-Nodicarta-Client-Version':version});
+    const expected = [];
+    async function discover(key, ip, ua, name, version, headers={}, params={}) {
+        const {tools}=await at(key,ip,ua,headers).rpc('tools/list',params);
+        assert.equal(tools.some(t=>t.name==='submit_knowledge_commit'),key===writer,'Client cannot change grants');
+        expected.push([ip,key.id,'connector.discover',name,version]);
+    }
+
+    await initialize(at(reader,1,'node',label('Explicit','2.1')),'Ignored','1.0');
+    await discover(reader,1,'node',null,null);
+    await discover(reader,2,'undici',null,null);
+    await discover(reader,3,'python-httpx/0.28.1',null,null);
+    await discover(reader,4,'Cursor/0.49.1','Cursor','0.49.1');
+    await discover(reader,5,'Mozilla/5.0 (Ignored/1.0) AppleWebKit/537.36 CherryStudio/1.2.0','CherryStudio','1.2.0');
+    await discover(reader,6,'CURL/8.0 standalone','standalone',null);
+    await discover(reader,14,'node',null,null,{},metadata(['not a name'],'3'));
+    await discover(reader,15,'node',null,null,{},metadata('bad\nname','3'));
+    const custom='QA & Studio';
+    await discover(reader,7,'Cursor/0.49.1',custom,'3.5.0',label(custom,'3.5.0'),metadata('Protocol','9'));
+    await discover(reader,8,'node',null,null);
+    await discover(reader,9,'node','a'.repeat(64),'v'.repeat(48),label('a'.repeat(64),'v'.repeat(48)));
+    for (const [i,version] of ['v'.repeat(49),'has space','a,b','a\tb'].entries())
+        await discover(reader,10+i,'node','QA',null,label('QA',version),metadata('Protocol','9'));
+
+    const qwen=at(reader,20,'node');
+    await initialize(qwen,'qwenpaw-client','1.2.0');
+    await discover(reader,20,'node','qwenpaw-client','1.2.0');
+    assert.deepEqual((await qwen.tool('list_projects',{})).items.map(p=>p.projectId),[project]);
+    expected.push([20,reader.id,'connector.lookup','qwenpaw-client','1.2.0']);
+    await discover(reader,21,'node','qwenpaw-client','1.2.0');
+    await discover(writer,20,'node',null,null);
+    await Promise.all([initialize(qwen,'qwenpaw-client','1.2.0'),
+        initialize(at(reader,22,'undici'),'cursor-vscode','0.50')]);
+    await discover(reader,20,'node','qwenpaw-client','1.2.0');
+    await discover(reader,22,'undici','cursor-vscode','0.50');
+    await discover(reader,20,'undici',null,null);
+    await discover(reader,22,'node',null,null);
+    await discover(reader,23,'node',null,null);
+    const denied=await at(reader,22,'undici').rpc('tools/call',{
+        name:'submit_knowledge_commit', arguments:{requestId:randomUUID(),title:'Denied',body:'Denied',evidence:'Denied'},
+        ...metadata('Writer & tests','9.0')
+    });
+    assert.ok(denied.isError);
+    assert.match(denied.content[0].text,/forbidden/);
+    expected.push([22,reader.id,'knowledge.commit','Writer & tests','9.0']);
+
+    // A changed fingerprint on the same exact key must still block cross-IP matches.
+    await initialize(at(writer,30,'node'),'claude-ai','1');
+    await discover(writer,30,'node','claude-ai','2',{},metadata(' claude-ai ',' 2 '));
+    await discover(writer,30,'node','claude-ai','2');
+    await discover(writer,31,'node',null,null);
+    await discover(writer,30,'node','codex-cli','3',label('Codex, Octop','42'),metadata('codex-cli','3'));
+    await discover(writer,30,'node','codex-cli','3');
+    await discover(writer,32,'node',null,null);
+
+    // Exercise the SDK's July 2026 transport as well as _meta on legacy requests.
+    const revision='2026-07-28';
+    const headers={'MCP-Protocol-Version':revision,'Mcp-Method':'tools/list'};
+    const params={_meta:{'io.modelcontextprotocol/protocolVersion':revision,
+        'io.modelcontextprotocol/clientCapabilities':{},
+        'io.modelcontextprotocol/clientInfo':{name:'Modern Client',version:'4.2'}}};
+    await discover(writer,33,'node','Modern Client','4.2',headers,params);
+    await discover(writer,33,'node','Override',null,{...headers,'X-Nodicarta-Client':'Override'},params);
+    await discover(writer,33,'node','Modern Client','4.2');
+
+    let rows;
+    await eventually(()=>{
+        rows=JSON.parse(data(`SELECT coalesce(json_agg(json_build_array(
+            source_ip - inet '198.51.100.0', connector_id, action, client_name, client_version)), '[]')
+            FROM audit_log WHERE source_ip << inet '198.51.100.0/24' AND project_id='${project}' AND entry='mcp'`));
+        return rows.length>=expected.length;
+    },'MCP client audit rows');
+    assert.deepEqual(rows.sort(),expected.sort());
+    const activity=async client=>{
+        const result=await admin('/projects/'+project+'?tab=activity&client='+encodeURIComponent(client));
+        assert.equal(result.status,200);
+        return result.text();
+    };
+    const page=await activity(custom);
+    assert.equal(page.match(/data-activity-id=/g)?.length,1);
+    assert.ok(page.includes('<td>QA &amp; Studio</td>') && page.includes('<dd><code>3.5.0</code></dd>'));
+    for (const name of ['QwenPaw','Cursor','Claude Desktop','Codex'])
+        assert.equal(page.split('name="client" value="'+name+'"').length,2,'One filter option for '+name);
+    const filtered=await activity('QwenPaw');
+    assert.equal(filtered.match(/data-activity-id=/g)?.length,4);
+    for (const fragment of ['<td>QwenPaw</td>','<dd><code>qwenpaw-client</code></dd>','<dd><code>1.2.0</code></dd>'])
+        assert.equal(filtered.split(fragment).length-1,4,fragment);
+    console.log('PASS client headers, stateless initialize and request metadata, shared-key isolation, UA fallback and version details');
+}
 async function main(webCheck) {
     assert.match(database, /^nodicarta_activity_qa_[a-f0-9]{10}$/);
     const folder = mkdtempSync(join(tmpdir(),'nodicarta-activity-qa-'));
@@ -141,7 +238,7 @@ async function main(webCheck) {
         };
         const writer=connector('Writer & tests','readWrite');
         const reader=connector('Read-only','readOnly');
-        const codex=writer.as({'X-Nodicarta-Client':'Codex','X-Forwarded-For':'192.0.2.199'});
+        const codex=writer.as({'X-Nodicarta-Client':'Codex','X-Nodicarta-Client-Version':'0.5.0','X-Forwarded-For':'192.0.2.199'});
         const octop=reader.as({'X-Nodicarta-Client':'Octop'});
         const projectPage='/projects/'+project;
         if (previous) {
@@ -173,23 +270,25 @@ async function main(webCheck) {
         const item=saved.itemId;
         const replay=await writer.as({'X-Nodicarta-Client':'Antigravity'}).tool('submit_knowledge_commit',body);
         assert.equal(replay.commitId,saved.commitId);
-        assert.equal(data(`SELECT count(*),min(object_id::text),min(object_version),min(client_name),min(entry),
+        assert.equal(data(`SELECT count(*),min(object_id::text),min(object_version),min(client_name),min(client_version),min(entry),
             bool_and(host(source_ip)='127.0.0.1') FROM audit_log
             WHERE action='knowledge.commit' AND request_id='${body.requestId}' AND connector_id='${writer.id}'`),
-            `1|${item}|1|Codex|mcp|t`);
+            `1|${item}|1|Codex|0.5.0|mcp|t`);
         const marker='private_search_'+randomBytes(8).toString('hex');
-        const probes=['Claude Code','Codex','Octop','Antigravity','a'.repeat(65),'Unexpected','Codex, Octop'];
-        await Promise.all(probes.map(client=>reader.as({'X-Nodicarta-Client':client})
+        const names=['Claude Code','Codex','Octop','Antigravity','Unexpected','mcp'];
+        const invalid=['a'.repeat(65),'Codex, Octop','','bad\tname'];
+        const probes=[...names,...invalid];
+        await Promise.all(probes.map(client=>reader.as({'X-Nodicarta-Client':client,'X-Nodicarta-Client-Version':'1.0'})
             .tool('search_project_knowledge',{query:marker})));
         const searchWhere=`connector_id='${reader.id}' AND action='knowledge.search' AND match_count=0`;
         await eventually(()=>Number(data('SELECT count(*) FROM audit_log WHERE '+searchWhere))===probes.length,'read telemetry');
-        assert.equal(data("SELECT string_agg(coalesce(client_name,'unknown'),',' ORDER BY client_name NULLS LAST) FROM audit_log WHERE "+searchWhere),
-            'Antigravity,Claude Code,Codex,Octop,unknown,unknown,unknown');
+        const reports=JSON.parse(data('SELECT json_agg(json_build_array(client_name,client_version)) FROM audit_log WHERE '+searchWhere));
+        assert.deepEqual(reports.sort(),[...names.map(name=>[name,'1.0']),...invalid.map(()=>[null,null])].sort());
         const filter=projectPage+'?tab=activity&client=Codex&action=knowledge.commit';
         const displayed=await admin(filter);
         assert.equal(displayed.status,200);
         assert.ok((await displayed.text()).includes('Writer &amp; tests'),'Connector label must be escaped in HTML');
-        console.log('PASS MCP client attribution, allowlist, Razor escaping and retry deduplication');
+        console.log('PASS MCP client attribution, header validation, Razor escaping and retry deduplication');
 
         assert.equal((await remote(origin,'invalid').request('tools/list',{})).status,401);
         await octop.tool('submit_knowledge_commit',{...body,requestId:randomUUID()},/forbidden/);
@@ -223,17 +322,20 @@ async function main(webCheck) {
         await codex.tool('search_project_knowledge',{query:'fixture'});
         await eventually(()=>data("SELECT count(*) FROM audit_log WHERE action='knowledge.search' AND host(source_ip)='192.0.2.199'")==='1','configured trusted proxy');
         console.log('PASS expired reads removed, old IP cleared and write receipt preserved');
+        await checkMcpClients({reader,writer,project,admin});
 
         const published=await codex.tool('publish_asset',{requestId:randomUUID(),name:'Audit logo',purpose:'Fixture SVG',
             fileName:'logo.svg',contentBase64:svg.toString('base64')});
         const asset=published.assetId;
         assert.equal((await admin(projectPage+'?tab=knowledge&objectId='+item+'&version=1')).status,200);
         assert.equal((await admin(projectPage+'?tab=assets&objectId='+asset+'&version=1')).status,200);
-        const file=await admin(projectPage+'?handler=Download&assetId='+asset+'&version=1');
+        const file=await admin(projectPage+'?handler=Download&assetId='+asset+'&version=1',
+            {headers:{'X-Nodicarta-Client':'Fake','X-Nodicarta-Client-Version':'1.0','User-Agent':'Cursor/1.0'}});
         assert.equal(file.status,200);
         assert.deepEqual(Buffer.from(await file.arrayBuffer()),svg);
         await eventually(()=>data(`SELECT count(*) FROM audit_log WHERE project_id='${project}' AND entry='admin'
             AND actor_id='${owner}' AND connector_id IS NULL AND object_version=1 AND object_id IN ('${item}','${asset}') AND action IN ('knowledge.history','asset.get','asset.download')`)==='3','administrator reads');
+        assert.equal(data("SELECT count(*) FROM audit_log WHERE entry='admin' AND (client_name IS NOT NULL OR client_version IS NOT NULL)"),'0');
         const count=data("SELECT count(*) FROM audit_log");
         const activityPage=await admin(projectPage+'?tab=activity&view=all');
         assert.equal(activityPage.status,200);

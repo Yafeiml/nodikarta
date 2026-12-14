@@ -1,72 +1,151 @@
 @page "/apis"
 @model ApiCatalogModel
 @{
+    Layout = "_ProjectShell";
+    ViewData["ProjectShell"] = Model.Project;
+    var count = Model.ApprovableDraftCount;
+    var batchLabel = T("批量确认上线","Batch release");
+    var selectPage = T("全选本页可批准的草稿","Select all eligible drafts on this page");
+    ViewData["ProjectTab"] = "apis";
     ViewData["Title"] = T("接口清单","API catalog");
+    var guidance = T("仅「内部资料」权限可查。核对实际部署版本后，再将接口标为已上线。","Visible only to Internal access. Verify the deployed release before marking an API live.");
     var states = new Dictionary<string,string> {
         ["all"]=T("全部状态","All states"), ["draft"]=T("待审核","Pending"),
         ["live"]=T("已上线","Released"), ["retired"]=T("已停用","Retired")
     };
+    var pager=PagerView.Create(Model.Number,AdminUi.PageSize,Model.TotalCount,
+        n=>Url.Page("/ApiCatalog",new {projectId=Model.ProjectId,filter=Model.Filter,q=Model.Query,number=n})!,
+        T("接口清单分页","API catalog pages"));
 }
-<div class="workspace catalog">
-    <header class="page-head">
-        <div>
-            <h1>@ViewData["Title"]</h1>
-            <p class="muted">@T("仅内部成员可查。核对实际发布版本后，再将接口标为已上线。","For internal use. Verify the deployed release before marking a contract as released.")</p>
-        </div>
-        @if(Model.ProjectId.HasValue){<a class="button-link" asp-page="/Project" asp-route-id="@Model.ProjectId">@T("返回项目","Back to project")</a>}
-    </header>
-    <section class="panel">
-        <form method="get" class="panel-head">
-            <select name="projectId" aria-label="@T("项目","Project")">
+<div class="ledger-bar">
+    <div class="bar-summary">
+        @if (Model.ProjectId.HasValue)
+        {
+            <strong>@ViewData["Title"]</strong>
+        }
+        <span title="@guidance">@guidance</span>
+    </div>
+    <div class="bar-tools approval-tools">
+        @if (Model.ProjectId.HasValue)
+        {
+            <form method="post" asp-page-handler="Policy" class="approval-policy" data-auto-submit>
+                <input type="hidden" name="projectId" value="@Model.ProjectId">
+                <select name="mode" aria-label="@T("接口审批策略","API approval policy")">
+                    <option value="manual" selected="@(Model.Project?.ApiApproval=="manual")">@T("审批：手动","Approval: Manual")</option>
+                    <option value="auto" selected="@(Model.Project?.ApiApproval=="auto")">@T("审批：自动上线","Approval: Auto-release")</option>
+                </select>
+                <noscript><button class="secondary" type="submit">@T("保存","Save")</button></noscript>
+            </form>
+        }
+        else
+        {
+            <select name="projectId" form="approval-filters" aria-label="@T("项目","Project")">
                 <option value="">@T("全部项目","All projects")</option>
-                @foreach(var p in Model.Projects){<option value="@p.ProjectId" selected="@(Model.ProjectId==p.ProjectId)">@p.Name</option>}
+                @foreach(var p in Model.Projects){<option value="@p.ProjectId">@p.Name</option>}
             </select>
+        }
+        @if (count > 0)
+        {
+            <button type="button" class="primary batch-approve" data-open="batch-confirm" commandfor="batch-confirm"
+                command="show-modal" data-selected="@T("确认上线已选","Release selected")">@batchLabel (@count)</button>
+        }
+        <form method="get" id="approval-filters" data-auto-submit>
+            @if (Model.ProjectId.HasValue)
+            {
+                <input type="hidden" name="projectId" value="@Model.ProjectId">
+            }
             <select name="filter" aria-label="@T("状态","State")">
                 @foreach(var state in states){<option value="@state.Key" selected="@(Model.Filter==state.Key)">@state.Value</option>}
             </select>
             <input type="search" name="q" maxlength="200" value="@Model.Query" placeholder="@T("搜索用途、方法或路径","Purpose, method or path")" aria-label="@T("搜索接口","Find API")">
-            <button class="secondary" type="submit">@T("筛选","Filter")</button>
+            <noscript><button class="secondary" type="submit">@T("筛选","Filter")</button></noscript>
         </form>
-        @if(Model.Definitions.Count==0){
-            <div class="empty">
-                <h3>@T("没有匹配的记录","No matching records")</h3>
-                <p>@T("请让内部研发智能体调用 propose_api_change 提交接口定义。无需上传源码。","Use propose_api_change from a development agent to submit a contract without source code.")</p>
+    </div>
+</div>
+@if (count > 0)
+{
+    <dialog id="batch-confirm" closedby="any" aria-labelledby="batch-title" aria-describedby="batch-summary">
+        <div class="dialog-head">
+            <h2 id="batch-title">@batchLabel</h2>
+            <button type="button" class="close" data-close commandfor="batch-confirm" command="close" aria-label="@T("关闭","Close")">×</button>
+        </div>
+        <form id="batch-form" asp-page-handler="BatchApprove" method="post" class="stack">
+            @if (Model.ProjectId.HasValue)
+            {
+                <input type="hidden" name="projectId" value="@Model.ProjectId">
+            }
+            <input type="hidden" name="scope" value="all">
+            <p id="batch-summary" data-selected="@T("确认将已选的 {0} 个接口标为已上线？","Release the selected APIs ({0})?")">@(Model.ProjectId.HasValue
+                ? T($"确认将本项目全部 {count} 个可上线的接口标为已上线？",$"Release all eligible APIs in this project ({count})?")
+                : T($"确认将所有项目中全部 {count} 个可上线的接口标为已上线？",$"Release all eligible APIs across all projects ({count})?"))</p>
+            <div class="dialog-actions">
+                <button type="button" class="secondary" data-close commandfor="batch-confirm" command="close" autofocus>@T("取消","Cancel")</button>
+                <button type="submit" class="primary">@T("确认上线","Mark released")</button>
             </div>
-        } else {
-            <div class="table-scroll" role="region" aria-label="@ViewData["Title"]" tabindex="0"><table class="stack-on-mobile"><thead><tr><th scope="col">@T("项目","Project")</th>
-                <th scope="col">@T("接口与用途","Endpoint and purpose")</th>
-                <th scope="col">@T("状态","State")</th><th scope="col">@T("操作","Action")</th></tr></thead><tbody>
-            @foreach(var row in Model.Definitions.Take(25)){
-                <tr>
+        </form>
+    </dialog>
+}
+<section class="panel">
+    @if(Model.Definitions.Count==0){
+        var hasFilters = Model.ProjectId.HasValue || Model.Filter != "all" || !string.IsNullOrWhiteSpace(Model.Query);
+        <div class="empty">
+            <h3>@(hasFilters ? T("没有匹配的记录","No matching records") : T("暂无接口定义","No API contracts yet"))</h3>
+            <p>@T("内部读写智能体在新增或变更 HTTP 接口后，会自动提取契约草稿到此待审（不上传源码）；老项目也可让智能体直接盘点现有接口。","Internal edit agents automatically propose structured HTTP contracts here after verified API changes without uploading source code. For existing projects, ask an agent to inventory current routes.")</p>
+        </div>
+    } else {
+        <div class="table-scroll" role="region" aria-label="@ViewData["Title"]" tabindex="0"><table class="api-table stack-on-mobile"><thead><tr>
+            @if (count > 0)
+            {
+                <th scope="col" class="col-check"><label>
+                    <input type="checkbox" class="batch-all" aria-label="@selectPage" disabled="@(!Model.Definitions.Exists(row=>row.Approvable))">
+                    <span>@selectPage</span>
+                </label></th>
+            }
+            @if (!Model.ProjectId.HasValue) { <th scope="col">@T("项目","Project")</th> }
+            <th scope="col">@T("接口与用途","Endpoint and purpose")</th>
+            <th scope="col">@T("状态","State")</th><th scope="col" class="actions">@T("操作","Action")</th></tr></thead><tbody>
+        @foreach(var row in Model.Definitions){
+            <tr>
+                @if (count > 0)
+                {
+                    <td class="col-check">
+                        @if(row.Approvable)
+                        {
+                            <input type="checkbox" class="batch-check" form="batch-form" name="ids" value="@row.Id" aria-label="@T($"选择 {row.Method} {row.Route}","Select "+row.Method+" "+row.Route)">
+                        }
+                    </td>
+                }
+                @if (!Model.ProjectId.HasValue)
+                {
                     <td data-label="@T("项目","Project")"><a asp-page="/Project" asp-route-id="@row.ProjectId">@row.ProjectName</a>
                         <small><partial name="_Time" model="row.Created"/></small></td>
-                    <td data-label="@T("接口与用途","Endpoint and purpose")"><code class="api-contract"><span>@row.Method</span> @row.Route</code><p>@row.Purpose</p>
-                        <details><summary>@row.Release · v@(row.Version)</summary>
-                            <p>@T("请求字段","Request fields") <code>@(row.Parameters.Length>0?row.Parameters:"—")</code></p>
-                            <p>@T("响应字段","Response fields") <code>@(row.Returns.Length>0?row.Returns:"—")</code></p>
-                        </details></td>
-                    <td data-label="@T("状态","State")"><span class="status @(row.State=="live"?"good":"quiet")">@states[row.State]</span></td>
-                    <td data-label="@T("操作","Action")">
-                    @if(row.State is "draft" or "live"){
-                        <form asp-page-handler="Review" method="post" class="stack">
-                            <input type="hidden" name="projectId" value="@row.ProjectId">
-                            <input type="hidden" name="id" value="@row.Id">
-                            @if(row.State=="draft"){
-                                <button type="submit" name="decision" value="release" class="primary">@T("确认上线","Mark released")</button>
-                                <button type="submit" name="decision" value="discard" class="secondary">@T("弃用草稿","Discard")</button>
-                            } else {
-                                <button type="submit" name="decision" value="retire" class="secondary">@T("停用","Retire")</button>
-                            }
-                        </form>
-                    }
-                    </td>
-                </tr>
-            }
-            </tbody></table></div>
-            <nav class="pager">
-                @if(Model.Number>1){<a asp-route-projectId="@Model.ProjectId" asp-route-filter="@Model.Filter" asp-route-q="@Model.Query" asp-route-number="@(Model.Number-1)">@T("上一页","Previous")</a>}
-                @if(Model.Definitions.Count>25){<a asp-route-projectId="@Model.ProjectId" asp-route-filter="@Model.Filter" asp-route-q="@Model.Query" asp-route-number="@(Model.Number+1)">@T("下一页","Next")</a>}
-            </nav>
+                }
+                <td data-label="@T("接口与用途","Endpoint and purpose")"><code class="api-contract"><span>@row.Method</span> @row.Route</code><p>@row.Purpose</p>
+                    <details><summary>@row.Release · v@(row.Version)</summary>
+                        <p>@T("请求字段","Request fields") <code>@(row.Parameters.Length>0?row.Parameters:"—")</code></p>
+                        <p>@T("响应字段","Response fields") <code>@(row.Returns.Length>0?row.Returns:"—")</code></p>
+                    </details></td>
+                <td data-label="@T("状态","State")">
+                    <span class="status @(row.State=="live"?"good":row.State=="draft"?"bad":"quiet")">@states[row.State]</span>
+                    @if (Model.ProjectId.HasValue) { <small><partial name="_Time" model="row.Created"/></small> }
+                </td>
+                <td class="actions" data-label="@T("操作","Action")">
+                @if(row.State is "draft" or "live"){
+                    <form asp-page-handler="Review" method="post" class="row-actions">
+                        <input type="hidden" name="projectId" value="@row.ProjectId">
+                        <input type="hidden" name="id" value="@row.Id">
+                        @if(row.State=="draft"){
+                            <button type="submit" name="decision" value="release">@T("确认上线","Mark released")</button>
+                            <button type="submit" name="decision" value="discard">@T("弃用草稿","Discard")</button>
+                        } else {
+                            <button type="submit" name="decision" value="retire">@T("停用","Retire")</button>
+                        }
+                    </form>
+                }
+                </td>
+            </tr>
         }
-    </section>
-</div>
+        </tbody></table></div>
+    }
+    <partial name="_Pager" model="pager"/>
+</section>

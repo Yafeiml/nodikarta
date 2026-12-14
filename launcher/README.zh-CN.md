@@ -11,12 +11,16 @@
 从 Core 后台「智能体接入 → 目录绑定」下载启动器。在下载目录中执行下面的命令。
 
 ```sh
-npm install -g --ignore-scripts ./nodicarta-3.0.0.tgz && nodicarta setup
+npm install -g --ignore-scripts ./nodicarta-3.0.3.tgz && nodicarta setup
 ```
 
 从 2.x 升级时，先升级 Core，再安装配套启动器。依次运行 `ndct v`、`ndct k s`、`ndct p`，核对版本、Skill 和授权项目。在已绑定目录运行 `ndct s` 并重连 MCP。未改权的目录沿用原绑定。使用 2.1.2 的旧密钥时，请在增加项目前先[迁移旧版授权](#迁移旧登录)。
 
-启动器 3.0.0 的帮助、提示和错误信息跟随操作系统的显示语言。中文环境使用简体中文，其他语言使用英语。Linux 按 `LC_ALL`、`LC_MESSAGES`、`LANG` 的顺序确定语言。命令名、项目名称和 MCP 数据保持原样。
+启动器 3.0.3 的帮助、提示和错误信息跟随操作系统的显示语言。中文环境使用简体中文，其他语言使用英语。Linux 按 `LC_ALL`、`LC_MESSAGES`、`LANG` 的顺序确定语言。命令名、项目名称和 MCP 数据保持原样。
+
+运行 `ndct up --check` 仅检查版本。要安装更新，运行 `ndct up`，核对来源和版本后确认。可用 `ndct up https://core.example.org` 指定可信的自托管或商业版 Core 地址。省略地址时优先使用 `NODICARTA_UPDATE_URL`，其次使用本机已保存的 Core 地址。若 Core 未提供自动更新接口，请从后台「智能体接入」手动下载安装包。
+
+检查版本和下载安装包时不发送凭据。建议使用 HTTPS。局域网 HTTP 地址须在交互终端确认。启动器会核对安装包大小、SHA-256、包名和版本，禁用 npm 安装脚本。安装后自动同步默认目录中已托管的 Skill，保留用户修改。加 `--no-skill` 可跳过同步。更新后请按需重连 MCP。
 
 ## 交互菜单
 
@@ -32,7 +36,8 @@ npm install -g --ignore-scripts ./nodicarta-3.0.0.tgz && nodicarta setup
 - **2 绑定或切换项目**。使用当前目录或输入其他目录的路径。按序号选项目。多把密钥有权访问同一项目时，再选择要用的密钥。替换绑定前会列出新旧项目和密钥，回车取消。
 - **4 授权项目**。按密钥列出全部授权项目、权限和已绑定的目录。同一项目可以有多个目录。如果其他密钥已绑定该项目，本密钥仍显示未绑定。失效授权下残留的目录标记为仅本机记录。
 - **5 解绑目录** 只解除一个目录。**6 移除本机密钥** 解除该密钥在本机的全部绑定，保留其他设备的授权。彻底撤销密钥须在 Core 操作。
-- **7** 检查或更新 Skill，**8** 查看命令，**9** 查看 MCP 配置，**10** [更换已轮转的密钥](#更换已轮转的密钥)。在主菜单按 **Esc**，或输入 **0** 并回车退出。
+- **7** 检查或更新 Skill，**8** 查看命令，**9** 查看 MCP 配置，**10** [更换已轮转的密钥](#更换已轮转的密钥)。
+- **11 检查或更新启动器**。选择已保存的 Core 或输入其他地址。在主菜单按 **Esc**，或输入 **0** 并回车退出。
 
 更改绑定后重新连接相应目录的 MCP。向导不会改变终端的工作目录。项目根目录不能相互嵌套。窗口过小、终端不支持颜色或设置了 `NO_COLOR=1` 时，启动器使用纯文本菜单，按提示输入序号，主菜单直接回车退出。通过管道调用或重定向输出时，无参数只显示帮助。
 
@@ -47,13 +52,14 @@ npm install -g --ignore-scripts ./nodicarta-3.0.0.tgz && nodicarta setup
 | `ndct u` | `nodicarta unbind` | 仅解绑当前根目录 |
 | `ndct o` | `nodicarta logout` | 移除指定的本机密钥，解除其全部绑定 |
 | `ndct k u` | `nodicarta skill update` | 同步随包 Skill |
+| `ndct up` | `nodicarta update [URL] [--check]` | 更新启动器或仅检查版本 |
 
 指定其他目录可用 `ndct b 项目ID --path "D:\Work\Project A"`。在交互终端中，`ndct b` 遇到多个候选时会列出项目、本机密钥 ID 和权限，输入序号选择，按回车取消。脚本中请使用 `ndct b 项目ID`，同一项目有多份授权时加 `--key-id 本机密钥ID`。用命令直接改绑时须传入 `--replace`，使用向导时按提示确认即可。
 
 默认把随包 Skill 安装到 `~/.agents/skills/nodicarta`，并输出不含凭据的 MCP 配置。将输出合并到客户端的**用户私有配置**一次。客户端格式不同时，按输出的程序和参数添加名称为 `nodicarta` 的 stdio 服务，等效命令为 `nodicarta mcp`。不要固定启动目录，也不要保留重复指向这些项目的全局直连入口。
 
 - 只需要 MCP 配置时使用 `nodicarta setup --no-skill`。自定义技能目录可用 `nodicarta setup --skills-dir 路径`，之后操作 Skill 时也要指定该目录。
-- 升级时换用新版安装包，再执行同样的一行命令。执行 `nodicarta skill status` 查看状态，`nodicarta skill update` 同步当前已安装版本内置的 Skill，`nodicarta skill remove` 仅移除未被改动的受管副本。启动器不在后台联网更新。
+- 执行 `nodicarta skill status` 查看状态，`nodicarta skill update` 同步当前已安装版本内置的 Skill，`nodicarta skill remove` 仅移除未被改动的受管副本。启动器不在后台联网更新。
 - 自定义文件或被用户修改过的 Skill 会保留。请先备份并比对，确认后再替换。以前安装过五个分开的旧技能时，请先将它们备份到技能搜索路径以外，以免重复触发。
 - 更换 Node 安装位置后请重新执行 setup，更新客户端保存的路径。
 
@@ -68,14 +74,14 @@ npm install -g --ignore-scripts ./nodicarta-3.0.0.tgz && nodicarta setup
 
 ## 添加密钥与绑定
 
-1. 在 Core 的「智能体接入 → 添加连接器」勾选一个或多个项目，逐项选择「内部 · 读写」「内部 · 只读」「仅已发布」或「客服 · 含反馈」。后两种只能查阅审核发布的对外内容，客服另可提交脱敏反馈。每个密钥持有者都能使用该密钥的全部项目权限。为各智能体单独签发 API 密钥，方便分别撤销。关闭弹窗前复制密钥。
+1. 在 Core 的「智能体接入 → 新建密钥」勾选一个或多个项目，逐项选择「公开资料 · 只读」「内部资料 · 只读」或「内部资料 · 读写」。选择「公开资料 · 只读」后可勾选「允许提交反馈」。此时 ndct 显示「公开资料 · 含反馈」，智能体可查阅已批准的公开文字并提交脱敏反馈。每个密钥持有者都能使用该密钥的全部项目权限。为各智能体单独签发 API 密钥，方便分别撤销。关闭弹窗前复制密钥。
 2. 在电脑上打开终端，进入**要绑定的项目根目录**。运行 `nodicarta login`，按提示输入自己的 Core 地址。也可以从「智能体接入 → 目录绑定」复制含地址的添加命令，例如 `nodicarta login https://core.example.org`。
 3. 在隐藏提示处粘贴 API 密钥。不要把密钥写进命令行、项目文件或聊天。先核对权限和当前目录。**有多个项目时输入序号绑定，回车跳过。** 只有一个项目时，在 `[Y/n]` 处按回车绑定，输入 `n` 跳过。
 4. 其他目录可以使用同一把密钥。在目标目录运行 `nodicarta projects` 刷新授权列表，再执行 `nodicarta bind 项目ID`，填入完整项目 ID。若多把密钥均可访问该项目，用 `nodicarta bind 项目ID --key-id 本机密钥ID` 指定。只有一个可选项目且密钥唯一时可直接运行 `nodicarta bind`。在各目录执行 `nodicarta status` 核对。
 
 Core 用 API 密钥换取启动器授权凭据。启动器保存独立授权凭据、API 密钥指纹和脱敏标识。同一密钥下，每个目录分别领取仅限一个项目的独立凭据，stdio 连接只使用当前目录的凭据。
 
-从该目录重连 MCP，让智能体调用 `list_projects`，将项目 ID、`accessMode` 和可选的 `audience` 与 Core 对照。「仅已发布」和「客服」的 `accessMode` 均为 `readOnly`，`audience` 分别为 `published` 和 `support`。内部权限省略 `audience`。再到第二个项目和一个未绑定的目录分别测试。未绑定时应只看到 `nodicarta_status`。终端的 status 验证当前终端目录。开启写入前还要核对智能体实际使用的工作区。
+从该目录重连 MCP，让智能体调用 `list_projects`，将项目 ID、`accessMode` 和可选的 `audience` 与 Core 对照。「公开资料 · 只读」和「公开资料 · 含反馈」的 `accessMode` 均为 `readOnly`，`audience` 分别为 `published` 和 `support`。内部权限省略 `audience`，只读和读写的 `accessMode` 分别为 `readOnly` 和 `readWrite`。再到第二个项目和一个未绑定的目录分别测试。未绑定时应只看到 `nodicarta_status`。终端的 status 验证当前终端目录。开启写入前还要核对智能体实际使用的工作区。
 
 <a id="迁移旧登录"></a>
 
@@ -105,7 +111,7 @@ Core 用 API 密钥换取启动器授权凭据。启动器保存独立授权凭�
 
 子目录继承绑定，嵌套的 Git、Mercurial、Subversion 仓库会阻断继承。绑定不能互相嵌套。请使用真实路径，避免目录链接。原目录被重建后需重新确认绑定。无法向 Core 核对授权时停止访问。切换工作区、修改绑定或授权后需重连。提交中断时先按请求编号查询回执。
 
-- 更改某个项目的权限（包括从内部只读改为仅已发布）或移除该项目时，对应的目录凭据立即失效，其他项目不受影响。项目仍获授权或重新授权后，核对 ID，在各受影响目录执行 `nodicarta bind 项目ID --key-id 本机密钥ID --replace`，重连 MCP 并用 `nodicarta status` 检查。
+- 更改某个项目的权限（包括从「内部资料 · 只读」改为「公开资料 · 只读」或更改「允许提交反馈」的勾选状态）或移除该项目时，对应的目录凭据立即失效，其他项目不受影响。项目仍获授权或重新授权后，核对 ID，在各受影响目录执行 `nodicarta bind 项目ID --key-id 本机密钥ID --replace`，重连 MCP 并用 `nodicarta status` 检查。
 - 在绑定根目录执行 `nodicarta unbind` 仅解除该目录的绑定。目录已删除时可用 `nodicarta unbind 原路径`。要改绑其他项目，核对目标后执行 `nodicarta bind 项目ID --replace`。
 - 改用另一把独立密钥时执行 `nodicarta login 地址 --replace --key-id 本机密钥ID`。新密钥须覆盖此密钥下所有已绑定的项目。核验各目录后，到 Core 撤销旧密钥。
 - `nodicarta logout 本机密钥ID` 会移除本机授权并使其全部目录凭据失效。要让 API 密钥和它的全部授权失效，在 Core 点击「撤销密钥」。卸载前可按需移除受管 Skill、移除本机密钥，再执行 `npm uninstall -g nodicarta` 并移除客户端配置。

@@ -8,6 +8,8 @@ const {t,accessLabel}=require('./locale.cjs');
 const {version}=require('./package.json');
 const {serve}=require('./mcp.cjs');
 let state,logins,screen;
+// The menu can check a second Core after replacing the package on disk.
+let installedVersion=version;
 const print=message=>screen?screen.print(message):console.log(message);
 const warning=message=>screen?screen.print(message):console.error(message);
 const {coreAddress,checkConnection,keyPattern}=require('./connection.cjs');
@@ -18,7 +20,7 @@ const label=g=>display(g.name)+' '+g.projectId+' ('+accessLabel(g,true)+') '+g.u
 const shortcuts=new Map([
     ['login','l'], ['projects','p'], ['status','s'], ['bind','b'], ['unbind','u'],
     ['logout','o'], ['rotate','r'], ['migrate','mg'], ['setup','i'], ['skill','k'], ['mcp','m'],
-    ['help','h'], ['version','v']
+    ['update','up'], ['help','h'], ['version','v']
 ]);
 const commands=new Map(Array.from(shortcuts,([name,abbr])=>[abbr,name]));
 const expand=word=>commands.get(word)??word;
@@ -34,6 +36,7 @@ function help(topic) {
         ['migrate','[KEY_ID]',t('升级旧版单项目授权，保留原有绑定','Upgrade a legacy key, keeping bindings')],
         ['setup','[--no-skill]',t('安装或更新 Skill，输出 MCP 配置','Install/update the Skill and print MCP settings')],
         ['skill','status',t('检查 Skill，可用 update 同步随包版本','Check the Skill. Use update to sync it')],
+        ['update','[URL]',t('检查或更新启动器','Check or update launcher')],
         ['mcp','',t('由智能体通过标准输入输出启动','Start the stdio service for an MCP host')],
         ['help','[COMMAND]',t('查看命令用法和示例','Show command help and examples')],
         ['version','',t('查看启动器版本','Show launcher version')]
@@ -54,6 +57,12 @@ function help(topic) {
         migrate:[t('多把旧密钥可用 ndct p 查看本机密钥 ID。','Use ndct p to find the local ID for each legacy key.')],
         skill:['ndct k s   nodicarta skill status','ndct k u   nodicarta skill update',
             'nodicarta skill install|status|update|remove [--skills-dir PATH]'],
+        update:['ndct up','ndct up --check','ndct up https://core.example.org',
+            'nodicarta update [URL] [--check] [--yes] [--no-skill] [--allow-downgrade]',
+            t('默认使用 NODICARTA_UPDATE_URL 或本机已保存的 Core 地址。只从可信来源安装。',
+                'Defaults to NODICARTA_UPDATE_URL or a saved Core URL. Install only from a trusted source.'),
+            t('--check 仅检查，--yes 或 -y 跳过安装确认，--no-skill 保留现有 Skill，--allow-downgrade 允许降级。',
+                '--check only checks. --yes or -y skips install confirmation. --no-skill keeps the existing Skill. --allow-downgrade permits an older version.')],
         setup:['nodicarta setup [--no-skill] [--skills-dir PATH]']
     };
     const selected=topic ? lines.filter(row=>row[0]===topic) : lines;
@@ -160,12 +169,57 @@ async function readToken(fromPipe,message) {
     return value.trim();
 }
 
-async function approveAddress(target,pipe) {
+async function approveAddress(target,pipe,updating=false) {
     checkConnection(target);
     if (!target.lanApproval) return;
-    if (pipe) throw Error(t('通过局域网 HTTP 添加密钥需要手动确认。使用 --token-stdin 时请改用 HTTPS。','LAN HTTP requires interactive confirmation. Use HTTPS for --token-stdin.'));
-    warning(t('警告：HTTP 会明文传输连接器令牌和项目资料。请仅在可信局域网使用，建议改用 HTTPS。','Warning: HTTP exposes the connector token and project data in plaintext. Only proceed on a trusted LAN. Prefer HTTPS.')+'\n'+target.url+'\n');
+    if (updating) {
+        if (pipe) throw Error(t('局域网 HTTP 更新需要在终端手动确认，请改用 HTTPS。','LAN HTTP updates require interactive confirmation. Use HTTPS instead.'));
+        warning(t('警告：HTTP 更新包和校验值可能被篡改。请仅在可信局域网使用，建议改用 HTTPS。',
+            'Warning: HTTP allows tampering with both the package and its checksum. Only proceed on a trusted LAN. Prefer HTTPS.')+'\n'+new URL(target.url).origin);
+    } else {
+        if (pipe) throw Error(t('通过局域网 HTTP 添加密钥需要手动确认。使用 --token-stdin 时请改用 HTTPS。','LAN HTTP requires interactive confirmation. Use HTTPS for --token-stdin.'));
+        warning(t('警告：HTTP 会明文传输连接器令牌和项目资料。请仅在可信局域网使用，建议改用 HTTPS。','Warning: HTTP exposes the connector token and project data in plaintext. Only proceed on a trusted LAN. Prefer HTTPS.')+'\n'+target.url+'\n');
+    }
     if (!await confirm(t('信任此地址并继续使用 HTTP？','Trust this address and continue over HTTP?'),false)) throw cancelled();
+}
+
+async function update(address,{check,yes,skipSkill,allowDowngrade}) {
+    const {collectSources,checkRelease,installRelease}=require('./update.cjs');
+    const interactive=process.stdin.isTTY&&process.stdout.isTTY&&process.stderr.isTTY;
+    let target;
+    if (address!==undefined||process.env.NODICARTA_UPDATE_URL)
+        target=coreAddress(address??process.env.NODICARTA_UPDATE_URL);
+    else {
+        const sources=collectSources(require('./state.cjs').load());
+        if (sources.length===1) target=sources[0];
+        else if (!interactive) throw Error(t('请指定 Core 地址（ndct up URL）或设置 NODICARTA_UPDATE_URL。',
+            'Supply a Core URL (ndct up URL) or set NODICARTA_UPDATE_URL.'));
+        else target=await require('./guide.cjs').chooseUpdateSource(sources,{chooseNumber,prompt});
+    }
+    if (!target) return;
+    await approveAddress(target,!interactive,true);
+    const meta=await checkRelease(target,{currentVersion:installedVersion});
+    print(meta.sourceUrl+'  ·  v'+meta.currentVersion+' → v'+meta.remoteVersion);
+    if (meta.status==='unavailable') return print(t('此 Core 尚未提供启动器安装包。','Launcher package unavailable on this Core.'));
+    print(meta.size+' B  ·  SHA-256 '+meta.sha256);
+    if (meta.status==='up-to-date') return print(t('启动器已是最新版本。','The launcher is up to date.'));
+    if (meta.status==='downgrade'&&!allowDowngrade) {
+        const reason=t('来源版本低于当前版本，已拒绝降级。如需降级请指定 --allow-downgrade。',
+            'The source version is older. Downgrade refused. Use --allow-downgrade to proceed.');
+        if (check) return print(reason);
+        throw Error(reason);
+    }
+    print(meta.status==='downgrade'?t('可降级到此版本。','Downgrade available.'):t('有新版本可用。','Update available.'));
+    if (check) return;
+    if (!yes) {
+        if (!interactive) throw Error(t('请在终端确认安装，或使用 --yes。','Confirm installation in a terminal or use --yes.'));
+        if (!await confirm(t('信任此来源并安装启动器？','Trust this source and install the launcher?'),false)) return;
+    }
+    const result=await installRelease(target,meta,{skipSkill});
+    installedVersion=meta.remoteVersion;
+    print(t('已安装启动器 ','Launcher installed: ')+'v'+installedVersion);
+    print(result.message);
+    print(t('请按需重新连接 MCP。','Reconnect MCP if needed.'));
 }
 
 async function login(address,pipe,replace,loginId,guided=false) {
@@ -288,6 +342,12 @@ async function main([cmd,...args]) {
         if (!args[i+1]||args[i+1].startsWith('-')) throw Error(t('请指定本机密钥 ID。','Missing local key ID.'));
         return args.splice(i,2)[1];
     };
+    if(cmd==='update') {
+        const check=flag('--check'),yes=flag('--yes')||flag('-y');
+        const skipSkill=flag('--no-skill'),allowDowngrade=flag('--allow-downgrade');
+        params(0,1);
+        return update(args[0],{check,yes,skipSkill,allowDowngrade});
+    }
     if(cmd==='setup'||cmd==='skill') {
         let root=path.join(os.homedir(),'.agents','skills');
         const i=args.indexOf('--skills-dir');

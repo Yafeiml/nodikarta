@@ -56,9 +56,20 @@ async function responseFor(response, id) {
     throw new BridgeError(failed);
 }
 
+// Keep just the two audit labels for this session. Neither field may disclose a
+// local path or even a truncated Nodicarta credential.
+function hostClient(info) {
+    if (!obj(info)) return;
+    const unsafe = /[,/\\]|nc[mlfiu]_[0-9a-f]{16}/i;
+    const name = typeof info.name==='string' ? info.name.trim() : '';
+    if (!/^[\x20-\x7e]{1,64}$/.test(name) || unsafe.test(name)) return;
+    const version = typeof info.version==='string' ? info.version.trim() : '';
+    return /^[\x21-\x7e]{1,48}$/.test(version) && !unsafe.test(version) ? {name,version} : {name};
+}
+
 // Core's /mcp is stateless. Construct new envelopes, never forwarding host roots,
-// local request IDs, client capabilities or transport metadata.
-async function rpc({url,token,lanApproval}, method, params, signal) {
+// local request IDs, client capabilities or raw transport metadata.
+async function rpc({url,token,lanApproval}, method, params, signal, client) {
     try {
         try { checkConnection({url,lanApproval}); }
         catch (error) { throw new BridgeError(error.message); }
@@ -69,11 +80,15 @@ async function rpc({url,token,lanApproval}, method, params, signal) {
         if (/nc[mlfiu]_[0-9a-f]{64}/i.test(body)) throw new BridgeError(t('请勿将凭据放入工具参数。','Keep credentials out of tool arguments.'));
         const timeout = AbortSignal.timeout(45000);
         const send = lanApproval ? directLanRequest : fetch;
+        const headers = {'Content-Type':'application/json',Accept:'application/json, text/event-stream',
+            'MCP-Protocol-Version':'2025-06-18',Authorization:'Bearer '+token};
+        if (client?.name) {
+            headers['X-Nodicarta-Client']=client.name;
+            if (client.version) headers['X-Nodicarta-Client-Version']=client.version;
+        }
         const res = await send(endpoint, {
-            method:'POST', body, redirect:'error',
-            signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-            headers:{'Content-Type':'application/json',Accept:'application/json, text/event-stream',
-                'MCP-Protocol-Version':'2025-06-18',Authorization:'Bearer '+token}
+            method:'POST', body, headers, redirect:'error',
+            signal: signal ? AbortSignal.any([signal, timeout]) : timeout
         });
         if (res.status !== 200) {
             await res.body?.cancel();
@@ -87,8 +102,8 @@ async function rpc({url,token,lanApproval}, method, params, signal) {
     }
 }
 
-async function identity(grant, signal) {
-    const result = await rpc(grant,'tools/call',{name:'list_projects',arguments:{}},signal);
+async function identity(grant, signal, client) {
+    const result = await rpc(grant,'tools/call',{name:'list_projects',arguments:{}},signal,client);
     try {
         const {items} = result.structuredContent ?? JSON.parse(result.content.find(b=>b.type==='text').text);
         if (!result.isError && Array.isArray(items) && items.length===1)
@@ -117,7 +132,7 @@ function rootPaths(reply) {
 async function serve({resolve,input=process.stdin,output=process.stdout,version=require('./package.json').version}) {
     const lines = createInterface({input,crlfDelay:Infinity,terminal:false});
     const pending = new Map(), requests = new Map();
-    let ready=false, initialized=false, supportsRoots=false, closed=false, stale=false, pinned;
+    let ready=false, initialized=false, supportsRoots=false, closed=false, stale=false, pinned, client;
     function send(msg) {
         if (!closed) output.write(JSON.stringify({jsonrpc:'2.0',...msg})+'\n');
     }
@@ -162,7 +177,7 @@ async function serve({resolve,input=process.stdin,output=process.stdout,version=
             const argsProject = Object.keys(params?.arguments??{}).filter(k=>k.toLowerCase()==='projectid');
             if (argsProject.some(k=>params.arguments[k]!==grant.projectId))
                 throw new BridgeError(t('只能访问当前绑定的项目，不能通过工具参数切换项目。','Use the bound project. A tool argument cannot switch projects.'));
-            const {project} = await identity(grant,signal);
+            const {project} = await identity(grant,signal,client);
             if (project.projectId!==grant.projectId || !sameAccess(project,grant)) {
                 stale = true;
                 throw new BridgeError(denied);
@@ -175,7 +190,7 @@ async function serve({resolve,input=process.stdin,output=process.stdout,version=
                 return {...text(JSON.stringify(data)),structuredContent:data};
             }
             const args = list ? {cursor:params?.cursor} : {name:params.name,arguments:params.arguments??{}};
-            const response = await rpc(grant,method,args,signal);
+            const response = await rpc(grant,method,args,signal,client);
             if (stale) throw new BridgeError(changed);
             return response;
         } catch (err) {
@@ -201,6 +216,7 @@ async function serve({resolve,input=process.stdin,output=process.stdout,version=
         if (method==='ping') return send({id,result:{}});
         if (method==='initialize' && !initialized) {
             initialized=true;
+            client=hostClient(params?.clientInfo);
             supportsRoots=Object.hasOwn(params?.capabilities??{},'roots');
             const versions=[protocol,'2025-06-18','2025-03-26','2024-11-05'];
             return send({id,result:{

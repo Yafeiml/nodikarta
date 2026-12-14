@@ -13,6 +13,7 @@ public sealed class MemberFeedbackModel(CoreStore store) : PageModel
     public bool Detail { get; private set; }
     public bool FollowUp { get; private set; }
     public int Number { get; private set; }
+    public long TotalCount { get; private set; }
     private Guid Member=>MemberSession.Id(User);
     private long Session=>MemberSession.Version(User);
 
@@ -28,7 +29,7 @@ public sealed class MemberFeedbackModel(CoreStore store) : PageModel
         FollowUp=view=="followup";
         try
         {
-            (Assignment,Items)=await store.ReviewQueueAsync(Member,Session,projectId,feedbackId,FollowUp,Detail?1:number);
+            (Assignment,Items,TotalCount)=await store.ReviewQueueAsync(Member,Session,projectId,feedbackId,FollowUp,Detail?1:number);
             return Page();
         }
         catch(MemoryApiError error) when(error.Status==404) {return NotFound();}

@@ -11,7 +11,7 @@ RUN dotnet publish ProjectHub.Core.csproj -c Release --no-restore -o /out
 FROM mcr.microsoft.com/dotnet/aspnet:10.0
 LABEL org.opencontainers.image.title="Nodicarta Core" \
       org.opencontainers.image.source="https://github.com/Yafeiml/nodikarta" \
-      org.opencontainers.image.version="3.0.0" \
+      org.opencontainers.image.version="3.0.3" \
       org.opencontainers.image.licenses="MIT"
 WORKDIR /app
 COPY --from=build /out/ ./

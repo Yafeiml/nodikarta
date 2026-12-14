@@ -6,8 +6,9 @@ namespace ProjectHub.Core.Pages;
 
 public sealed class FeedbackModel(CoreStore store) : PageModel
 {
-    public AdminProject? Project { get; private set; }
+    public ProjectShellView? Project { get; private set; }
     public int Number { get; private set; }
+    public long TotalCount { get; private set; }
     public Guid? GroupId { get; private set; }
     public bool Grouped { get; private set; }
     internal List<CoreStore.FeedbackGroup> Groups { get; private set; }=[];
@@ -29,17 +30,17 @@ public sealed class FeedbackModel(CoreStore store) : PageModel
         var owner=AdminSession.OwnerId(User);
         if (projectId.HasValue)
         {
-            Project=(await store.AdminProjectsAsync(owner,"",0,1,projectId)).FirstOrDefault();
+            Project=await store.GetProjectShellAsync(owner,projectId.Value);
             if (Project is null) return NotFound();
         }
         try
         {
             if (Grouped)
             {
-                Groups=await store.AdminFeedbackGroupsAsync(owner,AdminSession.Version(User),projectId,number);
+                (Groups,TotalCount)=await store.AdminFeedbackGroupsAsync(owner,AdminSession.Version(User),projectId,number);
                 return Page();
             }
-            (Rows,Events)=await store.AdminFeedbackAsync(owner,AdminSession.Version(User),
+            (Rows,Events,TotalCount)=await store.AdminFeedbackAsync(owner,AdminSession.Version(User),
                 projectId,feedbackId,feedbackId.HasValue?null:state,feedbackId.HasValue?1:number,groupId);
             if(feedbackId.HasValue && Rows.Count==0) return NotFound();
             return Page();

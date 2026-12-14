@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using Microsoft.AspNetCore.DataProtection;
 using Npgsql;
 
 namespace ProjectHub.Core;
@@ -13,6 +14,7 @@ public sealed record ManagedConnector(Guid Id, Guid ProjectId, string ProjectNam
     DateTimeOffset CreatedAt, DateTimeOffset? RevokedAt, DateTimeOffset? LastUsedAt, Guid KeyId, long KeyVersion, bool RequiresProject, string Audience="internal", Guid? MemberId=null);
 public sealed record ConnectorPermission(Guid ProjectId, string AccessMode, string Audience="internal");
 internal sealed record ConnectorOffer(Guid Id, string Token);
+internal enum ConnectorSecretStatus { Available, Unavailable, Legacy, DecryptionFailed }
 
 public sealed partial class CoreStore
 {
@@ -112,9 +114,9 @@ public sealed partial class CoreStore
         await RequireOwnerSessionAsync(conn,tx,ownerId,sessionVersion);
         if (!await OwnsAllAsync(conn,tx,ownerId,permissions)) return null;
         await using var create = Query(conn, tx, """
-            INSERT INTO projecthub.connector_keys(id,owner_id,request_id,token_digest,requires_project)
-            VALUES($1,$2,$3,$4,$5) ON CONFLICT(request_id) DO NOTHING
-            """, key,ownerId,requestId,TokenDigest(token),permissions.Count>1);
+            INSERT INTO projecthub.connector_keys(id,owner_id,request_id,token_digest,requires_project,protected_token)
+            VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(request_id) DO NOTHING
+            """, key,ownerId,requestId,TokenDigest(token),permissions.Count>1,ConnectorProtector.Protect(token));
         if (await create.ExecuteNonQueryAsync()!=1) return null;
         for (var i=0;i<permissions.Count;i++)
             await AddGrantAsync(conn,tx,ownerId,key,i==0?key:Guid.NewGuid(),name.Trim(),permissions[i],
@@ -135,10 +137,10 @@ public sealed partial class CoreStore
         // Retrying an already accepted form cannot rotate a second time.
         var token = NewSecret("ncm_");
         await using var rotate = Query(conn, tx, """
-            UPDATE projecthub.connector_keys SET token_digest=$1,version=version+1
+            UPDATE projecthub.connector_keys SET token_digest=$1,protected_token=$5,version=version+1
             WHERE id=$2 AND owner_id=$3 AND version=$4 AND revoked_at IS NULL AND member_id IS NULL
             RETURNING version
-            """, TokenDigest(token), keyId, ownerId, keyVersion);
+            """, TokenDigest(token), keyId, ownerId, keyVersion, ConnectorProtector.Protect(token));
         if (await rotate.ExecuteScalarAsync() is not long nextVersion) return null;
         var grants = await ActiveGrantsAsync(conn, tx, keyId);
         if (grants.Count == 0) return null;
@@ -150,6 +152,35 @@ public sealed partial class CoreStore
                 objectId: grant.ConnectorId, version: nextVersion, requestId: requestId);
         await tx.CommitAsync();
         return new(keyId, token);
+    }
+
+    internal async Task<(ConnectorSecretStatus Status, string? Token)> RevealConnectorSecretAsync(
+        Guid ownerId, long sessionVersion, Guid keyId)
+    {
+        await using var conn = await db.OpenConnectionAsync();
+        await using var tx = await conn.BeginTransactionAsync();
+        await RequireOwnerSessionAsync(conn, tx, ownerId, sessionVersion);
+        await using var find = Query(conn, tx, """
+            SELECT protected_token,token_digest FROM projecthub.connector_keys k
+            WHERE k.id=$1 AND k.owner_id=$2 AND k.revoked_at IS NULL AND k.member_id IS NULL
+              AND EXISTS (SELECT 1 FROM projecthub.connectors c WHERE c.key_id=k.id AND c.revoked_at IS NULL)
+            FOR SHARE OF k
+            """, keyId, ownerId);
+        await using var row = await find.ExecuteReaderAsync();
+        if (!await row.ReadAsync()) return (ConnectorSecretStatus.Unavailable, null);
+        if (row.IsDBNull(0) || string.IsNullOrEmpty(row.GetString(0))) return (ConnectorSecretStatus.Legacy, null);
+        try
+        {
+            var token = ConnectorProtector.Unprotect(row.GetString(0));
+            // A valid ciphertext for another key or an earlier rotation is not this key's secret.
+            if (!CryptographicOperations.FixedTimeEquals(TokenDigest(token), row.GetFieldValue<byte[]>(1)))
+                return (ConnectorSecretStatus.DecryptionFailed, null);
+            return (ConnectorSecretStatus.Available, token);
+        }
+        catch (CryptographicException)
+        {
+            return (ConnectorSecretStatus.DecryptionFailed, null);
+        }
     }
 
     private static async Task InvalidateLauncherAccessAsync(NpgsqlConnection conn, NpgsqlTransaction tx, Guid keyId)
@@ -180,6 +211,7 @@ public sealed partial class CoreStore
         await using var update = Query(conn, tx, """
             UPDATE projecthub.connector_keys SET version=version+1,
                 token_digest=CASE WHEN $4 THEN NULL ELSE token_digest END,
+                protected_token=CASE WHEN $4 THEN NULL ELSE protected_token END,
                 revoked_at=CASE WHEN $4 THEN clock_timestamp() ELSE NULL END,
                 requires_project=requires_project OR $5
             WHERE id=$1 AND owner_id=$2 AND revoked_at IS NULL AND ($3::bigint IS NULL OR version=$3) AND ($4 OR member_id IS NULL)

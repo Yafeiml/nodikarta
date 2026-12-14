@@ -29,8 +29,8 @@ const info=text=>print('  '+text);
 const bindLabel=g=>bold(clean(g.name))+'  '+access(g);
 const keyPrompt=()=>screen?t('输入密钥序号','Key number'):t('输入密钥序号，回车取消：','Key number (Enter to cancel): ');
 const reconnect=t('请重新连接 MCP。','Reconnect MCP.');
-const entries=['login','bind','status','projects','unbind','logout','skill','help','setup','rotate'];
-const aliases=['l','b','s','p','u','o','k','h','i','r'];
+const entries=['login','bind','status','projects','unbind','logout','skill','help','setup','rotate','update'];
+const aliases=['l','b','s','p','u','o','k','h','i','r','up'];
 
 function keyName(data,g) {
     const label=state.displayKey(g);
@@ -41,7 +41,7 @@ function keyName(data,g) {
 function projectLine(data,g,p,folders,verified=true) {
     const status=logins.bindingStatus(data,g,p,folders);
     const color=!folders.length||!verified?muted:logins.accessChanged(g,p,folders)?warn:good;
-    if (!verified) return clean(p.name)+'  '+muted(t('上次','Last known')+' '+accessLabel(p).toLowerCase())+'  '+color(status);
+    if (!verified) return clean(p.name)+'  '+muted(t('上次','Last known')+' '+accessLabel(p))+'  '+color(status);
     return bindLabel(p)+'  '+color(status);
 }
 
@@ -129,12 +129,14 @@ const descriptions=[
         t('绑定或切换项目','Bind or switch project'),t('核对当前权限','Verify access'),
         t('授权项目','Authorized projects'),t('解绑目录','Unbind a folder'),
         t('移除本机密钥','Remove local key'),t('检查或更新 Skill','Check or update Skill'),
-        t('命令帮助','Command help'),t('查看 MCP 配置','Show MCP settings'),t('更换密钥','Replace rotated key')
+        t('命令帮助','Command help'),t('查看 MCP 配置','Show MCP settings'),t('更换密钥','Replace rotated key'),
+        t('检查或更新启动器','Check or update launcher')
     ];
 const options=entries.map((name,index)=>({
     name,index,label:descriptions[index],alias:aliases[index],number:String(index+1),
     words:[['key','密钥'],['folder','目录'],['access','权限'],['list','项目'],['folder','目录'],
-        ['key','密钥'],['skills'],['commands','帮助'],['mcp'],['key','密钥','轮转']][index]
+        ['key','密钥'],['skills'],['commands','帮助'],['mcp'],['key','密钥','轮转'],
+        ['update','upgrade','更新','升级','launcher','启动器']][index]
 }));
 
 async function menu(data,prompt,session) {
@@ -150,7 +152,11 @@ async function menu(data,prompt,session) {
     const actions=descriptions.map((name,i)=>row(i+1,name));
     lines.push('');
     if (process.stdout.columns>=64) {
-        for (let i=0;i<5;i++) lines.push(actions[i]+' '.repeat(32-width(actions[i]))+actions[i+5]);
+        const half=Math.ceil(actions.length/2);
+        for (let i=0;i<half;i++) {
+            const right=actions[i+half];
+            lines.push(actions[i]+(right?' '.repeat(32-width(actions[i]))+right:''));
+        }
     } else lines.push(...actions);
     lines.push(row(0,t('退出向导','Exit menu')),'  '+line());
     print(lines.join('\n'));
@@ -160,7 +166,21 @@ async function menu(data,prompt,session) {
     if (ansi && columns===process.stdout.columns && columns>=48 && count<process.stdout.rows && width(answer)<8 &&
         lines.every(x=>width(x)<columns))
         process.stdout.write('\x1b['+count+'A\r\x1b[J');
-    return entries[/^([1-9]|10)$/.test(answer)?Number(answer)-1:aliases.indexOf(answer)]||'unknown';
+    return entries[/^[1-9]\d*$/.test(answer)&&Number(answer)<=entries.length?Number(answer)-1:aliases.indexOf(answer)]||'unknown';
+}
+
+async function chooseUpdateSource(sources,{chooseNumber,prompt}) {
+    if (sources.length) {
+        title(t('选择更新来源','Choose an update source'));
+        sources.forEach((source,i)=>option(i+1,source.display));
+        option(sources.length+1,t('输入其他自托管 / 商业版地址','Enter another self-hosted or cloud URL'));
+        const index=await chooseNumber(sources.length+1,screen?t('选择来源','Source number'):
+            t('来源序号，回车取消：','Source number (Enter to cancel): '));
+        if (index===undefined) return;
+        if (index<sources.length) return sources[index];
+    }
+    const url=await prompt(t('自托管或商业版 Core 地址，回车取消：','Self-hosted or cloud Core URL (Enter to cancel): '));
+    if (url) return require('./connection.cjs').coreAddress(url);
 }
 
 function groupProjects(choices) {
@@ -395,6 +415,11 @@ async function action(name,data,ui,session) {
             info(ui.skill(root,'update').message);
         return;
     }
+    if (name==='update') {
+        const target=await chooseUpdateSource(require('./update.cjs').collectSources(data),ui);
+        if (target) return main(['update',target.url]);
+        return;
+    }
     if (name==='setup') return main(['setup','--no-skill']);
     if (name==='help') return main(['help']);
     info(warn(t('请输入菜单中的数字或字母。','Choose a listed number or letter.')));
@@ -423,4 +448,4 @@ async function guide(ui) {
     }
 }
 
-module.exports={guide,groupProjects,resolveFolder,listFolders};
+module.exports={guide,groupProjects,resolveFolder,listFolders,chooseUpdateSource};

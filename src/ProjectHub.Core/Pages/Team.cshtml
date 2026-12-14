@@ -1,30 +1,27 @@
 @page "/team"
 @model TeamModel
 @{
-    ViewData["Title"]=T("团队成员","Team members");
-    var editing=Model.Editing;
+    ViewData["Title"]=T("团队成员","Team");
+    TeamMember?[] editors=Model.Editing is null ? [null] : [null, Model.Editing];
     var active=Model.Members.Count(m=>m.Joined);
     var names=Model.Projects.ToDictionary(p=>p.ProjectId,p=>p.Name);
-    string Access(ConnectorPermission grant)=>grant.Audience=="published" ? T("仅已发布","Published only")
-        : grant.AccessMode=="readWrite" ? T("内部读写","Internal · edit") : T("内部只读","Internal · view");
+    var access = Model.Members.ToDictionary(m => m.Id, m => GrantList.ForTeam(m.Id, m.Username, m.EffectiveProjects.Values, names, m.ReviewProjects, Model.Groups));
+    var editAccess=AdminUi.AccessLabel("internal", "readWrite");
 }
 <div class="workspace">
-    <header class="page-head">
-        <div><h1>@ViewData["Title"]</h1>
-            <p class="meta">@T("成员使用自己的账号和密钥访问获准的项目。","Members use personal accounts and keys to access assigned projects.")</p>
-        </div>
-        <div class="dialog-actions">
-        <a class="button-link" asp-page="/Groups">@T("管理分组","Groups") · @Model.Groups.Count</a>
-        @if(Model.Projects.Count>0)
-        {
-            <button class="primary" type="button" data-open="edit-member">@T("邀请成员","Invite member")</button>
-        }
-        </div>
-    </header>
     <section class="panel">
-        <div class="panel-head">
-            <h2>@T("项目访问","Project access")</h2>
-            <span class="muted">@T($"{active} 人已加入 · {Model.Members.Count-active} 份邀请",$"{active} joined · {Model.Members.Count-active} {(Model.Members.Count-active==1?"invitation":"invitations")}")</span>
+        <div class="ledger-bar">
+            <div class="bar-summary">
+                <strong>@ViewData["Title"]</strong>
+                <span>@T($"{active} 人已加入 · {Model.Members.Count-active} 份邀请",$"{active} joined · {Model.Members.Count-active} {(Model.Members.Count-active==1?"invitation":"invitations")}")</span>
+            </div>
+            <div class="bar-tools">
+                <a class="secondary" asp-page="/Groups">@T("成员分组","Groups") · @Model.Groups.Count</a>
+                @if (Model.Projects.Count > 0)
+                {
+                    <button class="primary" type="button" data-open="edit-member" commandfor="edit-member" command="show-modal"><span aria-hidden="true">＋</span> @T("邀请成员","Invite member")</button>
+                }
+            </div>
         </div>
         @if(Model.Members.Count==0)
         {
@@ -43,18 +40,26 @@
         }
         else
         {
-            <div class="table-scroll"><table class="team-table">
+            <div class="table-scroll" tabindex="0" role="region" aria-label="@ViewData["Title"]"><table class="team-table access-table">
                 <thead><tr>
-                    <th>@T("账号","Username")</th>
-                    <th>@T("状态","Status")</th>
-                    <th>@T("授权项目","Assigned projects")</th>
-                    <th>@T("操作","Actions")</th>
+                    <th scope="col">@T("账号","Username")</th>
+                    <th scope="col">@T("授权项目","Assigned projects")</th>
+                    <th scope="col">@T("状态","Status")</th>
+                    <th scope="col" class="actions">@T("操作","Actions")</th>
                 </tr></thead>
                 <tbody>
                 @foreach(var m in Model.Members)
                 {
                     <tr data-member-id="@m.Id" data-version="@m.Version">
-                        <td data-label="@T("账号","Username")"><strong class="entity-name">@m.Username</strong><small><code>@AdminUi.Short(m.Id)</code></small></td>
+                        <td data-label="@T("账号","Username")">
+                            <div class="key-identity">
+                                <strong class="entity-name" title="@m.Username">@m.Username</strong>
+                                <code class="key-id">@AdminUi.Short(m.Id)</code>
+                            </div>
+                        </td>
+                        <td data-label="@T("授权项目","Assigned projects")">
+                            <partial name="_GrantSummary" model="access[m.Id]"/>
+                        </td>
                         <td data-label="@T("状态","Status")">
                             @if(m.Joined){<span class="status ok">@T("已加入","Joined")</span>}
                             else if(m.ExpiresAt<=DateTimeOffset.UtcNow){<span class="status quiet">@T("邀请已过期","Expired")</span>}
@@ -64,32 +69,18 @@
                                 <small>@T("有效至","Expires") <partial name="_Time" model="m.ExpiresAt"/></small>
                             }
                         </td>
-                        <td data-label="@T("授权项目","Assigned projects")">
-                            @if(m.EffectiveProjects.Count==0){<span class="muted">@T("暂无授权","No access")</span>}
-                            @foreach(var g in m.EffectiveProjects.Values)
-                            {
-                                <div><span class="entity-name">@names.GetValueOrDefault(g.ProjectId)</span> · @Access(g)
-                                    @if(m.ReviewProjects.Contains(g.ProjectId))
-                                    { <span class="status good">@T("反馈审核","Reviewer")</span> }
-                                </div>
-                                @foreach(var group in Model.Groups.Where(x=>x.Members.Contains(m.Id) && x.Projects.ContainsKey(g.ProjectId)))
-                                {
-                                    <small>@group.Name · @Access(group.Projects[g.ProjectId])</small>
-                                }
-                            }
-                        </td>
-                        <td data-label="@T("操作","Actions")">
-                            <div class="team-actions">
+                        <td class="actions" data-label="@T("操作","Actions")">
+                            <div class="row-actions">
                                 @if(m.Joined && m.EffectiveProjects.Count>0)
                                 {
-                                    <a asp-page="/AccessPreview" asp-route-memberId="@m.Id">@T("以此身份预览","Preview access")</a>
+                                    <a asp-page="/AccessPreview" asp-route-memberId="@m.Id">@T("预览","Preview")</a>
                                 }
                                 <a asp-page="/Team" asp-route-edit="@m.Id">@T("管理权限","Manage access")</a>
                                 @if(m.Joined && m.EffectiveProjects.Values.Any(p=>p.AccessMode=="readWrite"))
                                 {
-                                    <button type="button" class="text-button" data-open="delegate-@m.Id">@T("委派审核","Assign review")</button>
+                                    <button type="button" class="text-button" data-open="delegate-@m.Id" commandfor="delegate-@m.Id" command="show-modal">@T("委派审核","Assign review")</button>
                                 }
-                                <button type="button" class="text-button danger" data-open="remove-member-@m.Id">@(m.Joined?T("移除","Remove"):T("撤销邀请","Cancel invite"))</button>
+                                <button type="button" class="text-button danger" data-open="remove-member-@m.Id" commandfor="remove-member-@m.Id" command="show-modal">@(m.Joined?T("移除","Remove"):T("撤销邀请","Cancel invite"))</button>
                             </div>
                         </td>
                     </tr>
@@ -98,14 +89,18 @@
             </table></div>
         }
     </section>
+    @foreach (var grants in access.Values.Where(list => list.HasDetails))
+    {
+        <partial name="_GrantsDialog" model="grants"/>
+    }
     @foreach(var m in Model.Members)
     {
         @if(m.Joined && m.EffectiveProjects.Values.Any(p=>p.AccessMode=="readWrite"))
         {
-            <dialog id="delegate-@m.Id" aria-labelledby="delegate-title-@m.Id">
+            <dialog id="delegate-@m.Id" closedby="any" aria-labelledby="delegate-title-@m.Id">
                 <div class="dialog-head">
                     <h2 id="delegate-title-@m.Id">@T("委派反馈审核","Assign feedback review")</h2>
-                    <button type="button" class="close" data-close aria-label="@T("关闭","Close")">×</button>
+                    <button type="button" class="close" data-close commandfor="delegate-@m.Id" command="close" aria-label="@T("关闭","Close")">×</button>
                 </div>
                 <div class="stack">
                     <strong class="entity-name">@m.Username · @AdminUi.Short(m.Id)</strong>
@@ -125,101 +120,117 @@
                             </form>
                         }
                     </div>
-                    <small>@T("只列出内部读写项目。失去读写权限后，委派自动取消，恢复读写后需重新委派。","Only projects with internal edit access appear. Losing edit access ends the assignment. Restoring access requires a new assignment.")</small>
+                    <small>@T($"只列出具有「{editAccess}」权限的项目。失去读写权限后，委派自动取消，恢复读写后需重新委派。",$"Only projects with {editAccess} access appear. Losing edit access ends the assignment. Restoring access requires a new assignment.")</small>
                 </div>
             </dialog>
         }
-        <dialog id="remove-member-@m.Id" aria-labelledby="remove-title-@m.Id">
+        <dialog id="remove-member-@m.Id" closedby="any" aria-labelledby="remove-title-@m.Id">
+            <div class="dialog-head">
+                <h2 id="remove-title-@m.Id">@(m.Joined?T("移除团队成员？","Remove team member?"):T("撤销邀请？","Cancel invitation?"))</h2>
+                <button type="button" class="close" data-close commandfor="remove-member-@m.Id" command="close" aria-label="@T("关闭","Close")">×</button>
+            </div>
             <form method="post" asp-page-handler="Remove" class="stack">
                 <input type="hidden" name="memberId" value="@m.Id"/>
                 <input type="hidden" name="version" value="@m.Version"/>
-                <h2 id="remove-title-@m.Id">@(m.Joined?T("移除团队成员？","Remove team member?"):T("撤销邀请？","Cancel invitation?"))</h2>
                 <p><strong class="entity-name">@m.Username</strong> · @T($"{m.EffectiveProjects.Count} 个项目",$"{m.EffectiveProjects.Count} projects")</p>
                 <p>@(m.Joined ? T("所有会话、个人密钥和目录凭据立即失效。保留已有项目记录。","All sessions, personal keys and folder credentials expire immediately. Project history stays intact.")
                     : T("这个邀请码将立即失效。","This invitation code will stop working."))</p>
                 <div class="dialog-actions">
-                    <button type="button" class="secondary" data-close>@T("返回","Back")</button>
+                    <button type="button" class="secondary" data-close commandfor="remove-member-@m.Id" command="close" autofocus>@T("返回","Back")</button>
                     <button type="submit" class="danger">@(m.Joined ? T("确认移除","Remove member"):T("撤销邀请","Cancel invite"))</button>
                 </div>
             </form>
         </dialog>
     }
-    <dialog id="@(editing is null?"edit-member":"edit-key")" aria-labelledby="member-title"
-        data-auto-open="@(editing is not null || Model.Error is not null ? "true" : null)"
-        data-return="@(editing is not null ? Url.Page("/Team") : null)">
-        <div class="dialog-head">
-            <h2 id="member-title">@(editing is null ? T("邀请成员","Invite member"):T("管理项目权限","Manage project access"))</h2>
-            <button type="button" class="close" data-close aria-label="@T("关闭","Close")">×</button>
-        </div>
-        <form method="post" asp-page="/Team" asp-page-handler="Save" class="stack">
-            @if(editing is null)
-            {
-                <label class="field">@T("成员账号","Username")
-                    <input name="username" value="@Model.Username" required maxlength="64" autocomplete="off" autofocus/>
-                </label>
-            }
-            else
-            {
-                <strong class="entity-name">@editing.Username</strong>
-                <input type="hidden" name="memberId" value="@editing.Id"/>
-                <input type="hidden" name="version" value="@editing.Version"/>
-                <p class="key-warning">@T("更改某个项目的权限会停用对应的个人密钥和目录凭据。成员可在登录后重新领取。","Changing a project's access disables its personal key and folder credentials. The member can sign in and get a new key.")</p>
-            }
-            @if(editing is null && Model.Groups.Count>0)
-            {
-                <label class="field">@T("加入分组（可选）","Add to group (optional)")
-                    <select name="group"><option value="">@T("不加入分组","No group")</option>
-                    @foreach(var group in Model.Groups) {
-                        var projects = string.Join(" · ", group.Projects.Values.Select(p=>names.GetValueOrDefault(p.ProjectId)+" "+Access(p)));
-                        <option value="@(group.Id):@(group.Version)">@group.Name — @projects</option>
-                    }
-                    </select>
-                </label>
-            }
-            @if(Model.Groups.Count>0)
-            {
-                <small>@T("直接授权与分组授权叠加，同一项目取较高权限。取消直接授权不会撤销分组授予的访问权。","Direct and group grants combine. The highest access applies. Removing direct access does not remove group access.")</small>
-            }
-            <fieldset class="grant-picker">
-                <legend>@T("直接授权","Direct project access")</legend>
-                <div class="grant-options">
-                    @foreach(var p in Model.Projects)
-                    {
-                        var selected=Model.Grants.GetValueOrDefault(p.ProjectId,"none");
-                        <div class="grant-row">
-                            <label for="access-@p.ProjectId"><span class="entity-name">@p.Name</span><small>@AdminUi.Short(p.ProjectId)</small></label>
-                            <select id="access-@p.ProjectId" name="access_@p.ProjectId">
-                                <option value="none" selected="@(selected=="none")">@T("不单独授权","No direct grant")</option>
-                                <option value="published" selected="@(selected=="published")">@T("仅已发布 · 只读","Published only · view")</option>
-                                <option value="readOnly" selected="@(selected=="readOnly")">@T("内部只读","Internal · view")</option>
-                                <option value="readWrite" selected="@(selected=="readWrite")">@T("内部读写","Internal · edit")</option>
-                            </select>
-                        </div>
-                    }
-                </div>
-            </fieldset>
-            @if(Model.Error is not null){ <p class="form-error" role="alert">@Model.Error</p> }
-            <div class="dialog-actions">
-                <button type="button" class="secondary" data-close>@T("取消","Cancel")</button>
-                <button class="primary" type="submit">@(editing is null ? T("生成邀请码","Create invitation"):T("保存权限","Save access"))</button>
+    @foreach(var editing in editors)
+    {
+        var dialogId=editing is null ? "edit-member" : "edit-key";
+        var error=editing==Model.Editing ? Model.Error : null;
+        var show=editing is not null || error is not null;
+        <dialog id="@dialogId" closedby="any" class="grant-editor" aria-labelledby="@(dialogId)-title"
+            open="@show" data-auto-open="@(show ? "true" : null)"
+            data-return="@(editing is not null ? Url.Page("/Team") : null)">
+            <div class="dialog-head">
+                <h2 id="@(dialogId)-title">@(editing is null ? T("邀请成员","Invite member"):T("管理项目权限","Manage project access"))</h2>
+                <button type="button" class="close" data-close commandfor="@dialogId" command="close" aria-label="@T("关闭","Close")">×</button>
             </div>
-        </form>
-    </dialog>
+            <form method="post" asp-page="/Team" asp-page-handler="Save" class="stack">
+                @if(editing is null)
+                {
+                    <label class="field">@T("成员账号","Username")
+                        <input name="username" value="@(error is null ? "" : Model.Username)" required maxlength="64" autocomplete="off" autofocus/>
+                    </label>
+                }
+                else
+                {
+                    <strong class="entity-name">@editing.Username</strong>
+                    <input type="hidden" name="memberId" value="@editing.Id"/>
+                    <input type="hidden" name="version" value="@editing.Version"/>
+                    <p class="key-warning">@T("更改某个项目的权限会停用对应的个人密钥和目录凭据。成员可在登录后重新领取。","Changing a project's access disables its personal key and folder credentials. The member can sign in and get a new key.")</p>
+                }
+                @if(editing is null && Model.Groups.Count>0)
+                {
+                    <label class="field">@T("加入分组（可选）","Add to group (optional)")
+                        <select name="group"><option value="">@T("不加入分组","No group")</option>
+                        @foreach(var group in Model.Groups) {
+                            var projects = string.Join(" · ", group.Projects.Values.Select(p=>names.GetValueOrDefault(p.ProjectId)+" "+AdminUi.AccessLabel(p.Audience, p.AccessMode)));
+                            <option value="@(group.Id):@(group.Version)">@group.Name — @projects</option>
+                        }
+                        </select>
+                    </label>
+                }
+                @if(Model.Groups.Count>0)
+                {
+                    <small>@T("直接授权与分组授权叠加，同一项目取较高权限。取消直接授权不会撤销分组授予的访问权。","Direct and group grants combine. The highest access applies. Removing direct access does not remove group access.")</small>
+                }
+                <fieldset class="grant-picker">
+                    <legend>@T("直接授权","Direct project access")</legend>
+                    <div class="grant-options">
+                        @foreach(var p in Model.Projects)
+                        {
+                            var selected=show ? Model.Grants.GetValueOrDefault(p.ProjectId,"none") : "none";
+                            var selectId=$"{dialogId}-access-{p.ProjectId}";
+                            <div class="grant-row">
+                                <label for="@selectId"><span class="entity-name">@p.Name</span><small>@AdminUi.Short(p.ProjectId)</small></label>
+                                <select id="@selectId" name="access_@p.ProjectId">
+                                    <option value="none" selected="@(selected=="none")">@T("不单独授权","No direct grant")</option>
+                                    <optgroup label="@AdminUi.ExternalAccessGroup">
+                                        <option value="published" selected="@(selected=="published")">@AdminUi.AccessLabel("published", "readOnly")</option>
+                                    </optgroup>
+                                    <optgroup label="@AdminUi.InternalAccessGroup">
+                                        <option value="readOnly" selected="@(selected=="readOnly")">@AdminUi.AccessLabel("internal", "readOnly")</option>
+                                        <option value="readWrite" selected="@(selected=="readWrite")">@AdminUi.AccessLabel("internal", "readWrite")</option>
+                                    </optgroup>
+                                </select>
+                            </div>
+                        }
+                    </div>
+                </fieldset>
+                @if(error is not null){ <p class="form-error" role="alert">@error</p> }
+                <div class="dialog-actions">
+                    <button type="button" class="secondary" data-close commandfor="@dialogId" command="close">@T("取消","Cancel")</button>
+                    <button class="primary" type="submit">@(editing is null ? T("生成邀请码","Create invitation"):T("保存权限","Save access"))</button>
+                </div>
+            </form>
+        </dialog>
+    }
     @if(Model.Invitation is not null)
     {
-        <dialog id="connector-config" open data-auto-open="true" data-return="@Url.Page("/Team")" aria-labelledby="invitation-title">
+        <dialog id="invitation-receipt" closedby="any" class="secret-receipt" open data-auto-open="true" data-return="@Url.Page("/Team")" aria-labelledby="invitation-title">
             <div class="dialog-head">
                 <h2 id="invitation-title">@T("邀请已创建","Invitation ready")</h2>
-                <button type="button" class="close" data-close aria-label="@T("关闭","Close")">×</button>
+                <button type="button" class="close" data-close commandfor="invitation-receipt" command="close" aria-label="@T("关闭","Close")">×</button>
             </div>
             <div class="stack">
                 <p><strong class="entity-name">@Model.Username</strong> · @T("一次有效，24 小时后过期。","Valid once for 24 hours.")</p>
                 <p>@T("请私下分享此站点的登录地址、账号和邀请码。成员选择「使用邀请码加入团队」即可设置密码。","Privately send the sign-in address, username and code. The member can choose “Join with an invitation code” to set a password.")</p>
-                <label class="field">@T("邀请码仅显示一次","Invitation code · shown once")
-                    <input id="invitation-code" type="password" value="@Model.Invitation" readonly autocomplete="off"/>
-                </label>
+                <div class="secret-card">
+                    <strong>@T("邀请码仅显示一次","Invitation code · shown once")</strong>
+                    <code class="secret-plain">@Model.Invitation</code>
+                    <input type="hidden" id="invitation-code" value="@Model.Invitation">
+                </div>
                 <div class="dialog-actions">
-                    <button type="button" class="secondary" data-close>@T("完成","Done")</button>
+                    <button type="button" class="secondary" data-close commandfor="invitation-receipt" command="close">@T("完成","Done")</button>
                     <button type="button" class="primary" data-copy="#invitation-code">@T("复制邀请码","Copy code")</button>
                 </div>
             </div>

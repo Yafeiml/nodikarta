@@ -5,6 +5,7 @@ using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.HttpOverrides;
 using Npgsql;
 using ProjectHub.Core;
@@ -17,11 +18,10 @@ var connectionString = builder.Configuration.GetConnectionString("Core")
 await using var dataSource = NpgsqlDataSource.Create(connectionString);
 var requestContext = new HttpContextAccessor();
 builder.Services.AddSingleton<IHttpContextAccessor>(requestContext);
-var store = new CoreStore(dataSource, requestContext);
 if (args.Length != 0)
 {
     if (args is ["reset-password"])
-        return await PasswordReset.RunAsync(store);
+        return await PasswordReset.RunAsync(new CoreStore(dataSource, requestContext));
     Console.Error.WriteLine("支持的命令为 reset-password；直接启动时运行 Core 网页。");
     return 2;
 }
@@ -35,9 +35,13 @@ if (!string.IsNullOrWhiteSpace(publicAddress) &&
      address.UserInfo.Length > 0 || address.Query.Length > 0 || address.Fragment.Length > 0 || address.AbsolutePath != "/"))
     throw new InvalidOperationException("ProjectHub__PublicUrl 应为 HTTPS 根地址；启用 ProjectHub__LocalHttp 后也可使用 HTTP 根地址。");
 
-store.ConfigureSemanticSearch(builder.Configuration);
-store.ConfigureMemoryReview(builder.Configuration);
-builder.Services.AddSingleton(store);
+builder.Services.AddSingleton(services =>
+{
+    var core = new CoreStore(dataSource, requestContext, services.GetRequiredService<IDataProtectionProvider>());
+    core.ConfigureSemanticSearch(builder.Configuration);
+    core.ConfigureMemoryReview(builder.Configuration);
+    return core;
+});
 builder.Services.AddHostedService<SemanticIndexMaintenance>();
 builder.Services.AddHostedService<MemoryReviewWorker>();
 builder.Services.AddRemoteMemory();
@@ -72,7 +76,8 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
         options.Events.OnValidatePrincipal = async context =>
         {
             var principal = context.Principal!;
-            if (await store.SessionValidAsync(AdminSession.OwnerId(principal), AdminSession.Version(principal)))
+            var core = context.HttpContext.RequestServices.GetRequiredService<CoreStore>();
+            if (await core.SessionValidAsync(AdminSession.OwnerId(principal), AdminSession.Version(principal)))
                 return;
             context.RejectPrincipal();
             await context.HttpContext.SignOutAsync();
@@ -92,7 +97,8 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
         options.Events.OnValidatePrincipal = async context =>
         {
             var principal = context.Principal!;
-            if (await store.MemberSessionValidAsync(MemberSession.Id(principal),MemberSession.Version(principal))) return;
+            var core = context.HttpContext.RequestServices.GetRequiredService<CoreStore>();
+            if (await core.MemberSessionValidAsync(MemberSession.Id(principal),MemberSession.Version(principal))) return;
             context.RejectPrincipal();
             await context.HttpContext.SignOutAsync(MemberSession.Scheme);
         };
@@ -133,6 +139,7 @@ builder.Services.AddRateLimiter(options =>
 });
 
 var app = builder.Build();
+var store = app.Services.GetRequiredService<CoreStore>();
 await store.InitializeAsync();
 var installation = await store.IssueSetupCodeAsync();
 if (installation is { } setup)
@@ -172,6 +179,21 @@ app.UseWhen(context => context.Request.Path.StartsWithSegments("/projects")
 app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
+// Kestrel normalizes dot segments before routing. Only serve canonical Skill paths.
+var skills = app.MapGroup("/skills").AllowAnonymous();
+skills.AddEndpointFilter((context, next) =>
+{
+    var request = context.HttpContext.Request;
+    var target = context.HttpContext.Features.Get<IHttpRequestFeature>()?.RawTarget;
+    return target == request.PathBase + request.Path + request.QueryString
+        ? next(context)
+        : ValueTask.FromResult<object?>(Results.NotFound());
+});
+skills.MapGet("/nodicarta.zip", () => Results.File(NodicartaSkill.Archive(), "application/zip", "nodicarta-skill.zip"));
+skills.MapGet("/nodicarta/{*file}", (string? file) =>
+    NodicartaSkill.ReadFile(file) is { } content
+        ? Results.File(content, "text/markdown; charset=utf-8")
+        : Results.NotFound());
 app.MapGet("/", async (HttpContext context) =>
 {
     var path = context.User.Identity?.IsAuthenticated == true ? "/projects" :

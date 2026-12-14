@@ -1,69 +1,148 @@
 @page "/publications"
 @model PublicationsModel
 @{
-    ViewData["Title"] = T("对外发布","Publications");
+    Layout = "_ProjectShell";
+    ViewData["ProjectShell"] = Model.Project;
+    var count = Model.ApprovableDraftCount;
+    var batchLabel = T("批量批准公开","Batch approve");
+    var selectPage = T("全选本页可批准的草稿","Select all eligible drafts on this page");
+    ViewData["ProjectTab"] = "publications";
+    ViewData["Title"] = T("公开资料","Public content");
+    var guidance = T("仅审核通过的标题与正文可供「公开资料」权限智能体查阅；内部来源更新或被取代后，旧稿自动隐藏。","Only approved titles and text are visible to Public-access agents. Revising or superseding the internal source hides the old entry automatically.");
     var states = new Dictionary<string,string> {
         ["all"]=T("全部状态","All states"), ["draft"]=T("待审核","Pending"),
         ["live"]=T("已发布","Published"), ["withdrawn"]=T("已撤回","Withdrawn"), ["rejected"]=T("已退回","Rejected")
     };
+    var pager=PagerView.Create(Model.Number,AdminUi.PageSize,Model.TotalCount,
+        n=>Url.Page("/Publications",new {projectId=Model.ProjectId,filter=Model.Filter,q=Model.Query,number=n})!,
+        T("公开资料分页","Public content pages"));
 }
-<div class="workspace publication-list">
-    <header class="page-head">
-        <div>
-            <h1>@ViewData["Title"]</h1>
-            <p class="muted">@T("仅标题和正文对外可见。内部来源更新或被取代后，旧稿自动停止展示。","Only the approved title and text are shared. A new or superseding source revision hides the old text.")</p>
-        </div>
-        @if(Model.ProjectId.HasValue){<a class="button-link" asp-page="/Project" asp-route-id="@Model.ProjectId">@T("返回项目","Back to project")</a>}
-    </header>
-    <section class="panel">
-        <form method="get" class="panel-head">
-            <select name="projectId" aria-label="@T("项目","Project")">
+<div class="ledger-bar">
+    <div class="bar-summary">
+        @if (Model.ProjectId.HasValue)
+        {
+            <strong>@ViewData["Title"]</strong>
+        }
+        <span title="@guidance">@guidance</span>
+    </div>
+    <div class="bar-tools approval-tools">
+        @if (Model.ProjectId.HasValue)
+        {
+            <form method="post" asp-page-handler="Policy" class="approval-policy" data-auto-submit>
+                <input type="hidden" name="projectId" value="@Model.ProjectId">
+                <select name="mode" aria-label="@T("公开资料审批策略","Public content approval policy")">
+                    <option value="manual" selected="@(Model.Project?.PublicationApproval=="manual")">@T("审批：手动","Approval: Manual")</option>
+                    <option value="auto" selected="@(Model.Project?.PublicationApproval=="auto")">@T("审批：自动公开","Approval: Auto-publish")</option>
+                </select>
+                <noscript><button class="secondary" type="submit">@T("保存","Save")</button></noscript>
+            </form>
+        }
+        else
+        {
+            <select name="projectId" form="approval-filters" aria-label="@T("项目","Project")">
                 <option value="">@T("全部项目","All projects")</option>
-                @foreach(var p in Model.Projects){<option value="@p.ProjectId" selected="@(Model.ProjectId==p.ProjectId)">@p.Name</option>}
+                @foreach(var p in Model.Projects){<option value="@p.ProjectId">@p.Name</option>}
             </select>
+        }
+        @if (count > 0)
+        {
+            <button type="button" class="primary batch-approve" data-open="batch-confirm" commandfor="batch-confirm"
+                command="show-modal" data-selected="@T("批准公开已选","Approve selected")">@batchLabel (@count)</button>
+        }
+        <form method="get" id="approval-filters" data-auto-submit>
+            @if (Model.ProjectId.HasValue)
+            {
+                <input type="hidden" name="projectId" value="@Model.ProjectId">
+            }
             <select name="filter" aria-label="@T("状态","State")">
                 @foreach(var state in states){<option value="@state.Key" selected="@(Model.Filter==state.Key)">@state.Value</option>}
             </select>
-
-            <button class="secondary" type="submit">@T("筛选","Filter")</button>
+            <noscript><button class="secondary" type="submit">@T("筛选","Filter")</button></noscript>
         </form>
-        @if(Model.Publications.Count==0){
-            <div class="empty">
-                <h3>@T("没有匹配的记录","No matching records")</h3>
-                <p>@T("内部智能体可根据已确认的项目记忆，用 propose_publication 提交对外说明。","Internal agents can submit a customer-facing draft from a verified revision using propose_publication.")</p>
+    </div>
+</div>
+@if (count > 0)
+{
+    <dialog id="batch-confirm" closedby="any" aria-labelledby="batch-title" aria-describedby="batch-summary">
+        <div class="dialog-head">
+            <h2 id="batch-title">@batchLabel</h2>
+            <button type="button" class="close" data-close commandfor="batch-confirm" command="close" aria-label="@T("关闭","Close")">×</button>
+        </div>
+        <form id="batch-form" asp-page-handler="BatchApprove" method="post" class="stack">
+            @if (Model.ProjectId.HasValue)
+            {
+                <input type="hidden" name="projectId" value="@Model.ProjectId">
+            }
+            <input type="hidden" name="scope" value="all">
+            <p id="batch-summary" data-selected="@T("确认批准公开已选的 {0} 条资料？","Approve the selected items for publication ({0})?")">@(Model.ProjectId.HasValue
+                ? T($"确认批准公开本项目全部 {count} 条可公开的资料？",$"Approve all eligible items in this project ({count})?")
+                : T($"确认批准公开所有项目中全部 {count} 条可公开的资料？",$"Approve all eligible items across all projects ({count})?"))</p>
+            <p>@T("批准后，标题与正文将对外部智能体可见。","Once approved, titles and text will be visible to external agents.")</p>
+            <div class="dialog-actions">
+                <button type="button" class="secondary" data-close commandfor="batch-confirm" command="close" autofocus>@T("取消","Cancel")</button>
+                <button type="submit" class="primary">@T("批准公开","Approve")</button>
             </div>
-        } else {
-            <div class="table-scroll" role="region" aria-label="@ViewData["Title"]" tabindex="0"><table class="stack-on-mobile"><thead><tr><th scope="col">@T("项目","Project")</th>
-                <th scope="col">@T("公开内容预览","Public preview")</th>
-                <th scope="col">@T("状态","State")</th><th scope="col">@T("操作","Action")</th></tr></thead><tbody>
-            @foreach(var row in Model.Publications.Take(25)){
-                <tr>
+        </form>
+    </dialog>
+}
+<section class="panel">
+    @if(Model.Publications.Count==0){
+        var hasFilters = Model.ProjectId.HasValue || Model.Filter != "all";
+        <div class="empty">
+            <h3>@(hasFilters ? T("没有匹配的记录","No matching records") : T("暂无公开资料","No public content yet"))</h3>
+            <p>@T("内部读写智能体保存面向用户的规则或说明后，会自动提议脱敏草稿到此待审；老项目也可让智能体从现有项目记忆整理首批公开说明。","Internal edit agents automatically propose redacted drafts here after recording user-facing facts. For existing projects, ask an agent to draft an initial set from project memory.")</p>
+        </div>
+    } else {
+        <div class="table-scroll" role="region" aria-label="@ViewData["Title"]" tabindex="0"><table class="publications-table stack-on-mobile"><thead><tr>
+            @if (count > 0)
+            {
+                <th scope="col" class="col-check"><label>
+                    <input type="checkbox" class="batch-all" aria-label="@selectPage" disabled="@(!Model.Publications.Exists(row=>row.Approvable))">
+                    <span>@selectPage</span>
+                </label></th>
+            }
+            @if (!Model.ProjectId.HasValue) { <th scope="col">@T("项目","Project")</th> }
+            <th scope="col">@T("公开内容预览","Public preview")</th>
+            <th scope="col">@T("状态","State")</th><th scope="col" class="actions">@T("操作","Action")</th></tr></thead><tbody>
+        @foreach(var row in Model.Publications){
+            <tr>
+                @if (count > 0)
+                {
+                    <td class="col-check">
+                        @if(row.Approvable)
+                        {
+                            <input type="checkbox" class="batch-check" form="batch-form" name="ids" value="@row.Id" aria-label="@T($"选择 {row.Title}",$"Select {row.Title}")">
+                        }
+                    </td>
+                }
+                @if (!Model.ProjectId.HasValue)
+                {
                     <td data-label="@T("项目","Project")"><a asp-page="/Project" asp-route-id="@row.ProjectId">@row.ProjectName</a>
                         <small><partial name="_Time" model="row.Created"/></small></td>
-                    <td data-label="@T("公开内容预览","Public preview")"><strong>@row.Title</strong><p class="prose">@row.Body</p>
-                        <small>@T("内部来源","Internal source") · <a asp-page="/Project" asp-route-id="@row.ProjectId" asp-route-objectId="@row.ItemId" asp-route-version="@row.SourceVersion">@row.SourceTitle · v@(row.SourceVersion)</a></small></td>
-                    <td data-label="@T("状态","State")"><span class="status @(row.State=="live" && row.Current?"good":"quiet")">@(!row.Current && row.State is "live" or "draft"?T("来源已变化 · 不可见","Source changed · Hidden"):states[row.State])</span></td>
-                    <td data-label="@T("操作","Action")">
-                    @if(row.State is "draft" or "live"){
-                        <form asp-page-handler="Review" method="post" class="stack">
-                            <input type="hidden" name="projectId" value="@row.ProjectId">
-                            <input type="hidden" name="id" value="@row.Id">
-                            @if(row.State=="draft"){
-                                @if(row.Current){<button type="submit" name="decision" value="publish" class="primary">@T("批准对外发布","Approve for sharing")</button>}
-                                <button type="submit" name="decision" value="reject" class="secondary">@T("退回","Reject")</button>
-                            } else {
-                                <button type="submit" name="decision" value="withdraw" class="secondary">@T("撤回","Withdraw")</button>
-                            }
-                        </form>
-                    }
-                    </td>
-                </tr>
-            }
-            </tbody></table></div>
-            <nav class="pager">
-                @if(Model.Number>1){<a asp-route-projectId="@Model.ProjectId" asp-route-filter="@Model.Filter" asp-route-q="@Model.Query" asp-route-number="@(Model.Number-1)">@T("上一页","Previous")</a>}
-                @if(Model.Publications.Count>25){<a asp-route-projectId="@Model.ProjectId" asp-route-filter="@Model.Filter" asp-route-q="@Model.Query" asp-route-number="@(Model.Number+1)">@T("下一页","Next")</a>}
-            </nav>
+                }
+                <td data-label="@T("公开内容预览","Public preview")"><strong>@row.Title</strong><p class="prose">@row.Body</p>
+                    <small>@T("内部来源","Internal source") · <a asp-page="/Project" asp-route-id="@row.ProjectId" asp-route-objectId="@row.ItemId" asp-route-version="@row.SourceVersion">@row.SourceTitle · v@(row.SourceVersion)</a></small></td>
+                <td data-label="@T("状态","State")">
+                    <span class="status @(row.State=="live" && row.Current?"good":row.State=="draft"?"bad":"quiet")">@(!row.Current && row.State is "live" or "draft"?T("来源已变化 · 不可见","Source changed · Hidden"):states[row.State])</span>
+                    @if (Model.ProjectId.HasValue) { <small><partial name="_Time" model="row.Created"/></small> }
+                </td>
+                <td class="actions" data-label="@T("操作","Action")">
+                @if(row.State is "draft" or "live"){
+                    <form asp-page-handler="Review" method="post" class="row-actions">
+                        <input type="hidden" name="projectId" value="@row.ProjectId">
+                        <input type="hidden" name="id" value="@row.Id">
+                        @if(row.State=="draft"){
+                            @if(row.Current){<button type="submit" name="decision" value="publish">@T("批准公开","Approve")</button>}
+                            <button type="submit" name="decision" value="reject">@T("退回","Reject")</button>
+                        } else {
+                            <button type="submit" name="decision" value="withdraw">@T("撤回","Withdraw")</button>
+                        }
+                    </form>
+                }
+                </td>
+            </tr>
         }
-    </section>
-</div>
+        </tbody></table></div>
+    }
+    <partial name="_Pager" model="pager"/>
+</section>

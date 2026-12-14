@@ -1,44 +1,140 @@
 @page "/connectors"
 @model ConnectorsModel
 @{
-    ViewData["Title"] = T("连接器", "Connectors");
-    const string skillDirectoryUrl = "https://github.com/Yafeiml/nodikarta/tree/main/skills/nodicarta";
-    var editing = Model.Editing;
-    string purpose(ManagedConnector g) => g.Audience switch {
-        "support" => T("客服 · 含反馈","Support + feedback"),
-        "published" => T("仅已发布","Published only"),
-        _ => T("内部","Internal")+" · "+accessLabel(g.AccessMode)
-    };
-    string accessLabel(string mode) => mode == "readWrite" ? T("读写", "Read and write") : T("只读", "Read only");
+    ViewData["Title"] = T("智能体接入", "Connectors");
     var project = Model.Projects.FirstOrDefault(p => p.ProjectId == Model.ProjectId);
+    ViewData["ConnectorProject"] = project;
+    var keyRows = Model.Keys.Select(key => (Key: key, Grants: GrantList.ForKey(key))).ToList();
+    var activeKeys = keyRows.Count(row => row.Grants.Current.Count > 0);
+
+    void SkillButton()
+    {
+        <button type="button" class="secondary" data-open="official-skill" commandfor="official-skill" command="show-modal">@T("官方 Skill", "Official Skill")</button>
+    }
+
+    async Task ModeOptions(string? mode, bool manual)
+    {
+        if (manual) { <option value="none" selected="@(mode is null)">@T("不授权", "None")</option> }
+        <optgroup label="@AdminUi.ExternalAccessGroup">
+            <option value="published" selected="@(mode=="published")">@AdminUi.AccessLabel("published", "readOnly")</option>
+            @if (manual)
+            {
+                <option value="support" selected="@(mode=="support")">@AdminUi.AccessLabel("support", "readOnly")</option>
+            }
+        </optgroup>
+        <optgroup label="@AdminUi.InternalAccessGroup">
+            <option value="readOnly" selected="@(mode=="readOnly")">@AdminUi.AccessLabel("internal", "readOnly")</option>
+            <option value="readWrite" selected="@(mode=="readWrite")">@AdminUi.AccessLabel("internal", "readWrite")</option>
+        </optgroup>
+    }
+
+    async Task GrantForm(ConnectorsModel.KeyView? editing)
+    {
+        var permissions = editing?.Active.ToDictionary(g => g.ProjectId, g => g.Audience == "internal" ? g.AccessMode : g.Audience)
+            ?? new Dictionary<Guid, string>();
+        if (editing is null && (Model.ProjectId ?? (Model.Projects.Count == 1 ? Model.Projects[0].ProjectId : (Guid?)null)) is Guid preselect)
+            permissions[preselect] = "published";
+        <form method="post" class="stack grant-form" asp-page-handler="@(editing is null ? "Create" : "Update")" asp-route-projectId="@Model.ProjectId">
+            @if (editing is null)
+            {
+                <input type="hidden" name="requestId" value="@Model.RequestId">
+                <label class="field">@T("密钥名称", "Key name")
+                    <input name="name" value="@(Model.Error is null ? null : Model.Name)" maxlength="120" required autofocus placeholder="@T("例如 运营助手", "e.g. Marketing assistant")">
+                </label>
+            }
+            else
+            {
+                <input type="hidden" name="keyId" value="@editing.Id">
+                <input type="hidden" name="keyVersion" value="@editing.Version">
+                <p class="key-warning">@T("本次修改会立即影响这把密钥的所有使用者。取消勾选会移除该项目的访问权限，历史记录保留。",
+                    "Changes apply immediately to everyone using this key. Uncheck a project to remove access. Its history is kept.")</p>
+            }
+            @if (editing is null)
+            {
+                <p class="muted">@T("每个项目单独设置权限。所有持有这把密钥的人和智能体都能使用下列授权。", "Set access separately for each project. Everyone using this key shares all selected grants.")</p>
+            }
+            <fieldset class="grant-picker" disabled>
+                <legend>@T("授权项目", "Project access")</legend>
+                <div class="grant-tools">
+                    <input type="search" autocomplete="off" placeholder="@T("搜索项目名称或 ID", "Search by name or ID")" aria-label="@T("搜索项目", "Find project")">
+                    <small aria-live="polite">@T("已选", "Selected") <strong data-grant-count>@permissions.Count</strong></small>
+                </div>
+                <div class="grant-options">
+                    @foreach (var p in Model.Projects.OrderByDescending(p => permissions.ContainsKey(p.ProjectId)))
+                    {
+                        var granted = permissions.TryGetValue(p.ProjectId, out var mode);
+                        var feedback = mode == "support";
+                        if (feedback || !granted) mode = "published";
+                        var showFeedback = granted && mode == "published";
+                        <div class="grant-row" data-grant-project="@p.ProjectId">
+                            <label>
+                                <input type="checkbox" name="projectIds" value="@p.ProjectId" checked="@granted">
+                                <span class="grant-project-name" title="@p.Name">@p.Name</span>
+                                <code class="key-id" title="@p.ProjectId">@AdminUi.Short(p.ProjectId)</code>
+                            </label>
+                            <div class="grant-controls">
+                                <label class="grant-feedback" data-grant-feedback hidden="@(!showFeedback)">
+                                    <input type="checkbox" name="feedbackProjectIds" value="@p.ProjectId" aria-label="@T("允许提交反馈", "Allow feedback")"
+                                           checked="@feedback" disabled="@(!showFeedback)">
+                                    @T("含反馈", "Feedback")
+                                </label>
+                                <select name="accessModes" aria-label="@p.Name · @T("项目权限", "Project access")" disabled="@(!granted)">
+                                    @{ await ModeOptions(mode, false); }
+                                </select>
+                            </div>
+                        </div>
+                    }
+                    <p class="muted" data-no-project hidden>@T("没有匹配的项目", "No matching projects")</p>
+                </div>
+            </fieldset>
+            <noscript>
+                <fieldset class="grant-picker">
+                    <legend>@T("授权项目", "Project access")</legend>
+                    <div class="grant-options">
+                        @foreach (var p in Model.Projects)
+                        {
+                            <div class="grant-row">
+                                <input type="hidden" name="manualProjectIds" value="@p.ProjectId">
+                                <span>@p.Name · @AdminUi.Short(p.ProjectId)</span>
+                                <select name="manualAccessModes" aria-label="@p.Name · @T("项目权限", "Project access")">
+                                    @{ await ModeOptions(permissions.GetValueOrDefault(p.ProjectId), true); }
+                                </select>
+                            </div>
+                        }
+                    </div>
+                </fieldset>
+            </noscript>
+            @if (editing is null)
+            {
+                <small>@T("对外群聊或公开机器人请单独生成密钥，仅勾选目标项目并选择「公开资料」权限。", "Use a separate key for public bots or group chats, selecting only target projects with Public access.")</small>
+            }
+            else
+            {
+                <small>@T("修改已有项目的权限后，请在受影响目录运行 ndct，选「2 绑定或切换项目」重新确认并用「3 核对当前权限」核对。使用旧版启动器的电脑请先升级并迁移旧授权。",
+                    "After changing project access, run ndct in each affected folder. Choose “2 Bind or switch project” to confirm the binding, then “3 Verify access” to check it. Upgrade older launchers and migrate their existing grants first.")</small>
+            }
+            @if (Model.Error is not null) { <p class="form-error" role="alert">@Model.Error</p> }
+            <p class="form-error" role="alert" data-grant-error hidden>@T("请选择 1 至 256 个项目。", "Choose 1–256 projects.")</p>
+            <div class="dialog-actions">
+                <button type="button" class="secondary" data-close commandfor="@(editing is null ? "create-connector" : "edit-key")" command="close">@T("取消", "Cancel")</button>
+                <button type="submit" class="primary">@(editing is null ? T("生成连接配置", "Generate configuration") : T("保存权限", "Save access"))</button>
+            </div>
+        </form>
+    }
+}
+@section Endpoint {
+    <button type="button" id="connector-url" class="id-seal endpoint-pill" data-copy-text="@Model.Endpoint" title="@T("点击复制远程 MCP 地址", "Click to copy remote MCP URL")">@Model.Endpoint</button>
 }
 <div class="workspace connectors">
-    @if (project is not null)
-    {
-        <nav class="crumb" aria-label="@T("面包屑", "Breadcrumb")">
-            <a asp-page="/Project" asp-route-id="@project.ProjectId">@project.Name</a> / @T("连接器", "Connectors")
-        </nav>
-    }
-    <header class="page-head">
-        <h1>@T("连接器", "Connectors")</h1>
-        <div class="connector-actions">
-            <button type="button" class="secondary" data-open="workspace-launcher">@T("目录绑定", "Workspace binding")</button>
-            <button type="button" class="secondary" data-open="official-skill">@T("官方 Skill", "Official Skill")</button>
-            @if (Model.Projects.Count > 0)
-            {
-                <button type="button" class="primary" data-open="create-connector"><span aria-hidden="true">＋</span> @T("添加连接器", "Add connector")</button>
-            }
-        </div>
-    </header>
     @if (Model.UpdateError is {} trouble) { <p class="notice error" role="alert">@trouble</p> }
     @if (Model.Selected is {} selected && Model.Handoff is {} handoff)
     {
         <section class="panel" id="connector-handoff" aria-labelledby="handoff-title">
             <div class="panel-head">
-                <div><h2 id="handoff-title">@selected.Name</h2><small>@selected.ProjectName · @purpose(selected) · @T("密钥", "Key") <code>@AdminUi.Short(selected.KeyId)</code>
+                <div><h2 id="handoff-title">@selected.Name</h2><small>@selected.ProjectName · @AdminUi.AccessLabel(selected.Audience, selected.AccessMode) · @T("密钥", "Key") <code>@AdminUi.Short(selected.KeyId)</code>
                     @if (selected.RevokedAt.HasValue) { <span class="status quiet">@T("历史授权", "Past grant")</span> }
                 </small></div>
-                <a asp-page="/Project" asp-route-id="@selected.ProjectId" asp-route-tab="activity" asp-route-source="@("connector:" + selected.Id)">@T("此连接器的活动", "Activity for this connector")</a>
+                <a class="micro-button" asp-page="/Project" asp-route-id="@selected.ProjectId" asp-route-tab="activity" asp-route-source="@("connector:" + selected.Id)">@T("此连接器的活动", "Activity for this connector")</a>
             </div>
             <div class="connector-observations">
                 <h3>@T("最近一次工具发现", "Last tool discovery")</h3>
@@ -109,7 +205,7 @@
                 {
                     <div class="connector-field">
                         <span>@T("让智能体安装", "Set up with an agent")</span>
-                        <button type="button" class="text-button" data-copy="#agent-setup">@T("复制安装指令", "Copy setup prompt")</button>
+                        <button type="button" class="text-button" data-copy="#agent-setup">@T("复制 MCP 指令", "Copy MCP prompt")</button>
                     </div>
                     <details class="config-preview">
                         <summary>@T("查看指令（不含令牌）", "Preview prompt without token")</summary>
@@ -122,106 +218,107 @@
                     <button type="button" class="text-button" data-copy="#connector-guidance">@T("复制指引", "Copy instructions")</button>
                 </div>
                 <textarea id="connector-guidance" rows="5" readonly>@Model.ProjectInstructions</textarea>
+                @{ SkillButton(); }
             </div>
         </section>
     }
     <section class="panel">
-        <div class="panel-head">
-            <h2>@T("远程 MCP", "Remote MCP")</h2>
-            <div class="meta">
-                <code id="connector-url">@Model.Endpoint</code>
-                <button type="button" class="text-button" data-copy="#connector-url">@T("复制地址", "Copy URL")</button>
+        <div class="ledger-bar">
+            @if (activeKeys > 0 && activeKeys < keyRows.Count)
+            {
+                <div class="seg table-filter" role="group" aria-label="@T("密钥状态", "Key status")">
+                    <button type="button" data-key-filter="all" aria-pressed="true">@T("全部", "All") @keyRows.Count</button>
+                    <button type="button" data-key-filter="active" aria-pressed="false">@T("有效", "Active") @activeKeys</button>
+                    <button type="button" data-key-filter="past" aria-pressed="false">@T("历史", "Past") @(keyRows.Count - activeKeys)</button>
+                </div>
+            }
+            else
+            {
+                <span class="bar-summary">@(activeKeys == keyRows.Count
+                    ? T($"共 {activeKeys} 把有效密钥", $"{activeKeys} active {(activeKeys == 1 ? "key" : "keys")}")
+                    : T($"共 {keyRows.Count} 把历史密钥", $"{keyRows.Count} past {(keyRows.Count == 1 ? "key" : "keys")}"))</span>
+            }
+            <div class="bar-tools connector-actions">
+                <button type="button" class="secondary" data-open="workspace-launcher" commandfor="workspace-launcher" command="show-modal">@T("目录绑定", "Workspace binding")</button>
+                @if (Model.Projects.Count > 0)
+                {
+                    <button type="button" class="primary" data-open="create-connector" commandfor="create-connector" command="show-modal"><span aria-hidden="true">＋</span> @T("新建密钥", "New key")</button>
+                }
             </div>
         </div>
         @if (Model.Projects.Count == 0)
         {
             <div class="empty">
-                <p>@T("创建项目后即可为 AI 客户端添加连接器。", "Create a project to connect an AI client.")</p>
+                <p>@T("创建项目后即可为 AI 客户端生成密钥。", "Create a project to issue an API key for an AI client.")</p>
                 <a class="secondary" asp-page="/Projects">@T("前往项目", "Go to projects")</a>
+                @{ SkillButton(); }
             </div>
         }
         else if (Model.Keys.Count == 0)
         {
             <div class="empty">
-                <h3>@T("还没有连接器", "No connectors yet")</h3>
+                <h3>@T("还没有 API 密钥", "No API keys yet")</h3>
                 <p>@T("为每个客户端单独生成令牌，选择它可以访问的项目和权限。",
                     "Create a separate token for each client and choose projects and permissions.")</p>
+                @{ SkillButton(); }
             </div>
         }
         else
         {
-            <div class="table-scroll">
-                <table class="connector-list">
+            <div class="table-scroll" tabindex="0" role="region" aria-label="@ViewData["Title"]">
+                <table class="connector-list access-table" aria-label="@T("API 密钥", "API keys")">
                     <thead><tr>
-                        <th>@T("API 密钥", "API key")</th>
-                        <th>@T("项目与权限", "Projects and access")</th>
-                        <th>@T("最近使用", "Last used")</th>
-                        <th class="actions">@T("操作", "Actions")</th>
+                        <th scope="col">@T("API 密钥", "API key")</th>
+                        <th scope="col">@T("项目与权限", "Projects and access")</th>
+                        <th scope="col">@T("最近使用", "Last used")</th>
+                        <th scope="col" class="actions">@T("操作", "Actions")</th>
                     </tr></thead>
                     <tbody>
-                    @foreach (var key in Model.Keys)
+                    @foreach (var (key, grants) in keyRows)
                     {
-                        var grant = key.Visible[0];
-                        var active = key.Visible.Count(g => !g.RevokedAt.HasValue);
+                        var isActive = grants.Current.Count > 0;
+                        var grant = grants.Visible[0];
                         var lastUsed = key.Visible.Max(g => g.LastUsedAt);
-                        <tr data-key-id="@key.Id" data-connector-id="@grant.Id">
+                        <tr data-key-id="@key.Id" data-connector-id="@grant.ConnectorId" data-key-state="@(isActive ? "active" : "past")" class="@(isActive ? null : "row-muted")">
                             <td>
-                                <strong class="entity-name">@key.Name</strong>
-                                <small><code>@AdminUi.Short(key.Id)</code> ·
+                                <div class="key-identity">
+                                    <strong class="entity-name" title="@key.Name">@key.Name</strong>
+                                    <code class="key-id">@AdminUi.Short(key.Id)</code>
                                     @if (key.Active.Count == 0) { <span class="status quiet">@T("已撤销","Revoked")</span> }
-                                    else if (active == 0) { <span class="status quiet">@T("已移除本项目", "Project removed")</span> }
+                                    else if (!isActive) { <span class="status quiet">@T("已移除本项目", "Project removed")</span> }
                                     else { <span class="status good">@T("有效","Active")</span> }
-                                </small>
-                                @if (active > 0)
-                                {
-                                    <a asp-page="/AccessPreview" asp-route-keyId="@key.Id" asp-route-projectId="@Model.ProjectId">@T("以此身份预览","Preview access")</a>
-                                }
+                                </div>
                             </td>
                             <td>
-                                @foreach (var group in key.Visible.GroupBy(g => g.RevokedAt.HasValue).OrderBy(g => g.Key))
-                                {
-                                    <details class="key-roles" open="@(!group.Key && group.Count() <= 3)">
-                                        <summary>@(group.Key ? T("历史授权", "Past grants") : T("已授权项目", "Granted projects")) · @group.Count()</summary>
-                                        @foreach (var item in group)
-                                        {
-                                            <div class="key-project" id="connector-@item.Id" data-grant-id="@item.Id">
-                                                <div>
-                                                    <a asp-page="/Project" asp-route-id="@item.ProjectId" class="entity-name">@item.ProjectName</a>
-                                                    <span class="status @(item.AccessMode == "readWrite" && !group.Key ? "good":"quiet")">@purpose(item)</span>
-                                                    @if (item.RevokedAt is DateTimeOffset ended) {
-                                                        <small>@T("授权结束", "Ended") <partial name="_Time" model="ended"/></small>
-                                                    }
-                                                </div>
-                                                <div class="key-links">
-                                                    <a asp-page="/Connectors" asp-route-projectId="@item.ProjectId" asp-route-connectorId="@item.Id" asp-fragment="connector-handoff">@T("详情", "Details")</a>
-                                                    <a asp-page="/Project" asp-route-id="@item.ProjectId" asp-route-tab="activity" asp-route-source="@("connector:" + item.Id)">@T("活动记录", "Activity log")</a>
-                                                </div>
-                                            </div>
-                                        }
-                                    </details>
-                                }
+                                <partial name="_GrantSummary" model="grants"/>
                             </td>
-                            <td>
+                            <td class="last-used">
                                 <span class="key-last">@T("最近使用", "Last used") · </span>
                                 @if (lastUsed is DateTimeOffset last) { <partial name="_Time" model="last"/> }
                                 else { <span class="muted">@T("暂无记录", "No records")</span> }
                             </td>
                             <td class="actions">
-                                @if (key.Active.Count > 0)
+                                @if (isActive)
                                 {
-                                    @if (key.Active[0].MemberId is not null) {
-                                        <a asp-page="/Team">@T("成员授权", "Member access")</a>
-                                    } else {
-                                    <a class="button-link" asp-page="/Connectors" asp-route-projectId="@Model.ProjectId" asp-route-editKey="@key.Id">@T("管理权限", "Manage access")</a>
-                                    }
-                                    @if (active > 0)
-                                    {
-                                        @if (key.Active[0].MemberId is null)
+                                    <div class="row-actions">
+                                        <a asp-page="/AccessPreview" asp-route-keyId="@key.Id" asp-route-projectId="@Model.ProjectId">@T("预览", "Preview")</a>
+                                        @if (key.Active[0].MemberId is not null)
                                         {
-                                        <button type="button" class="text-button" data-open="rotate-@key.Id">@T("轮转密钥", "Rotate key")</button>
+                                            <a asp-page="/Team">@T("成员授权", "Member access")</a>
                                         }
-                                        <button type="button" class="text-button danger" data-open="revoke-@key.Id">@T("撤销密钥", "Revoke key")</button>
-                                    }
+                                        else
+                                        {
+                                            <button type="button" class="text-button" data-copy-secret="@key.Id">@T("复制密钥", "Copy key")</button>
+                                            <a asp-page="/Connectors" asp-route-projectId="@Model.ProjectId" asp-route-editKey="@key.Id">@T("管理", "Manage")</a>
+                                        }
+                                        <button type="button" class="text-button danger" data-open="revoke-@key.Id" commandfor="revoke-@key.Id" command="show-modal">@T("撤销", "Revoke")</button>
+                                    </div>
+                                }
+                                else if (grants.HasDetails)
+                                {
+                                    <div class="row-actions">
+                                        <button type="button" class="text-button" data-open="grants-@key.Id" commandfor="grants-@key.Id" command="show-modal" aria-haspopup="dialog">@T("明细", "Details")</button>
+                                    </div>
                                 }
                             </td>
                         </tr>
@@ -236,79 +333,33 @@
         }
     </section>
 
-    <dialog id="workspace-launcher" aria-labelledby="launcher-title">
+    @foreach (var (_, grants) in keyRows.Where(row => row.Grants.HasDetails))
+    {
+        <partial name="_GrantsDialog" model="grants"/>
+    }
+
+    <form method="post" asp-page-handler="CopySecret" id="copy-secret" hidden></form>
+    <dialog id="secret-notice" closedby="any" aria-labelledby="secret-title">
+        <div class="dialog-head">
+            <h2 id="secret-title">@T("复制密钥", "Copy key")</h2>
+            <button type="button" class="close" data-close commandfor="secret-notice" command="close" aria-label="@T("关闭", "Close")">×</button>
+        </div>
+        <p class="secret-error" role="alert"></p>
+    </dialog>
+    <dialog id="workspace-launcher" closedby="any" aria-labelledby="launcher-title">
         <div class="dialog-head">
             <h2 id="launcher-title">@T("按目录连接项目", "Connect by workspace")</h2>
-            <button type="button" class="close" data-close aria-label="@T("关闭", "Close")">×</button>
+            <button type="button" class="close" data-close commandfor="workspace-launcher" command="close" aria-label="@T("关闭", "Close")">×</button>
         </div>
-        <p>@T("本机有多个项目时，可安装轻量启动器。需要 Node.js 22 或更高版本，Windows 还需 PowerShell 7。只使用远程 MCP 时可跳过。", "Use the optional launcher for multiple local projects. It requires Node.js 22 or newer and PowerShell 7 on Windows. Skip it for direct remote MCP.")</p>
-        <div class="connector-field">
-            <label for="launcher-install">@T("1. 安装启动器和 Skill", "1. Install the launcher and Skill")</label>
-            <button type="button" class="text-button" data-copy="#launcher-install">@T("复制命令", "Copy command")</button>
-        </div>
-        @if (Model.HasLauncherPackage)
-        {
-            <p><a asp-page="/Connectors" asp-page-handler="Launcher" download="@Model.LauncherFile">@T("下载启动器", "Download launcher") · @Model.LauncherFile</a></p>
-            <small>@T("在下载目录打开终端，执行以下命令。", "Run this command from the download folder.")</small>
-            <textarea id="launcher-install" class="connector-secret" rows="3" readonly>npm install -g --ignore-scripts ./@Model.LauncherFile &amp;&amp; nodicarta setup</textarea>
-        }
-        else
-        {
-            <textarea id="launcher-install" class="connector-secret" rows="5" readonly>npm install -g --ignore-scripts --allow-remote=root https://github.com/Yafeiml/nodikarta/releases/download/v@(RemoteMemory.CoreVersion)/nodicarta-@(RemoteMemory.CoreVersion).tgz &amp;&amp; nodicarta setup</textarea>
-        }
-        <small>@T("将输出的 stdio 配置合并到客户端一次。升级时重新运行命令即可同步受管 Skill，已编辑的文件会保留。", "Merge the printed stdio configuration into the client once. Repeat after an upgrade to sync the managed Skill. Local edits are preserved.")</small>
-        <div class="connector-field">
-            <label for="launcher-login">@T("2. 在项目目录添加密钥并绑定", "2. Add a key from your project folder")</label>
-            <button type="button" class="text-button" data-copy="#launcher-login">@T("复制命令", "Copy command")</button>
-        </div>
-        <input id="launcher-login" class="connector-secret" readonly value="@("nodicarta login" + (Model.LauncherEndpoint is {} url ? " " + url : ""))">
-        @if (Model.LauncherEndpoint is null)
-        {
-            <p><small>@T("当前地址不适用于启动器。按提示输入 Core 的 HTTPS 地址，或使用可信局域网内的私有 IPv4 地址和端口。", "This address cannot be used by the launcher. Enter the Core HTTPS URL or a private IPv4 address and port on a trusted LAN.")</small></p>
-        }
-        else
-        {
-            <small>@T("如需更换 Core 地址，运行", "To enter a different Core URL, run") <code>nodicarta login</code>@T("。", ".")</small>
-        }
-        @if (Model.ConfirmLanHttp)
-        {
-            <p><small>@T("HTTP 会明文传输密钥和项目资料。仅在可信局域网中核对地址后输入 y，按回车取消。", "HTTP sends your key and project data in plain text. Only type y after checking the address on a trusted LAN. Press Enter to cancel.")</small></p>
-        }
-        <p><small>@T("在隐藏提示处粘贴 API 密钥并核对权限和目录。单个项目按回车绑定，输入 n 可稍后绑定。多个项目输入序号绑定，直接回车会跳过。", "Paste the API key at the hidden prompt. Check access and folder. For one project, press Enter to bind or type n to bind later. For several projects, enter a project number to bind or press Enter to skip.")</small></p>
-        <details class="config-preview project-guide">
-            <summary>@T("添加密钥时跳过了绑定？", "Skipped binding when adding the key?")</summary>
-            <div class="connector-field">
-                <label for="launcher-bind">@T("在项目根目录运行", "Run in the project root")</label>
-                <button type="button" class="text-button" data-copy="#launcher-bind">@T("复制命令", "Copy command")</button>
-            </div>
-            <input id="launcher-bind" class="connector-secret" readonly value="@("nodicarta bind" + ((Model.ProjectId ?? Model.Selected?.ProjectId) is Guid pid ? " " + pid : ""))">
-            <small>@T("运行 ndct p 核对项目，再执行 ndct b 项目ID。多把密钥授权同一项目时，追加 --key-id 本机密钥ID。", "Run ndct p to check projects, then ndct b PROJECT_ID. If several keys grant access to this project, append --key-id KEY_ID.")</small>
-        </details>
-        <p><small>@T("绑定后用 nodicarta status 核对项目和权限，再重连 MCP。", "After binding, check the project and access with nodicarta status, then reconnect MCP.")</small></p>
-        <small>@T("输入 ndct 打开操作向导，输入 ndct h u 查看解绑示例。", "Run ndct for the interactive menu or ndct h u for unbinding examples.")</small>
-        <p><a href="@T("https://github.com/Yafeiml/nodikarta/blob/main/launcher/README.zh-CN.md","https://github.com/Yafeiml/nodikarta/blob/main/launcher/README.md")" target="_blank" rel="noreferrer">@T("启动器使用说明", "Launcher guide")</a></p>
+        <partial name="_ConnectorGuide" model="@((Model, true))"/>
     </dialog>
-    <dialog id="official-skill" aria-labelledby="official-skill-title">
+    <dialog id="official-skill" closedby="any" aria-labelledby="official-skill-title">
         <div class="dialog-head">
             <h2 id="official-skill-title">@T("脉络官方 Skill", "Official Nodicarta Skill")</h2>
-            <button type="button" class="close" data-close aria-label="@T("关闭", "Close")">×</button>
+            <button type="button" class="close" data-close commandfor="official-skill" command="close" aria-label="@T("关闭", "Close")">×</button>
         </div>
         <p>@T("用项目决定、历史版本和原件回答问题，或把确认的变更留给下一位接手者。", "Answer project questions with decisions, revisions and original files, or record a confirmed change for the next person.")</p>
-        <div class="skill-directory">
-            <div class="connector-field"><strong>@T("GitHub 技能目录", "GitHub skill directory")</strong>
-                <button type="button" class="text-button" data-copy="#skill-directory-url">@T("复制 URL", "Copy URL")</button>
-            </div>
-            <code id="skill-directory-url">@skillDirectoryUrl</code>
-        </div>
-        <div class="skill-download">
-            <a class="primary" asp-page="/Connectors" asp-page-handler="Skill" download="nodicarta-skill.zip">@T("下载 Skill ZIP", "Download Skill ZIP")</a>
-            <code>nodicarta-skill.zip</code>
-        </div>
-        <div class="connector-field">
-            <label for="skill-install">@T("让智能体安装 Skill", "Install the Skill with an agent")</label>
-            <button type="button" class="text-button" data-copy="#skill-install">@T("复制安装指令", "Copy setup prompt")</button>
-        </div>
-        <textarea id="skill-install" readonly rows="4">@T($"请按当前客户端的方式，从 {skillDirectoryUrl} 或我提供的 nodicarta-skill.zip 为当前项目安装 Nodicarta Skill，保留 SKILL.md 和 references 目录，若已有同名技能请停止并保留原版，勿将 MCP 令牌写入技能文件。", $"Install the Nodicarta Skill for this project using this client's supported method from {skillDirectoryUrl} or the nodicarta-skill.zip I provide, keep SKILL.md and references together, stop if the skill already exists, and keep MCP tokens out of skill files.")</textarea>
+        <partial name="_SkillInstall" model="@((Model, string.Empty))"/>
         @if (Model.SkillInstructions is {} shortInstructions)
         {
             <div class="connector-field">
@@ -332,196 +383,99 @@
         <p class="muted">@T("只读连接器可查询项目依据。读写连接器还可保存已确认的决定、提交待复核提议。Skill 沿用当前连接器的项目和权限。", "Read-only connectors can retrieve project evidence. Read/write connectors can also save confirmed decisions and submit proposals for review. The Skill uses the connector's existing project and permissions.")</p>
     </dialog>
 
-    <dialog id="@(editing is null ? "create-connector" : "edit-key")" aria-labelledby="grant-title"
-            data-auto-open="@(editing is not null || Model.Error is not null ? "true" : null)"
-            data-return="@(editing is not null ? Url.Page("/Connectors", new { projectId = Model.ProjectId }) : null)">
+    <dialog id="create-connector" closedby="any" aria-labelledby="grant-title" open="@(Model.Error is not null)"
+            data-auto-open="@(Model.Error is not null ? "true" : null)">
         <div class="dialog-head">
-            <h2 id="grant-title">@(editing is null ? T("添加连接器", "Add connector") : T("管理项目权限", "Manage project access"))</h2>
-            <button type="button" class="close" data-close aria-label="@T("关闭", "Close")">×</button>
+            <h2 id="grant-title">@T("新建密钥", "New key")</h2>
+            <button type="button" class="close" data-close commandfor="create-connector" command="close" aria-label="@T("关闭", "Close")">×</button>
         </div>
-        <form method="post" class="stack grant-form" asp-page-handler="@(editing is null ? "Create" : "Update")" asp-route-projectId="@(editing is null ? null : Model.ProjectId)">
-            @if (editing is null)
-            {
-                <input type="hidden" name="requestId" value="@Model.RequestId">
-                <label class="field">@T("连接器名称", "Connector name")
-                    <input name="name" value="@Model.Name" maxlength="120" required autofocus placeholder="@T("例如 运营助手", "e.g. Marketing assistant")">
-                </label>
-            }
-            else
-            {
-                <input type="hidden" name="keyId" value="@editing.Id">
-                <input type="hidden" name="keyVersion" value="@editing.Version">
-                <div><strong class="entity-name">@editing.Name</strong> · <code>@AdminUi.Short(editing.Id)</code>
-                    <p class="key-warning">@T("本次修改会立即影响这把密钥的所有使用者。取消勾选会移除该项目的访问权限，历史记录保留。",
-                        "Changes apply immediately to everyone using this key. Uncheck a project to remove access. Its history is kept.")</p>
-                </div>
-            }
-            <p class="muted">@T("每个项目单独设置权限。所有持有这把密钥的人和智能体都能使用下列授权。", "Set access separately for each project. Everyone using this key shares all selected grants.")</p>
-            <fieldset class="grant-picker">
-                <legend>@T("授权项目", "Project access")</legend>
-                <div class="grant-tools">
-                    <input type="search" autocomplete="off" placeholder="@T("搜索项目名称或 ID", "Search by name or ID")" aria-label="@T("搜索项目", "Find project")">
-                    <small aria-live="polite">@T("已选", "Selected") <strong data-grant-count>@Model.Permissions.Count</strong></small>
-                </div>
-                <div class="grant-options">
-                    @foreach (var p in Model.Projects.OrderByDescending(p => Model.Permissions.ContainsKey(p.ProjectId)))
-                    {
-                        var granted = Model.Permissions.TryGetValue(p.ProjectId, out var mode);
-                        <div class="grant-row" data-grant-project="@p.ProjectId">
-                            <label>
-                                <input type="checkbox" name="projectIds" value="@p.ProjectId" checked="@granted">
-                                <span>@p.Name<small><code title="@p.ProjectId">@AdminUi.Short(p.ProjectId)</code></small></span>
-                            </label>
-                            <select name="accessModes" aria-label="@p.Name · @T("项目权限", "Project access")" disabled="@(!granted)">
-                                <option value="published" selected="@(mode=="published" || !granted)">@T("仅已发布", "Published only")</option>
-                                <option value="support" selected="@(mode=="support")">@T("客服 · 含反馈", "Support + feedback")</option>
-                                <option value="readOnly" selected="@(mode=="readOnly")">@T("内部 · 只读", "Internal · Read")</option>
-                                <option value="readWrite" selected="@(mode=="readWrite")">@T("内部 · 读写", "Internal · Edit")</option>
-                            </select>
-                        </div>
-                    }
-                    <p class="muted" data-no-project hidden>@T("没有匹配的项目", "No matching projects")</p>
-                </div>
-            </fieldset>
-            @if (editing is null)
-            {
-                <small>@T("对外客服建议单独用一把密钥，只勾选需要服务的项目。", "Use a separate key for public support and select only the projects it serves.")</small>
-            }
-            else
-            {
-                <small>@T("使用旧版启动器的电脑请先升级，并在增加项目前执行 nodicarta migrate 本机密钥ID。修改已有项目的权限后，请核对并重新绑定受影响的目录。",
-                    "Upgrade older launchers and run nodicarta migrate KEY_ID before adding projects. After changing a project's permissions, verify and rebind affected folders.")</small>
-            }
-            @if (Model.Error is not null) { <p class="form-error" role="alert">@Model.Error</p> }
-            <p class="form-error" role="alert" data-grant-error hidden>@T("请选择 1 至 256 个项目。", "Choose 1–256 projects.")</p>
-            <div class="dialog-actions">
-                <button type="button" class="secondary" data-close>@T("取消", "Cancel")</button>
-                <button type="submit" class="primary">@(editing is null ? T("生成连接配置", "Generate configuration") : T("保存权限", "Save access"))</button>
-            </div>
-        </form>
+        @{ await GrantForm(null); }
     </dialog>
-
-    @if (Model.Token is not null && Model.Configured is {} configured)
+    @if (Model.Editing is {} editing)
     {
-        <dialog id="connector-config" open data-auto-open="true" aria-labelledby="config-title"
+        <dialog id="edit-key" open closedby="any" data-auto-open="true" aria-labelledby="edit-key-title"
                 data-return="@Url.Page("/Connectors", new { projectId = Model.ProjectId })">
             <div class="dialog-head">
-                <div>
-                    @if (Model.Rotated)
+                <h2 id="edit-key-title">@T($"管理密钥 · {editing.Name}", $"Manage key · {editing.Name}")</h2>
+                <button type="button" class="close" data-close commandfor="edit-key" command="close" aria-label="@T("关闭", "Close")">×</button>
+            </div>
+            <div class="key-tabs" role="tablist" aria-labelledby="edit-key-title">
+                <button type="button" id="key-access-tab" role="tab" aria-selected="true" aria-controls="key-access">@T("密钥与权限", "Key and permissions")</button>
+                <button type="button" id="key-guide-tab" role="tab" aria-selected="false" aria-controls="key-guide" tabindex="-1">@T("接入说明", "Connection guide")</button>
+            </div>
+            <div id="key-access" role="tabpanel" aria-labelledby="key-access-tab">
+                <section class="secret-card" @if (Model.Token is null) {<text>data-reveal-key="@editing.Id"</text>}>
+                    <div class="secret-head">
+                        <strong class="entity-name">@T("当前 API 密钥", "Current API key") <code class="key-id">@AdminUi.Short(editing.Id)</code></strong>
+                        <div class="secret-actions">
+                            <button type="button" class="secondary" data-copy="#connector-token" disabled="@(Model.Token is null)">@T("复制密钥", "Copy key")</button>
+                            @if (Model.Token is null)
+                            {
+                                <noscript><button type="submit" class="secondary" form="copy-secret" name="keyId" value="@editing.Id">@T("查看密钥", "View key")</button></noscript>
+                            }
+                            <button type="button" class="secondary danger" data-rotate-ask aria-expanded="false" aria-controls="rotate-confirm">@T("轮转密钥", "Rotate key")</button>
+                        </div>
+                    </div>
+                    @if (Model.Token is null)
                     {
-                        <h2 id="config-title">@T("密钥已轮转", "Key rotated")</h2>
-                        <p class="entity-name">@Model.Name · <code>@AdminUi.Short(configured.Id)</code></p>
+                        <code id="connector-token" class="secret-plain" aria-busy="true"></code>
                     }
                     else
                     {
-                        <h2 id="config-title">@Model.Name</h2>
+                        <code id="connector-token" class="secret-plain" data-value="@Model.Token">@Model.Token</code>
+                        @if (Model.Rotated)
+                        {
+                            <p class="key-notice rotation-steps" role="status">@T("密钥已轮转。直连客户端请替换密钥并重连 MCP；使用启动器请运行 ndct，选「10 更换密钥」粘贴新密钥并重连 MCP。",
+                                "Key rotated. Replace the key and reconnect MCP in direct clients. For the launcher, run ndct, choose “10 Replace rotated key”, paste the new key and reconnect MCP.")</p>
+                        }
+                        else
+                        {
+                            <p class="key-notice" role="status">@T("密钥已生成，可在「接入说明」页签复制 MCP 与自托管 Skill 配置。", "Key generated. Copy the MCP and self-hosted Skill settings from the Connection guide tab.")</p>
+                        }
                     }
-                    <ul class="key-targets">
-                        @foreach (var g in configured.Active) { <li>@g.ProjectName · @purpose(g)</li> }
-                    </ul>
-                    @if (configured.RequiresProject) {
-                        <small>@T("每次操作前先用 list_projects 核对权限，再传入对应的 projectId。", "Check access with list_projects and pass the intended projectId for each operation.")</small>
-                    }
-                </div>
-                <button type="button" class="close" data-close aria-label="@T("关闭", "Close")">×</button>
+                    <p class="secret-error" role="status" hidden></p>
+                    <form method="post" asp-page-handler="Rotate" asp-route-projectId="@Model.ProjectId"
+                          class="rotate-confirm" id="rotate-confirm" data-rotate-key hidden>
+                        <input type="hidden" name="keyId" value="@editing.Id">
+                        <input type="hidden" name="keyVersion" value="@editing.Version">
+                        <strong>@T("受影响的项目", "Affected projects") · @editing.Active.Count</strong>
+                        <p>@T("确认后，旧密钥及其签发的所有本机授权和目录凭据立即失效。所有使用者都需要更换密钥。", "The old key and all launcher and folder credentials issued through it will stop working immediately. Everyone using this key must switch to the new key.")</p>
+                        <ul class="key-targets">
+                            @foreach (var g in editing.Active)
+                            {
+                                <li>@g.ProjectName · @AdminUi.AccessLabel(g.Audience, g.AccessMode)</li>
+                            }
+                        </ul>
+                        <p>@T("保留密钥名称、编号、项目权限和历史记录。未保存的权限修改不会生效。", "The key name, ID, project access and history are retained. Unsaved permission changes will not apply.")</p>
+                        <div class="dialog-actions">
+                            <button type="button" class="secondary" data-rotate-cancel>@T("取消", "Cancel")</button>
+                            <button type="submit" class="solid danger">@T("确认轮转", "Rotate key now")</button>
+                        </div>
+                    </form>
+                </section>
+                @{ await GrantForm(editing); }
             </div>
-            @if (Model.Rotated)
-            {
-                <p class="rotation-steps">@T("请先复制新密钥。直连客户端请替换密钥并重连 MCP。使用启动器的电脑请运行", "Copy the new key before closing. For direct clients, replace the key and reconnect MCP. On each computer using the launcher, run")
-                    <code>ndct</code>@T("，选「10 更换密钥」，选择原密钥并确认，在隐藏提示处粘贴新密钥，再重连 MCP。", ", choose “10 Replace rotated key”, select the old key and confirm. Paste the new key at the hidden prompt and reconnect MCP.")</p>
-            }
-            @if(configured.Active.Any(g=>g.Audience=="support")){<partial name="_SupportBoundary"/>}
-            <section class="agent-setup">
-                <div>
-                    <h3>@T("让智能体安装", "Set up with an agent")</h3>
-                    <p>@T("把指令发给智能体，令牌单独填入客户端的密钥设置。", "Send the prompt to your agent. Enter the token separately in your client’s secret settings.")</p>
-                </div>
-                <button type="button" class="primary" data-copy="#agent-setup">@T("复制安装指令", "Copy setup prompt")</button>
-                <details class="config-preview">
-                    <summary>@T("查看指令（不含令牌）", "Preview prompt without token")</summary>
-                    <textarea id="agent-setup" rows="5" readonly aria-label="@T("安装指令", "Setup prompt")">@Model.SetupPrompt</textarea>
-                </details>
+            <section id="key-guide" role="tabpanel" aria-labelledby="key-guide-tab" hidden>
+                <partial name="_ConnectorGuide" model="@((Model, false))"/>
             </section>
-            <div class="connector-field">
-                <label for="connector-token">@T("API 密钥", "API key") <small>@T("仅显示一次", "Shown once")</small></label>
-                <button type="button" class="text-button" data-copy="#connector-token">@T("复制密钥", "Copy key")</button>
-            </div>
-            <input id="connector-token" class="connector-secret" type="password" value="@Model.Token" autocomplete="off" readonly>
-            <section class="client-config">
-                <h3>@T("MCP 接入信息", "MCP connection") <small>Streamable HTTP</small></h3>
-                <div class="config-line">
-                    <div><strong>@T("服务地址", "Server URL")</strong><code id="config-url">@Model.Endpoint</code></div>
-                    <button type="button" class="text-button" data-copy="#config-url">@T("复制地址", "Copy URL")</button>
-                </div>
-                <div class="config-line">
-                    <div><strong>Authorization</strong><code>Bearer &lt;@T("令牌", "token")&gt;</code></div>
-                    <button type="button" class="text-button" data-copy-text="@("Bearer " + Model.Token)" data-authorization>@T("复制请求头值", "Copy header value")</button>
-                </div>
-                <div class="config-line">
-                    <div><strong>@T("JSON 示例", "JSON example")</strong> <small>mcpServers</small></div>
-                    <button type="button" class="text-button" data-copy="#mcp-config">@T("复制 JSON 配置", "Copy JSON config")</button>
-                </div>
-                <details class="config-preview">
-                    <summary>@T("查看 JSON（含令牌）", "Preview JSON with token")</summary>
-                    <textarea id="mcp-config" class="connector-secret" rows="8" aria-label="MCP JSON" spellcheck="false" autocomplete="off" readonly>@Model.McpConfig</textarea>
-                </details>
-                <small>@T("请求头值和 JSON 均含令牌，请勿发到聊天或提交到仓库。", "The header value and JSON contain your token. Keep both out of chats and repositories.")</small>
-            </section>
-            <details class="config-preview project-guide">
-                <summary>@T("项目指引", "Project instructions")</summary>
-                <div class="connector-field">
-                    <label for="project-instructions">@T("加入智能体的项目规则", "Add to the agent’s project instructions")</label>
-                    <button type="button" class="text-button" data-copy="#project-instructions">@T("复制指引", "Copy instructions")</button>
-                </div>
-                <textarea id="project-instructions" rows="4" readonly>@Model.ProjectInstructions</textarea>
-            </details>
-            <div class="dialog-actions">
-                <button type="button" class="text-button" data-open="workspace-launcher">@T("目录绑定", "Workspace binding")</button>
-                <button type="button" class="text-button skill-config-entry" data-open="official-skill">@T("官方 Skill 与精简指引", "Official Skill and short instructions")</button>
-                <a class="secondary" asp-page="/Connectors" asp-route-projectId="@Model.ProjectId">@T("完成", "Done")</a>
-            </div>
         </dialog>
     }
     @foreach (var key in Model.Keys.Where(k => k.Visible.Any(g => !g.RevokedAt.HasValue)))
     {
-        @if(key.Active[0].MemberId is null) {
-        <dialog id="rotate-@key.Id" class="rotate-key" aria-labelledby="rotate-title-@key.Id" aria-describedby="rotate-warning-@key.Id">
-            <div class="dialog-head">
-                <h2 id="rotate-title-@key.Id">@T("轮转 API 密钥？", "Rotate this API key?")</h2>
-                <button type="button" class="close" data-close aria-label="@T("关闭", "Close")">×</button>
-            </div>
-            <p class="entity-name">@key.Name · <code>@AdminUi.Short(key.Id)</code></p>
-            <p id="rotate-warning-@key.Id">@T("确认后，旧密钥及其签发的所有本机授权和目录凭据立即失效。所有使用者都需要更换密钥。", "The old key and all launcher and folder credentials issued through it will stop working immediately. Everyone using this key must switch to the new key.")</p>
-            <h3>@T("受影响的项目", "Affected projects") · @key.Active.Count</h3>
-            <ul class="key-targets">
-                @foreach (var g in key.Active)
-                {
-                    <li><span>@g.ProjectName</span><span class="status quiet">@purpose(g)</span></li>
-                }
-            </ul>
-            <p class="key-warning">@T("密钥名称、编号、项目权限和历史记录保留。新密钥仅显示一次。", "The key name, ID, project permissions and history stay the same. The new key is shown only once.")</p>
-            <form method="post" asp-page-handler="Rotate" asp-route-projectId="@Model.ProjectId" class="dialog-actions" data-rotate-key>
-                <input type="hidden" name="keyId" value="@key.Id">
-                <input type="hidden" name="keyVersion" value="@key.Version">
-                <button type="button" class="secondary" data-close autofocus>@T("取消", "Cancel")</button>
-                <button type="submit" class="primary">@T("确认轮转", "Rotate key now")</button>
-            </form>
-        </dialog>
-        }
-        <dialog id="revoke-@key.Id" aria-labelledby="revoke-title-@key.Id">
+        <dialog id="revoke-@key.Id" closedby="any" aria-labelledby="revoke-title-@key.Id">
             <div class="dialog-head">
                 <h2 id="revoke-title-@key.Id">@T("撤销整把 API 密钥？", "Revoke this API key?")</h2>
-                <button type="button" class="close" data-close aria-label="@T("关闭", "Close")">×</button>
+                <button type="button" class="close" data-close commandfor="revoke-@key.Id" command="close" aria-label="@T("关闭", "Close")">×</button>
             </div>
             <p class="entity-name">@key.Name · <code>@AdminUi.Short(key.Id)</code></p>
             <p>@T("所有使用此密钥的客户端将立即失去以下项目的访问权限。知识、附件和活动记录会保留。",
                 "All clients using this key will immediately lose access to these projects. Knowledge, assets and activity are kept.")</p>
             <ul class="key-targets">
-                @foreach (var g in key.Active) { <li>@g.ProjectName · @purpose(g)</li> }
+                @foreach (var g in key.Active) { <li>@g.ProjectName · @AdminUi.AccessLabel(g.Audience, g.AccessMode)</li> }
             </ul>
             <form method="post" asp-page-handler="Revoke" asp-route-projectId="@Model.ProjectId" class="dialog-actions">
                 <input type="hidden" name="connectorId" value="@key.Id">
-                <button type="button" class="secondary" data-close autofocus>@T("取消", "Cancel")</button>
+                <button type="button" class="secondary" data-close commandfor="revoke-@key.Id" command="close" autofocus>@T("取消", "Cancel")</button>
                 <button type="submit" class="solid danger">@T("撤销密钥", "Revoke key")</button>
             </form>
         </dialog>

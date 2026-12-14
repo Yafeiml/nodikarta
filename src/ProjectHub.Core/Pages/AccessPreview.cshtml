@@ -6,45 +6,39 @@
     var grant=preview.Grant;
     var isMember=Model.MemberId.HasValue;
     var isInternal=grant.Audience=="internal";
-    var scope=grant.Audience switch {
-        "support"=>T("客服 · 含反馈","Support + feedback"),
-        "published"=>T("仅已发布","Published only"),
-        _=>grant.AccessMode=="readWrite"?T("内部读写","Internal · edit"):T("内部只读","Internal · read")
-    };
+    var scope=AdminUi.AccessLabel(grant.Audience, grant.AccessMode);
 }
-<link rel="stylesheet" href="~/access-preview.css" asp-append-version="true"/>
 <div class="workspace access-preview">
-    <header class="page-head">
-        <div>
-            <h1>@ViewData["Title"]</h1>
-            <p class="meta">
-                @(isMember?T("团队成员","Member"):T("智能体密钥","Agent key"))
-                <strong>@grant.Name</strong>
-                <code>@AdminUi.Short((Model.MemberId??Model.KeyId)!.Value)</code>
-                <span class="status good" data-scope="@grant.Audience" data-access="@grant.AccessMode">@scope</span>
-            </p>
-        </div>
-        <a class="secondary" asp-page="@(isMember?"/Team":"/Connectors")">@T("退出预览","Exit preview")</a>
-    </header>
     <section class="panel">
-        <div class="panel-head">
-            <h2 class="preview-project">@grant.ProjectName</h2>
-            @if(preview.Projects.Count>1)
-            {
-                <form method="get" class="preview-picker">
-                    @if(isMember){<input type="hidden" name="memberId" value="@Model.MemberId"/>}
-                    else{<input type="hidden" name="keyId" value="@Model.KeyId"/>}
-                    <select aria-label="@T("授权项目","Authorized projects")" name="projectId">
-                        @foreach(var item in preview.Projects)
-                        {
-                            <option value="@item.ProjectId" selected="@(item.ProjectId==grant.ProjectId)">@item.ProjectName · @AdminUi.Short(item.ProjectId)</option>
-                        }
-                    </select>
-                    <button class="secondary">@T("切换项目","Switch project")</button>
-                </form>
-            }
-            else{<small>@T("授权项目","Authorized project") · @AdminUi.Short(grant.ProjectId)</small>}
-        </div>
+        <header class="panel-head preview-head">
+            <div>
+                <h2 class="preview-project">@grant.ProjectName</h2>
+                <p class="meta">
+                    @(isMember?T("团队成员","Member"):T("智能体密钥","Agent key"))
+                    <strong>@grant.Name</strong>
+                    <code class="key-id">@AdminUi.Short((Model.MemberId??Model.KeyId)!.Value)</code>
+                    <span class="status good" data-scope="@grant.Audience" data-access="@grant.AccessMode">@scope</span>
+                </p>
+            </div>
+            <div class="preview-actions">
+                @if(preview.Projects.Count>1)
+                {
+                    <form method="get" class="preview-picker">
+                        @if(isMember){<input type="hidden" name="memberId" value="@Model.MemberId"/>}
+                        else{<input type="hidden" name="keyId" value="@Model.KeyId"/>}
+                        <select aria-label="@T("授权项目","Authorized projects")" name="projectId">
+                            @foreach(var item in preview.Projects)
+                            {
+                                <option value="@item.ProjectId" selected="@(item.ProjectId==grant.ProjectId)">@item.ProjectName · @AdminUi.Short(item.ProjectId)</option>
+                            }
+                        </select>
+                        <button class="secondary">@T("切换项目","Switch project")</button>
+                    </form>
+                }
+                else{<small>@T("授权项目","Authorized project") · @AdminUi.Short(grant.ProjectId)</small>}
+                <a class="secondary" asp-page="@(isMember?"/Team":"/Connectors")">@T("退出预览","Exit preview")</a>
+            </div>
+        </header>
         <dl class="project-summary">
             <div><dt>@(isInternal?T("当前知识","Current entries"):T("已发布资料","Published entries"))</dt><dd data-count="knowledge">@preview.Entries</dd></div>
             <div><dt>@T("可见附件","Visible assets")</dt><dd data-count="assets">@preview.Assets</dd></div>
@@ -56,7 +50,7 @@
         <section class="panel">
             <div class="panel-head"><h2>@T("知识检索预览","Knowledge search")</h2></div>
             <div class="panel-body">
-                <form method="post" asp-page="/AccessPreview" asp-route-memberId="@Model.MemberId"
+                <form role="search" method="post" asp-page="/AccessPreview" asp-route-memberId="@Model.MemberId"
                       asp-route-keyId="@Model.KeyId" asp-route-projectId="@grant.ProjectId" class="preview-search">
                     <input type="search" maxlength="512" name="keyword" value="@Model.Keyword"
                            aria-label="@T("检索关键词","Search terms")" placeholder="@T("输入关键词，查看这个身份能读到什么","Search as this identity")"/>

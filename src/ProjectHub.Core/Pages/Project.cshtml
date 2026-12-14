@@ -3,102 +3,210 @@
 @{
     var p = Model.Project; var t=Model.Tab; var assets=t=="assets"; var detailed=Model.Subject.HasValue;
     var title=detailed?Model.Detail.GetProperty(assets?"name":"title").GetString():p.Name;
-    ViewData["Title"]=title;
+    Layout = "_ProjectShell";
+    ViewData["ProjectShell"] = p;
+    ViewData["ProjectTab"] = t;
+    ViewData["Title"] = title;
 }
-<div class="workspace project-detail">
-    <nav class="crumb" aria-label="@T("面包屑", "Breadcrumb")"><a asp-page="/Projects">@T("项目", "Projects")</a> / @if(detailed){<a asp-page="/Project" asp-route-id="@p.Id" asp-route-tab="@t">@p.Name</a><span> / @(assets?T("附件详情", "Attachment details"):T("知识详情", "Knowledge details"))</span>}else{<span>@T("项目详情", "Project details")</span>}</nav>
-    <header class="page-head"><div><h1>@title</h1>
-    @if(detailed){<div class="meta"><span class="status quiet">@T("版本", "Version") @Model.Version</span>@if(!assets){
-        var status = Model.Detail.GetProperty("validity").GetProperty("status").GetString();
-        <span class="status @(status == "current" ? "good" : "quiet")">@AdminUi.Validity(status)</span>
-    }
-        @if (Model.Detail.TryGetProperty("connectorId", out var connector))
+@if(t=="activity")
+{
+    <partial name="_Activity" model="Model.Activity"/>
+}
+else
+{
+    <div class="ledger-bar">
+        @if (detailed)
         {
-            <span>@T("来源连接器", "Source connector") <a asp-page="/Connectors" asp-route-projectId="@p.Id" asp-route-connectorId="@connector.GetGuid()" asp-fragment="connector-handoff">@Model.Detail.GetProperty("sourceLabel").GetString()</a></span>
+            <div class="bar-summary">
+                <strong>@(assets ? T("附件详情", "Attachment details") : T("知识详情", "Knowledge details"))</strong>
+                <span class="mono">v@(Model.Version)</span>
+            </div>
+            <div class="bar-tools">
+                <a class="secondary" asp-page="/Project" asp-route-id="@p.Id" asp-route-tab="@t">@T("返回列表", "Back to list")</a>
+                @if (assets && Model.Subject is Guid assetId && Model.Version is long version)
+                {
+                    var detailContentType = Model.Detail.GetProperty("contentType").GetString();
+                    if (AdminUi.IsPreviewableImage(detailContentType))
+                    {
+                        PreviewButton(assetId, version, title, Model.Detail.GetProperty("fileName").GetString(),
+                            detailContentType, Model.Detail.GetProperty("size").GetInt64(), thumbnail: false);
+                    }
+                    <a class="primary" asp-page-handler="Download" asp-route-id="@p.Id" asp-route-assetId="@Model.Subject" asp-route-version="@Model.Version">@T("下载原件", "Download original")</a>
+                }
+            </div>
         }
         else
         {
-            <span>@T("历史来源", "Historical source") @Model.Detail.GetProperty("sourceLabel").GetString()
-            @if(Model.Detail.GetProperty("sourceReplaced").GetBoolean()){<span> @T("· 现已被接替", "· Since replaced")</span>}</span>
+            <div class="bar-summary">
+                <strong>@(assets ? T("共享附件", "Shared attachments") : T("知识编目", "Knowledge entries"))</strong>
+                <span>@(assets
+                    ? T($"{p.AssetVersions} 个版本 · 原件合计 {AdminUi.Size(p.AssetBytes)}",
+                        $"{p.AssetVersions} {(p.AssetVersions == 1 ? "version" : "versions")} · {AdminUi.Size(p.AssetBytes)} in original files")
+                    : T($"共 {p.KnowledgeCount} 条，累计 {p.RevisionCount} 次修订",
+                        $"{p.KnowledgeCount} {(p.KnowledgeCount == 1 ? "entry" : "entries")} · {p.RevisionCount} {(p.RevisionCount == 1 ? "revision" : "revisions")}"))</span>
+            </div>
+            <form method="get" class="bar-tools" data-auto-submit>
+                <input type="hidden" name="tab" value="@t">
+                <input type="search" name="q" value="@Model.Search" maxlength="512"
+                       aria-label="@T("搜索资料名称", "Search content names")" placeholder="@T("搜索名称", "Search by name")">
+                <noscript><button class="secondary" type="submit">@T("搜索", "Search")</button></noscript>
+            </form>
         }
-        <partial name="_Time" model="@(Model.Detail.GetProperty("createdAt").GetDateTimeOffset())"/></div>}
-    else{<div class="meta"><code id="project-id">@p.Id</code><button type="button" class="text-button" data-copy="#project-id">@T("复制 ID", "Copy ID")</button></div>}</div>
-    @if(detailed && assets){<a class="primary" asp-page-handler="Download" asp-route-id="@p.Id" asp-route-assetId="@Model.Subject" asp-route-version="@Model.Version">@T("下载原件", "Download original")</a>}
-    @if(!detailed){<a class="secondary" asp-page="/Connectors" asp-route-projectId="@p.Id">@T("智能体接入", "Connectors")<span class="list-count">@p.ConnectorCount</span></a>}
-    </header>
-    <nav class="tabs" aria-label="@T("项目详情", "Project details")">
-        <a asp-page="/Brief" asp-route-projectId="@p.Id">@T("项目说明书","Project brief")</a>
-        <a asp-route-id="@p.Id" asp-route-tab="knowledge" aria-current="@(t=="knowledge"?"page":null)">@T("项目记忆", "Knowledge") <span>@p.KnowledgeCount</span></a>
-        <a asp-route-id="@p.Id" asp-route-tab="assets" aria-current="@(assets?"page":null)">@T("附件", "Attachments") <span>@p.AssetCount</span></a>
-        <a asp-page="/ApiCatalog" asp-route-projectId="@p.Id">@T("接口清单","API catalog")</a>
-        <a asp-page="/Feedback" asp-route-projectId="@p.Id">@T("反馈中心","Feedback")</a>
-        <a asp-page="/Publications" asp-route-projectId="@p.Id">@T("对外发布","Publications")</a>
-        <a asp-page="/Memory" asp-route-projectId="@p.Id">@T("记忆检查", "Memory checks")</a>
-        <a asp-route-id="@p.Id" asp-route-tab="activity" aria-current="@(t=="activity"?"page":null)">@T("活动记录","Activity log")</a>
-    </nav>
-    @if(t=="activity"){<partial name="_Activity" model="Model.Activity"/>}
-    else
+    </div>
+    @if (detailed)
     {
-        @if(detailed)
-        {
-            var row=Model.Detail;
-            <section class="panel resource-detail">
-                @if(assets)
-                { <h2>@T("文件信息", "File information")</h2><dl class="facts"><dt>@T("原始文件", "Original file")</dt><dd>@row.GetProperty("fileName").GetString()</dd><dt>@T("文件格式", "File format")</dt><dd>@row.GetProperty("contentType").GetString()</dd><dt>@T("文件大小", "File size")</dt><dd>@AdminUi.Size(row.GetProperty("size").GetInt64())</dd><dt>SHA-256</dt><dd><code>@row.GetProperty("sha256").GetString()</code></dd>
-                    @if(!string.IsNullOrEmpty(row.GetProperty("purpose").GetString())){<dt>@T("用途", "Purpose")</dt><dd>@row.GetProperty("purpose").GetString()</dd>}</dl> }
-                else
-                { <h2>@T("知识正文", "Entry content")</h2><p class="prose">@row.GetProperty("body").GetString()</p><h3>@T("依据", "Evidence")</h3><p class="prose">@row.GetProperty("evidence").GetString()</p>
-                    var validity=row.GetProperty("validity");
-                    @if (row.TryGetProperty("aliases", out var aliases))
-                    {
-                        <h3>@T("检索别名", "Search aliases")</h3>
-                        <p class="prose">@string.Join(" · ", aliases.EnumerateArray().Select(a=>a.GetString()))</p>
-                    }
-                    @if (row.TryGetProperty("handoff", out var handoff))
-                    {
-                        <h3>@T("本版交接", "Handoff at this revision")</h3>
-                        @if (handoff.TryGetProperty("nextStep", out var step)) { <p class="prose">@T("下一步","Next step") · @step.GetString()</p> }
-                        @if (handoff.TryGetProperty("pendingApproval", out var pending)) { <p class="prose">@T("待确认","Pending approval") · @pending.GetString()</p> }
-                        @if (handoff.GetProperty("state").GetString() == "resolved") { <p>@T("已完成","Resolved")</p> }
-                        @if (handoff.GetProperty("state").GetString() == "withdrawn") { <p>@T("已撤回","Withdrawn")</p> }
-                    }
-                    <dl class="facts">@if(validity.TryGetProperty("scope",out var scope) && scope.ValueKind==System.Text.Json.JsonValueKind.String){<dt>@T("适用范围", "Scope")</dt><dd>@scope.GetString()</dd>}
-                    @if(validity.TryGetProperty("subject",out var subject) && subject.ValueKind==System.Text.Json.JsonValueKind.String){<dt>@T("实测对象", "Observed subject")</dt><dd>@subject.GetString()</dd>}
-                    @if(validity.TryGetProperty("observedAt",out var obs) && obs.ValueKind==System.Text.Json.JsonValueKind.String && obs.TryGetDateTimeOffset(out var observed)){<dt>@T("实测时间", "Observed at")</dt><dd><partial name="_Time" model="observed"/></dd>}</dl>
-                    @if(validity.TryGetProperty("currentDecision",out var current) && current.ValueKind==System.Text.Json.JsonValueKind.Object
-                        && (current.GetProperty("itemId").GetGuid()!=Model.Subject || current.GetProperty("version").GetInt64()!=Model.Version))
-                    {<a asp-route-id="@p.Id" asp-route-tab="knowledge" asp-route-objectId="@current.GetProperty("itemId").GetGuid()" asp-route-version="@current.GetProperty("version").GetInt64()">@T("查看现行决定 ·", "View current decision ·") @current.GetProperty("title").GetString()</a>}
+        var row = Model.Detail;
+        <div class="panel ledger-scroll" tabindex="0" role="region" aria-label="@(assets ? T("附件详情", "Attachment details") : T("知识详情", "Knowledge details"))">
+        <section class="panel resource-detail">
+            <h2>@title</h2>
+            <div class="meta">
+                @if (!assets)
+                {
+                    var status = row.GetProperty("validity").GetProperty("status").GetString();
+                    <span class="status @(status == "current" ? "good" : "quiet")">@AdminUi.Validity(status)</span>
                 }
-            </section>
-            <section class="panel"><div class="panel-head"><h2>@(assets?T("引用此版本的知识", "Knowledge referencing this version"):T("引用附件", "Referenced attachments"))</h2></div>
-                @foreach(var link in Model.References){<div class="detail-row"><span class="status quiet">@AdminUi.Role(link.Role)</span><div class="grow"><a asp-route-id="@p.Id" asp-route-tab="@(assets?"knowledge":"assets")" asp-route-objectId="@link.Id" asp-route-version="@link.Version">@link.Name · v@(link.Version)</a>@if(link.Locator is not null){<small>@link.Locator</small>}</div></div>}
-                @if(Model.References.Count==0){<p class="empty">@T("暂无已记录的版本引用。", "No version references recorded.")</p>}
-            </section>
-        }
-        <section class="panel"><div class="panel-head"><div><h2>@(detailed?T("版本历史", "Version history"):assets?T("附件库", "Attachments"):T("知识条目", "Knowledge entries"))</h2>
-            @if(!detailed){<small>@(assets ? T($"{p.AssetVersions} 个版本 · 原件合计 {AdminUi.Size(p.AssetBytes)}", $"{p.AssetVersions} versions · {AdminUi.Size(p.AssetBytes)} in original files") : T($"{p.RevisionCount} 次修订", $"{p.RevisionCount} revisions"))</small>}</div>
-            @if(!detailed){<form method="get" class="search"><input type="hidden" name="tab" value="@t"><input type="search" name="q" value="@Model.Search" aria-label="@T("搜索资料名称", "Search content names")" placeholder="@T("搜索名称", "Search by name")"><button class="secondary">@T("搜索", "Search")</button></form>}</div>
+                @if (row.TryGetProperty("connectorId", out var connector))
+                {
+                    <span>@T("来源连接器", "Source connector") <a asp-page="/Connectors" asp-route-projectId="@p.Id" asp-route-connectorId="@connector.GetGuid()" asp-fragment="connector-handoff">@row.GetProperty("sourceLabel").GetString()</a></span>
+                }
+                else
+                {
+                    <span>@T("历史来源", "Historical source") @row.GetProperty("sourceLabel").GetString()
+                    @if(row.GetProperty("sourceReplaced").GetBoolean()){<span> @T("· 现已被接替", "· Since replaced")</span>}</span>
+                }
+                <partial name="_Time" model="@(row.GetProperty("createdAt").GetDateTimeOffset())"/>
+            </div>
+            @if(assets)
+            { <h2>@T("文件信息", "File information")</h2><dl class="facts"><dt>@T("原始文件", "Original file")</dt><dd>@row.GetProperty("fileName").GetString()</dd><dt>@T("文件格式", "File format")</dt><dd>@row.GetProperty("contentType").GetString()</dd><dt>@T("文件大小", "File size")</dt><dd>@AdminUi.Size(row.GetProperty("size").GetInt64())</dd><dt>SHA-256</dt><dd><code>@row.GetProperty("sha256").GetString()</code></dd>
+                @if(!string.IsNullOrEmpty(row.GetProperty("purpose").GetString())){<dt>@T("用途", "Purpose")</dt><dd>@row.GetProperty("purpose").GetString()</dd>}</dl> }
+            else
+            { <h2>@T("知识正文", "Entry content")</h2><p class="prose">@row.GetProperty("body").GetString()</p><h3>@T("依据", "Evidence")</h3><p class="prose">@row.GetProperty("evidence").GetString()</p>
+                var validity=row.GetProperty("validity");
+                @if (row.TryGetProperty("aliases", out var aliases))
+                {
+                    <h3>@T("检索别名", "Search aliases")</h3>
+                    <p class="prose">@string.Join(" · ", aliases.EnumerateArray().Select(a=>a.GetString()))</p>
+                }
+                @if (row.TryGetProperty("handoff", out var handoff))
+                {
+                    <h3>@T("本版交接", "Handoff at this revision")</h3>
+                    @if (handoff.TryGetProperty("nextStep", out var step)) { <p class="prose">@T("下一步","Next step") · @step.GetString()</p> }
+                    @if (handoff.TryGetProperty("pendingApproval", out var pending)) { <p class="prose">@T("待确认","Pending approval") · @pending.GetString()</p> }
+                    @if (handoff.GetProperty("state").GetString() == "resolved") { <p>@T("已完成","Resolved")</p> }
+                    @if (handoff.GetProperty("state").GetString() == "withdrawn") { <p>@T("已撤回","Withdrawn")</p> }
+                }
+                <dl class="facts">@if(validity.TryGetProperty("scope",out var scope) && scope.ValueKind==System.Text.Json.JsonValueKind.String){<dt>@T("适用范围", "Scope")</dt><dd>@scope.GetString()</dd>}
+                @if(validity.TryGetProperty("subject",out var subject) && subject.ValueKind==System.Text.Json.JsonValueKind.String){<dt>@T("实测对象", "Observed subject")</dt><dd>@subject.GetString()</dd>}
+                @if(validity.TryGetProperty("observedAt",out var obs) && obs.ValueKind==System.Text.Json.JsonValueKind.String && obs.TryGetDateTimeOffset(out var observed)){<dt>@T("实测时间", "Observed at")</dt><dd><partial name="_Time" model="observed"/></dd>}</dl>
+                @if(validity.TryGetProperty("currentDecision",out var current) && current.ValueKind==System.Text.Json.JsonValueKind.Object
+                    && (current.GetProperty("itemId").GetGuid()!=Model.Subject || current.GetProperty("version").GetInt64()!=Model.Version))
+                {<a asp-route-id="@p.Id" asp-route-tab="knowledge" asp-route-objectId="@current.GetProperty("itemId").GetGuid()" asp-route-version="@current.GetProperty("version").GetInt64()">@T("查看现行决定 ·", "View current decision ·") @current.GetProperty("title").GetString()</a>}
+            }
+        </section>
+        <section class="panel"><div class="panel-head"><h2>@(assets?T("引用此版本的知识", "Knowledge referencing this version"):T("引用附件", "Referenced attachments"))</h2></div>
+            @foreach(var link in Model.References){<div class="detail-row"><span class="status quiet">@AdminUi.Role(link.Role)</span><div class="grow"><a asp-route-id="@p.Id" asp-route-tab="@(assets?"knowledge":"assets")" asp-route-objectId="@link.Id" asp-route-version="@link.Version">@link.Name · v@(link.Version)</a>@if(link.Locator is not null){<small>@link.Locator</small>}</div></div>}
+            @if(Model.References.Count==0){<p class="empty">@T("暂无已记录的版本引用。", "No version references recorded.")</p>}
+        </section>
+        @{await ResourceTable();}
+        </div>
+    }
+    else { await ResourceTable(); }
+    @if (assets)
+    {
+        <dialog id="asset-preview-dialog" class="asset-preview-dialog" closedby="any" aria-labelledby="asset-preview-title">
+            <div class="dialog-head">
+                <div>
+                    <h2 id="asset-preview-title"></h2>
+                    <span class="asset-preview-file mono"></span>
+                </div>
+                <button type="button" class="close" data-close aria-label="@T("关闭", "Close")">×</button>
+            </div>
+            <div class="asset-preview-stage">
+                <img class="asset-preview-img" alt="">
+                <p class="asset-preview-error" role="status" hidden>@T("图片加载失败。", "Could not load the image.")</p>
+            </div>
+            <div class="asset-preview-foot">
+                <small class="asset-preview-meta"></small>
+                <a class="secondary asset-preview-download" href="">@T("下载原件", "Download original")</a>
+            </div>
+        </dialog>
+    }
+}
+@{
+    void PreviewButton(Guid assetId, long version, string? name, string? fileName, string? contentType, long size, bool thumbnail)
+    {
+        var route = new { id = p.Id, assetId, version };
+        var previewUrl = Url.Page("/Project", "Preview", route);
+        var downloadUrl = Url.Page("/Project", "Download", route);
+        var label = thumbnail ? T($"预览 {name}（{fileName}）", $"Preview {name} ({fileName})") : null;
+        <button type="button" class="@(thumbnail ? "asset-thumb" : "secondary")" title="@fileName" aria-label="@label"
+                data-preview-src="@previewUrl" data-preview-title="@name" data-preview-file="@fileName"
+                data-preview-meta="@($"v{version} · {contentType} · {AdminUi.Size(size)}")" data-preview-download="@downloadUrl">
+            @if (thumbnail)
+            {
+                <img src="@previewUrl" alt="" loading="lazy" decoding="async">
+            }
+            else { @T("预览", "Preview") }
+        </button>
+    }
+
+    async Task ResourceTable()
+    {
+    var pager = PagerView.Create(Model.Number, AdminUi.PageSize, Model.TotalCount,
+        n => AdminUi.With(Request, "number", n.ToString()), detailed ? T("版本历史翻页", "Version history pagination")
+            : assets ? T("附件翻页", "Attachment pagination") : T("项目记忆翻页", "Knowledge pagination"));
+    <section class="panel">
+        @if (detailed) { <div class="panel-head"><h2>@T("版本历史", "Version history")</h2></div> }
         @if(Model.Resources.Count>0)
         {
-            <div class="table-scroll" tabindex="0" role="region" aria-label="@title"><table class="resource-table stack-on-mobile"><thead><tr><th scope="col">@(detailed?T("修订", "Revision"):T("名称", "Name"))</th><th scope="col">@(assets?T("文件大小", "File size"):T("有效性", "Validity"))</th><th scope="col">@T("来源", "Source")</th><th scope="col">@T("提交时间", "Submitted")</th></tr></thead><tbody>
-            @foreach(var r in Model.Resources){<tr><td data-label="@(detailed?T("修订", "Revision"):T("名称", "Name"))"><a class="entity-name" asp-route-id="@p.Id" asp-route-tab="@t" asp-route-objectId="@r.Id" asp-route-version="@r.Version">@r.Name</a><small>v@(r.Version) @r.Caption</small></td>
-                <td data-label="@(assets?T("文件大小", "File size"):T("有效性", "Validity"))">@(assets?AdminUi.Size(r.Size):AdminUi.Validity(r.Validity))</td>
-                <td data-label="@T("来源", "Source")">
+            var itemLabel = assets ? T("文件与版本", "File and version") : T("条目与版本", "Entry and version");
+            var statusLabel = assets ? T("大小", "Size") : T("有效性", "Validity");
+            <div class="table-scroll" tabindex="0" role="region" aria-label="@title"><table class="resource-table stack-on-mobile@(assets ? " asset-table" : "")">
+            <thead><tr>
+                <th scope="col">@itemLabel</th>
+                @if (assets) { <th scope="col" class="col-preview">@T("预览", "Preview")</th> }
+                <th scope="col">@statusLabel</th>
+                <th scope="col">@T("来源", "Source")</th><th scope="col">@T("提交时间", "Submitted")</th>
+            </tr></thead><tbody>
+            @foreach(var r in Model.Resources){<tr><td data-label="@itemLabel">
+                    <div class="rec-line">
+                        <a class="entity-name" title="@(assets ? r.Caption : null)" asp-route-id="@p.Id" asp-route-tab="@t" asp-route-objectId="@r.Id" asp-route-version="@r.Version">@r.Name</a>
+                        <span class="rec-ver">v@(r.Version)</span>
+                    </div>
+                    @if (!assets) { <small class="rec-excerpt">@r.Caption</small> }
+                </td>
+                @if (assets)
+                {
+                    <td class="col-preview" data-label="@T("预览", "Preview")">
+                        @if (AdminUi.IsPreviewableImage(r.ContentType))
+                        {
+                            PreviewButton(r.Id, r.Version, r.Name, r.Caption, r.ContentType, r.Size, thumbnail: true);
+                        }
+                        else
+                        {
+                            <span class="asset-thumb-type" title="@r.Caption">@(r.ContentType == "application/pdf" ? "PDF" : T("文件", "File"))</span>
+                        }
+                    </td>
+                }
+                <td data-label="@statusLabel">
+                    @if (assets) { @AdminUi.Size(r.Size) }
+                    else { <span class="status @(r.Validity=="current" ? "good" : "quiet")">@AdminUi.Validity(r.Validity)</span> }
+                </td>
+                <td class="resource-source" data-label="@T("来源", "Source")">
                     @if (r.ConnectorId.HasValue)
                     {
-                        <a asp-page="/Connectors" asp-route-projectId="@p.Id" asp-route-connectorId="@r.ConnectorId" asp-fragment="connector-handoff">@r.SourceLabel</a>
-                        <small>@T("连接器", "Connector")</small>
+                        <a asp-page="/Connectors" asp-route-projectId="@p.Id" asp-route-connectorId="@r.ConnectorId" asp-fragment="connector-handoff" title="@r.SourceLabel">@r.SourceLabel</a>
                     }
                     else
                     {
-                        <span>@r.SourceLabel</span>
-                        @if(r.Replaced){<small>@T("现已被接替", "Since replaced")</small>}
+                        <span title="@r.SourceLabel">@r.SourceLabel</span>
+                        @if(r.Replaced){<span class="muted">@T("· 现已被接替", "· Since replaced")</span>}
                     }
                 </td><td data-label="@T("提交时间", "Submitted")"><partial name="_Time" model="r.Created"/></td></tr>}
             </tbody></table></div>
         }
         else {<p class="empty">@(Model.Search.Length>0?T("没有符合条件的资料。", "No matching content."):assets?T("尚无共享附件。", "No shared attachments yet."):T("尚无知识条目。", "No knowledge entries yet.")) @if(Model.Search.Length>0){<a asp-route-id="@p.Id" asp-route-tab="@t">@T("清除筛选", "Clear filters")</a>}</p>}
-        @if(Model.More || Model.Number>1){<nav class="pager">@if(Model.Number>1){<a href="@AdminUi.With(Request,"number",(Model.Number-1).ToString())">@T("上一页", "Previous")</a>}<span>@T($"第 {Model.Number} 页", $"Page {Model.Number}")</span>@if(Model.More){<a href="@AdminUi.With(Request,"number",(Model.Number+1).ToString())">@T("下一页", "Next")</a>}</nav>}
-        </section>
+        <partial name="_Pager" model="pager"/>
+    </section>
     }
-</div>
+}

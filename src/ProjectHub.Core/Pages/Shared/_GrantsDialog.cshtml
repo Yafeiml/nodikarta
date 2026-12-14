@@ -1,0 +1,39 @@
+@model GrantList
+<dialog id="grants-@Model.Id" class="grants-dialog" closedby="any" aria-labelledby="grants-title-@Model.Id">
+    <div class="dialog-head">
+        <h2 id="grants-title-@Model.Id">@Model.Name <code class="key-id">@AdminUi.Short(Model.Id)</code></h2>
+        <button type="button" class="close" data-close commandfor="grants-@Model.Id" command="close" aria-label="@T("关闭", "Close")">×</button>
+    </div>
+    <partial name="_GrantSearch" model='T("搜索项目名称或权限", "Search by project or permission")'/>
+    <div class="grant-results">
+        @foreach (var (title, items) in new[] { (T("当前授权", "Current grants"), Model.Current), (T("历史授权", "Past grants"), Model.Past) })
+        {
+            if (items.Count == 0) { continue; }
+            <h3>@title · @items.Count</h3>
+            <ul class="grant-list">
+                @foreach (var item in items)
+                {
+                    <li>
+                        <div>
+                            <a asp-page="/Project" asp-route-id="@item.ProjectId" class="entity-name">@item.ProjectName</a>
+                            <span data-grant-id="@item.ConnectorId" class="status @item.Style">@item.Label</span>
+                            @if (item.Reviewer) { <span class="status reviewer">@T("审校", "Reviewer")</span> }
+                            @if (!string.IsNullOrEmpty(item.Sources)) { <small>@item.Sources</small> }
+                            @if (item.RevokedAt is DateTimeOffset ended)
+                            {
+                                <small>@T("授权结束", "Ended") <partial name="_Time" model="ended"/></small>
+                            }
+                        </div>
+                        @if (item.ConnectorId is Guid connector)
+                        {
+                            <div class="row-actions">
+                                <a asp-page="/Connectors" asp-route-projectId="@item.ProjectId" asp-route-connectorId="@connector" asp-fragment="connector-handoff">@T("详情", "Details")</a>
+                                <a asp-page="/Project" asp-route-id="@item.ProjectId" asp-route-tab="activity" asp-route-source="@("connector:" + connector)">@T("活动记录", "Activity log")</a>
+                            </div>
+                        }
+                    </li>
+                }
+            </ul>
+        }
+    </div>
+</dialog>

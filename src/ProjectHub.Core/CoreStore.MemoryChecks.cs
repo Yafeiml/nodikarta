@@ -79,6 +79,8 @@ public sealed partial class CoreStore
         return await RecordAsync(q);
     }
 
+    internal const int MemoryCheckPageSize = 30;
+
     internal async Task<List<MemoryReview>> GetMemoryChecksAsync(Guid owner, Guid project, int offset)
     {
         await using var cmd = AdminQuery("""
@@ -87,8 +89,8 @@ public sealed partial class CoreStore
             JOIN projecthub.projects p ON p.id=c.project_id
             LEFT JOIN projecthub.knowledge_versions k ON k.commit_id=c.commit_id
             WHERE p.owner_id=$1 AND c.project_id=$2
-            ORDER BY c.updated_at DESC,c.request_id DESC,c.connector_id LIMIT 31 OFFSET $3
-            """, owner, project, offset);
+            ORDER BY c.updated_at DESC,c.request_id DESC,c.connector_id LIMIT $4 OFFSET $3
+            """, owner, project, offset, MemoryCheckPageSize);
         await using var rows = await cmd.ExecuteReaderAsync();
         var result = new List<MemoryReview>();
         while (await rows.ReadAsync())

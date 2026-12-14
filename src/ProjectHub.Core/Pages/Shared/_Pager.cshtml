@@ -1,0 +1,53 @@
+@model PagerView
+@{
+    async Task Caption()
+    {
+        <span class="pager-note">
+            @(Model.Note ?? T($"共 {Model.TotalItems} 条", $"{Model.TotalItems} total"))
+            @if (Model.NoteTime is {} time) { <partial name="_Time" model="time"/> }
+        </span>
+    }
+}
+@if (Model.TotalPages > 1 || Model.Page > 1)
+{
+    <nav class="pager" aria-label="@Model.AriaLabel">
+        @{await Caption();}
+        <div class="pager-controls">
+            @if (Model.Page > 1)
+            {
+                <a class="pager-nav" data-pager-link href="@Model.PageUrl(Math.Min(Model.Page - 1, Model.TotalPages))">@T("‹ 上一页", "‹ Previous")</a>
+            }
+            else
+            {
+                <span class="pager-nav is-disabled" aria-disabled="true">@T("‹ 上一页", "‹ Previous")</span>
+            }
+            @foreach (var i in Model.PageNumbers())
+            {
+                if (!i.HasValue)
+                {
+                    <span class="pager-gap" aria-hidden="true">…</span>
+                }
+                else if (i == Model.Page)
+                {
+                    <span class="pager-page is-current" aria-current="page">@i</span>
+                }
+                else
+                {
+                    <a class="pager-page" data-pager-link href="@Model.PageUrl(i.Value)">@i</a>
+                }
+            }
+            @if (Model.Page < Model.TotalPages)
+            {
+                <a class="pager-nav" data-pager-link href="@Model.PageUrl(Model.Page + 1)">@T("下一页 ›", "Next ›")</a>
+            }
+            else
+            {
+                <span class="pager-nav is-disabled" aria-disabled="true">@T("下一页 ›", "Next ›")</span>
+            }
+        </div>
+    </nav>
+}
+else if (Model.Note is not null)
+{
+    <div class="panel-foot">@{await Caption();}</div>
+}

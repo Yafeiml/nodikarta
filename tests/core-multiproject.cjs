@@ -20,7 +20,7 @@ let phase='setup';
 
 async function run({origin,admin,submitForm,data}) {
     assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
-    assert.equal(data('SELECT max(version) FROM schema_version'),'16');
+    assert.equal(data('SELECT max(version) FROM schema_version'),'18');
     async function project(name) {
         const requestId=randomUUID();
         await submitForm('/projects',{name,requestId});
@@ -29,6 +29,7 @@ async function run({origin,admin,submitForm,data}) {
         return id;
     }
     const a=await project('Alpha'), b=await project('Beta'), c=await project('Gamma');
+    assert.equal(data("SELECT count(*) FROM projects WHERE api_approval='manual' AND publication_approval='manual'"),'3');
     const csrf=(await (await admin('/connectors')).text()).match(/name="__RequestVerificationToken"[^>]*value="([^"]+)"/)[1];
     function post(handler,fields,grants=[]) {
         const body=new URLSearchParams({__RequestVerificationToken:csrf,...fields});

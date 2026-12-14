@@ -1,0 +1,51 @@
+@model GrantList
+@{
+    var grants = Model.Visible;
+    var limit = grants.Count >= 3 ? 1 : 2;
+}
+@if (grants.Count == 0)
+{
+    <span class="muted">@T("暂无授权","No access")</span>
+}
+else
+{
+    <div class="grant-chips">
+        @foreach (var grant in grants.Take(limit))
+        {
+            @if (grant.ConnectorId is Guid connector)
+            {
+                <a class="@(grant.RevokedAt.HasValue ? "grant-chip is-past" : "grant-chip")"
+                   id="connector-@connector" data-grant-id="@connector" title="@grant.ProjectName · @grant.Label"
+                   asp-page="/Connectors" asp-route-projectId="@grant.ProjectId" asp-route-connectorId="@connector" asp-fragment="connector-handoff">
+                    <span class="grant-chip-name">@grant.ProjectName</span>
+                    <span class="status @grant.Style">@grant.Label</span>
+                </a>
+            }
+            else
+            {
+                <span class="grant-chip" title="@($"{grant.ProjectName} · {grant.Label}\n{grant.Sources}".TrimEnd())">
+                    <span class="grant-chip-name">@grant.ProjectName</span>
+                    <span class="status @grant.Style">@grant.Label</span>
+                    @if (grant.Reviewer) { <span class="status reviewer">@T("审核","Reviewer")</span> }
+                </span>
+            }
+        }
+        @if (grants.Count >= 3)
+        {
+            var counts = new[]
+            {
+                (T("读写", "Edit"), grants.Count(g => g.Audience == "internal" && g.AccessMode == "readWrite")),
+                (T("只读", "Read"), grants.Count(g => g.Audience == "internal" && g.AccessMode == "readOnly")),
+                (T("公开", "Public"), grants.Count(g => g.Audience is "published" or "support")),
+                (T("审校", "Review"), grants.Count(g => g.Reviewer))
+            };
+            var summary = string.Join(" / ", counts.Where(c => c.Item2 > 0).Select(c => $"{c.Item1} {c.Item2}"));
+            <button type="button" class="chip-more" data-open="grants-@Model.Id" commandfor="grants-@Model.Id" command="show-modal" aria-haspopup="dialog">@T($"+{grants.Count - 1} 个项目", $"+{grants.Count - 1} projects")</button>
+            <span class="grant-summary" title="@summary">@summary</span>
+        }
+        @if (Model.HiddenHistoryCount > 0)
+        {
+            <button type="button" class="chip-more muted" data-open="grants-@Model.Id" commandfor="grants-@Model.Id" command="show-modal" aria-haspopup="dialog">@T("历史", "Past") · @Model.HiddenHistoryCount</button>
+        }
+    </div>
+}

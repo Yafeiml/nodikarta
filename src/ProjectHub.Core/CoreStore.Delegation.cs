@@ -98,7 +98,7 @@ public sealed partial class CoreStore
     internal sealed record ReviewItem(Guid Id,long Version,DateTimeOffset UpdatedAt,string Summary,
         string? Analysis,string? Draft,string? Reply,bool OwnSubmission);
 
-    internal async Task<(ReviewAssignment Assignment,List<ReviewItem> Items)> ReviewQueueAsync(
+    internal async Task<(ReviewAssignment Assignment,List<ReviewItem> Items,long TotalCount)> ReviewQueueAsync(
         Guid member,long sessionVersion,Guid project,Guid? ticket,bool followUp,int page)
     {
         await using var conn=await db.OpenConnectionAsync();
@@ -107,26 +107,35 @@ public sealed partial class CoreStore
         // Only current actionable tickets. No identifiers from the channel, secrets,
         // historic replies or unrelated internal investigation notes in this queue.
         await using var query=Query(conn,tx,$"""
-            SELECT t.id,t.version,t.updated_at,t.summary,
-                CASE WHEN $3::uuid IS NOT NULL THEN e.analysis END,
-                CASE WHEN $3::uuid IS NOT NULL THEN e.suggested_reply END,
-                CASE WHEN $3::uuid IS NOT NULL THEN t.public_reply END,
-                {ReviewConflict}
-            FROM projecthub.feedback_tickets t JOIN projecthub.feedback_events e
-              ON e.ticket_id=t.id AND e.version=t.version
-            LEFT JOIN projecthub.feedback_followups f ON f.ticket_id=t.id AND f.reply_version=t.version
-            WHERE t.project_id=$2 AND ($3::uuid IS NULL OR t.id=$3) AND t.state=$4 AND f.ticket_id IS NULL
-            ORDER BY t.updated_at,t.id LIMIT 21 OFFSET $5
+            WITH queue AS NOT MATERIALIZED (
+                SELECT t.id,t.version,t.updated_at,t.summary,
+                    CASE WHEN $3::uuid IS NOT NULL THEN e.analysis END AS analysis,
+                    CASE WHEN $3::uuid IS NOT NULL THEN e.suggested_reply END AS draft,
+                    CASE WHEN $3::uuid IS NOT NULL THEN t.public_reply END AS reply,
+                    {ReviewConflict} AS own_submission
+                FROM projecthub.feedback_tickets t JOIN projecthub.feedback_events e
+                  ON e.ticket_id=t.id AND e.version=t.version
+                LEFT JOIN projecthub.feedback_followups f ON f.ticket_id=t.id AND f.reply_version=t.version
+                WHERE t.project_id=$2 AND ($3::uuid IS NULL OR t.id=$3) AND t.state=$4 AND f.ticket_id IS NULL
+            )
+            SELECT listed.*,counts.total FROM (SELECT count(*) AS total FROM queue) counts
+            LEFT JOIN (SELECT * FROM queue ORDER BY updated_at,id LIMIT 20 OFFSET $5) listed ON true
+            ORDER BY listed.updated_at,listed.id
             """,member,project,ticket,followUp?"answered":"review",(page-1)*20);
         await using var reader=await query.ExecuteReaderAsync();
         var items=new List<ReviewItem>();
-        while(await reader.ReadAsync())
-            items.Add(new(reader.GetGuid(0),reader.GetInt64(1),reader.GetFieldValue<DateTimeOffset>(2),
+        // The aggregate still supplies the queue length on an empty or out-of-range page.
+        await reader.ReadAsync();
+        var total=reader.GetInt64(8);
+        do
+        {
+            if(!reader.IsDBNull(0)) items.Add(new(reader.GetGuid(0),reader.GetInt64(1),reader.GetFieldValue<DateTimeOffset>(2),
                 reader.GetString(3),reader.IsDBNull(4)?null:reader.GetString(4),
                 reader.IsDBNull(5)?null:reader.GetString(5),reader.IsDBNull(6)?null:reader.GetString(6),
                 reader.GetBoolean(7)));
+        } while(await reader.ReadAsync());
         if(ticket.HasValue && items.Count==0) throw UnknownResource();
-        return (permission,items);
+        return (permission,items,total);
     }
 
     internal async Task ProcessDelegatedFeedbackAsync(Guid member,long sessionVersion,Guid project,

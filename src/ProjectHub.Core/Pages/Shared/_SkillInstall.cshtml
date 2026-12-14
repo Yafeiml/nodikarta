@@ -1,0 +1,32 @@
+@model (ConnectorsModel Page, string Prefix)
+@{
+    var zip = Model.Page.SelfHostedSkillZipUrl;
+    var entry = Model.Page.SelfHostedSkillEntryUrl;
+    var prefix = Model.Prefix;
+    var downloadLabel = prefix.Length == 0 ? T("下载 Skill ZIP", "Download Skill ZIP") : T("下载 ZIP", "Download ZIP");
+}
+<section class="agent-setup">
+    <div>
+        <h3>@T("方式一 · 智能体自动安装（推荐）", "Option 1 · Install with an agent (recommended)")</h3>
+        <p><label for="@(prefix)skill-install">@T("从自托管地址安装 Skill", "Install the Skill from this host")</label></p>
+    </div>
+    <button type="button" class="primary" data-copy="#@(prefix)skill-install">@T("复制 Skill 指令", "Copy Skill prompt")</button>
+    <details class="config-preview">
+        <summary>@T("查看 Skill 安装指令", "Preview Skill installation prompt")</summary>
+        <textarea id="@(prefix)skill-install" readonly rows="4">@T($"请按当前客户端的方式，从自托管地址 {zip} 下载 nodicarta-skill.zip，或从 {entry} 为当前项目安装 Nodicarta Skill。保留 SKILL.md 和 references 目录，若已有同名技能请停止并保留原版，勿将 MCP 令牌写入技能文件。", $"Install the Nodicarta Skill for this project using this client's supported method. Download nodicarta-skill.zip from {zip} or start at {entry}. Keep SKILL.md and references together, stop if the skill already exists, and keep MCP tokens out of skill files.")</textarea>
+    </details>
+</section>
+<section class="skill-directory">
+    <h3>@T("方式二 · 手动下载或直读", "Option 2 · Download or read directly")</h3>
+    <div class="config-line">
+        <strong>@T("Skill 压缩包", "Skill archive")</strong>
+        <code id="@(prefix)skill-zip-url">@zip</code>
+        <button type="button" class="text-button" data-copy="#@(prefix)skill-zip-url">@T("复制地址", "Copy URL")</button>
+        <a class="secondary" href="@zip" download="nodicarta-skill.zip">@downloadLabel</a>
+    </div>
+    <div class="config-line">
+        <strong>@T("入口文件", "Entry file")</strong>
+        <code id="@(prefix)skill-directory-url">@entry</code>
+        <button type="button" class="text-button" data-copy="#@(prefix)skill-directory-url">@T("复制地址", "Copy URL")</button>
+    </div>
+</section>

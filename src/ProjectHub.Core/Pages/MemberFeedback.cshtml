@@ -23,6 +23,9 @@
     </header>
     @if(!Model.Detail)
     {
+        var pager=PagerView.Create(Model.Number,20,Model.TotalCount,
+            n=>Url.Page("/MemberFeedback",new {projectId=project,view,number=n})!,
+            T("反馈审核分页","Feedback review pages"));
         <nav class="tabs" aria-label="@ViewData["Title"]">
             <a asp-page="/MemberFeedback" asp-route-projectId="@project" aria-current="@(!Model.FollowUp?"page":null)">@T("待审核","Needs review")</a>
             <a asp-page="/MemberFeedback" asp-route-projectId="@project" asp-route-view="followup" aria-current="@(Model.FollowUp?"page":null)">@T("待回访","Follow-up due")</a>
@@ -34,24 +37,24 @@
             }
             else
             {
-                <div class="table-scroll"><table class="stack-on-mobile">
+                <div class="table-scroll" role="region" aria-label="@state" tabindex="0"><table class="member-feedback-table stack-on-mobile">
                     <thead><tr>
-                        <th>@T("用户反馈","Report")</th><th>@T("更新时间","Updated")</th><th>@T("操作","Action")</th>
+                        <th scope="col">@T("用户反馈","Report")</th><th scope="col">@T("更新时间","Updated")</th><th scope="col" class="actions">@T("操作","Action")</th>
                     </tr></thead>
                     <tbody>
-                    @foreach(var row in Model.Items.Take(20))
+                    @foreach(var row in Model.Items)
                     {
                         <tr>
                             <td data-label="@T("用户反馈","Report")"><span class="entity-name">@row.Summary</span><small>@AdminUi.Short(row.Id)</small></td>
                             <td data-label="@T("更新时间","Updated")"><partial name="_Time" model="row.UpdatedAt"/></td>
-                            <td data-label="@T("操作","Action")">
+                            <td class="actions" data-label="@T("操作","Action")">
                                 @if(row.OwnSubmission)
                                 {
                                     <span class="muted">@T("待他人审核","Another reviewer required")</span>
                                 }
                                 else
                                 {
-                                    <a asp-page="/MemberFeedback" asp-route-projectId="@project" asp-route-feedbackId="@row.Id" asp-route-view="@view" asp-route-number="@Model.Number">@(Model.FollowUp?T("查看答复","View reply"):T("审核答复","Review reply"))</a>
+                                    <a class="micro-button" asp-page="/MemberFeedback" asp-route-projectId="@project" asp-route-feedbackId="@row.Id" asp-route-view="@view" asp-route-number="@Model.Number">@(Model.FollowUp?T("查看答复","View reply"):T("审核答复","Review reply"))</a>
                                 }
                             </td>
                         </tr>
@@ -59,13 +62,7 @@
                     </tbody>
                 </table></div>
             }
-            @if(Model.Items.Count>20 || Model.Number>1)
-            {
-                <nav class="panel-foot">
-                    @if(Model.Number>1){<a asp-route-projectId="@project" asp-route-view="@view" asp-route-number="@(Model.Number-1)">@T("上一页","Previous")</a>}
-                    @if(Model.Items.Count>20){<a asp-route-projectId="@project" asp-route-view="@view" asp-route-number="@(Model.Number+1)">@T("下一页","Next")</a>}
-                </nav>
-            }
+            <partial name="_Pager" model="pager"/>
         </section>
     }
     else

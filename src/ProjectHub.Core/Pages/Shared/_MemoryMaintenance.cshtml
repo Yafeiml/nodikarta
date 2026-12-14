@@ -6,10 +6,11 @@
     var view = Model.Overview;
     var next = view.GetProperty("openNextCursor").GetString();
     var previous = view.GetProperty("openPreviousCursor").GetString();
-    string OpenPage(string? cursor) => AdminUi.With(Context.Request,"openAfter",cursor) + "#open-handoffs";
+    string CursorPage(string? cursor) => AdminUi.With(Context.Request, "openAfter", cursor, "openPage") + "#open-handoffs";
+    var openLabel = T("未结事项翻页", "Open handoff pages");
     var jobs = await Store.RecentReviewJobsAsync(owner, project);
     var total = view.GetProperty("issueCount").GetInt32();
-    var count = view.GetProperty("openCount").GetInt32();
+    var count = view.GetProperty("openCount").GetInt64();
     string Reason(string? reason) => reason switch {
         "duplicate" => T("内容相同，核对依据", "Matching entries · check evidence"),
         "scope_review" => T("同一范围有多条决定", "Multiple decisions in one scope"),
@@ -32,7 +33,7 @@
             <span>@T("语义检索","Semantic search") · @(Store.SemanticEnabled(project) ? T("已启用","On") : T("未启用","Off"))</span>
         </div>
     </div>
-    @if (count > 0 || Model.OpenAfter.HasValue) {
+    @if (count > 0 || Model.OpenAfter.HasValue || Model.OpenPage > 1) {
         <details id="open-handoffs" open class="panel-foot">
             <summary>@T("待办与待确认事项","Next steps and approvals") · @count</summary>
             @foreach (var entry in view.GetProperty("open").EnumerateArray()) {
@@ -47,14 +48,20 @@
             @if (view.GetProperty("open").GetArrayLength() == 0) {
                 <small>@T("此页已无未结事项。","There are no remaining open items on this page.")</small>
             }
-            @if (Model.OpenAfter.HasValue || next != null) {
-                <nav class="pager" aria-label="@T("未结事项翻页", "Open handoff pages")">
-                    @if (Model.OpenAfter.HasValue) {
-                        @if (previous != null) { <a href="@OpenPage(null)">@T("首页","First")</a> }
-                        <a rel="prev" href="@OpenPage(previous)">@T("上一页","Previous")</a>
-                    }
-                    @if (next != null) { <a rel="next" href="@OpenPage(next)">@T("下一页","Next")</a> }
+            @if (Model.OpenAfter.HasValue) {
+                <nav class="pager" aria-label="@openLabel">
+                    <div class="pager-controls">
+                        @if (previous != null) { <a class="pager-nav" data-pager-link href="@CursorPage(null)">@T("首页","First")</a> }
+                        <a class="pager-nav" data-pager-link rel="prev" href="@CursorPage(previous)">‹ @T("上一页","Previous")</a>
+                        @if (next != null) { <a class="pager-nav" data-pager-link rel="next" href="@CursorPage(next)">@T("下一页","Next") ›</a> }
+                    </div>
                 </nav>
+            } else {
+                var openPager = PagerView.Create(Model.OpenPage, CoreStore.OpenHandoffPageSize, count,
+                    n => Model.PageUrl(openPage: n), openLabel);
+                @* Let clients following rel=next enter the stable cursor sequence from the first page. *@
+                @if (Model.OpenPage == 1 && next != null) { <link rel="next" href="@CursorPage(next)"> }
+                <partial name="_Pager" model="openPager"/>
             }
         </details>
     }

@@ -1,7 +1,7 @@
-// node tests/core-upgrade-210.cjs <published 2.x or schema 14/15 preview DLL> <candidate Core DLL>
+// node tests/core-upgrade-210.cjs [published 2.x or 3.0.0 schema 14–17 DLL] <candidate Core DLL>
 // Both services run in sequence on the fixture's loopback port and disposable database.
 const assert = require('node:assert/strict');
-const {randomUUID} = require('node:crypto');
+const {randomBytes, randomUUID} = require('node:crypto');
 const {readFileSync} = require('node:fs');
 const {basename, resolve} = require('node:path');
 const runFixture = require('./core-activity.cjs');
@@ -14,6 +14,8 @@ function buildVersion(file) {
 }
 
 async function main() {
+    if (process.argv.length===3)
+        process.argv.splice(2,0,resolve(__dirname,'../artifacts/rotation-226/publish/ProjectHub.Core.dll'));
     assert.equal(process.argv.length, 4, 'Supply the old and current Core DLLs in that order.');
     // core-activity reserves the optional second argument for the older schema-10 migration.
     const candidate = resolve(process.argv.pop());
@@ -24,7 +26,7 @@ async function main() {
     assert.equal(buildVersion(candidate),current);
     await runFixture(async ({origin, admin, submitForm, data, restartBinary}) => {
         const original=data('SELECT max(version) FROM schema_version');
-        if (previous==='3.0.0') assert.ok(['14','15'].includes(original));
+        if (previous==='3.0.0') assert.ok(['14','15','16','17'].includes(original));
         else assert.equal(original, previous==='2.2.6'?'13':'12');
         const projectRequest = randomUUID();
         await submitForm('/projects', {name:'Catalog', requestId:projectRequest});
@@ -43,7 +45,7 @@ async function main() {
             assert.ok(token, 'Expected a one-time credential from the older release.');
             const id = data(`SELECT id FROM connectors WHERE request_id='${requestId}'`);
             assert.match(id, /^[a-f0-9-]{36}$/);
-            return {id, ...remote(origin, token)};
+            return {id, token, ...remote(origin, token)};
         }
         const writer = await issue('Editor', 'readWrite');
         const reader = await issue('Reader', 'readOnly');
@@ -85,28 +87,56 @@ async function main() {
             const bearer=(await response.text()).match(/id="connector-token"[^>]*value="(ncm_[A-F0-9]{64})"/)?.[1];
             assert.ok(bearer);
             const support=remote(origin,bearer);
-            const submit=summary=>support.tool('submit_feedback',{requestId:randomUUID(),summary});
+            // Schema 16 replaced new per-ticket receipts with a trusted channel identity.
+            const trusted=Number(original)>=16;
+            const desk=trusted ? remote(origin,bearer,{'X-Nodicarta-Customer':'ncu_'+randomBytes(32).toString('hex').toUpperCase()}) : support;
+            const submit=summary=>desk.tool('submit_feedback',{requestId:randomUUID(),summary});
             const {feedbackId,receiptSecret}=await submit('Cannot print.');
-            await submit('cannot  print');
-            const legacyDesk=remote(origin,bearer,{'X-Nodicarta-Receipt':receiptSecret});
-            const before=await support.tool('get_feedback_status',{feedbackId,receiptSecret});
-            priorFeedback={before,status:()=>legacyDesk.tool('get_feedback_status',{feedbackId}),
+            const second=await submit('cannot  print');
+            if (trusted) assert.equal(receiptSecret,undefined);
+            else assert.ok(receiptSecret);
+            const reporter=trusted ? desk : remote(origin,bearer,{'X-Nodicarta-Receipt':receiptSecret});
+            const before=await desk.tool('get_feedback_status',trusted ? {feedbackId} : {feedbackId,receiptSecret});
+            priorFeedback={before,status:()=>reporter.tool('get_feedback_status',{feedbackId}),
                 check:async()=>{
                     await support.tool('get_feedback_status',{feedbackId},/forbidden/);
-                    await legacyDesk.tool('list_my_feedback',{},/forbidden/);
-                    await legacyDesk.tool('submit_feedback',{requestId:randomUUID(),summary:'New ticket'},/forbidden/);
-                    const issued=await submit('Another print issue');
+                    if (trusted) {
+                        const mine=await reporter.tool('list_my_feedback',{});
+                        assert.deepEqual(mine.items.map(item=>item.feedbackId).sort(),[feedbackId,second.feedbackId].sort());
+                    } else {
+                        await reporter.tool('list_my_feedback',{},/forbidden/);
+                        await reporter.tool('submit_feedback',{requestId:randomUUID(),summary:'New ticket'},/forbidden/);
+                    }
+                    const issued=await support.tool('submit_feedback',{requestId:randomUUID(),summary:'Another print issue'});
                     assert.equal(issued.receiptSecret,undefined);
-                    await legacyDesk.tool('get_feedback_status',{feedbackId:issued.feedbackId},/not_found/);
+                    await reporter.tool('get_feedback_status',{feedbackId:issued.feedbackId},/not_found/);
                 }};
         }
         const legacy = data(['2.2.6','3.0.0'].includes(previous)
             ? 'SELECT c.id,c.project_id,k.request_id,c.access_mode,k.token_digest,k.revoked_at FROM connectors c JOIN connector_keys k ON k.id=c.key_id AND c.id=k.id WHERE NOT k.requires_project ORDER BY c.id'
             : 'SELECT id,project_id,request_id,access_mode,token_digest,revoked_at FROM connectors ORDER BY id');
-        console.log('PASS Core '+previous+' setup, grants, revocation, two revisions, original and receipt');
+        console.log('PASS Core '+previous+' schema '+original+' setup, grants, revocation, two revisions, original and receipt');
 
         await restartBinary(candidate);
-        assert.equal(data('SELECT max(version) FROM schema_version'), '16');
+        const release = await fetch(origin + '/launcher/release', {redirect:'error'});
+        assert.equal(release.status, 200);
+        const launcher = await release.json();
+        assert.equal(launcher.version, current);
+        assert.equal(launcher.fileName, `nodicarta-${current}.tgz`);
+        assert.equal(typeof launcher.available, 'boolean');
+        assert.equal(data('SELECT max(version) FROM schema_version'), '18');
+        assert.equal(data(`SELECT api_approval,publication_approval FROM projects WHERE id='${projectId}'`),'manual|manual');
+        const protectedCount=data('SELECT count(*) FROM connector_keys WHERE protected_token IS NOT NULL');
+        const copy=await post('CopySecret', {keyId:writer.id});
+        if (original==='17') {
+            assert.equal(protectedCount,'3'); // Writer, reader and support remain active.
+            assert.equal(copy.status,200);
+            assert.ok((await copy.json()).token===writer.token,'Protected token changed during upgrade');
+        } else {
+            assert.equal(protectedCount,'0');
+            assert.equal(copy.status,409);
+        }
+        assert.equal((await post('CopySecret', {keyId:revoked.id})).status,404);
         if (priorFeedback) {
             assert.deepEqual(await priorFeedback.status(),priorFeedback.before);
             const grouped=await writer.tool('list_feedback_groups',{});
@@ -114,7 +144,7 @@ async function main() {
             assert.equal(data("SELECT e.audience FROM team_effective_projects e JOIN team_members m ON m.id=e.member_id WHERE m.username='Carry'"),'published');
             assert.equal(data('SELECT count(*) FROM access_groups'),'0');
             await priorFeedback.check();
-            console.log('PASS previous team grants, existing support receipt and grouping of earlier feedback');
+            console.log('PASS previous team grants, existing ticket access and grouping of earlier feedback');
         }
         assert.ok(data(`SELECT c.id,c.project_id,k.request_id,c.access_mode,k.token_digest,k.revoked_at
             FROM connectors c JOIN connector_keys k ON k.id=c.key_id AND c.id=k.id

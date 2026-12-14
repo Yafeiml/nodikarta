@@ -20,13 +20,13 @@ That is right where the real pain begins:
 
 - Newly deployed agents on other hosts don't have the source code and start knowing **nothing** about your project;
 - You get stuck acting as a **human router**, copying background notes, product facts, images, and approved design files back and forth across machines;
-- Worst of all, **every time development moves forward, the agents on every other device instantly fall behind**—engineering updates a rule or ships a change, while your promotion agent on another host is still pitching old behavior and your support agent is still giving users last week's answer, forcing you to make the rounds and re-align every machine by hand.
+- Worst of all, **every time development moves forward, the agents on every other device instantly fall behind**—engineering updates a rule or ships a change, while your promotion agent on another host is still pitching old behavior and your public bot is still giving users last week's answer, forcing you to make the rounds and re-align every machine by hand.
 
 **Nodicarta was built to end that cycle: it gives your project an always-on, living shared memory that grows alongside your work—so agents across different machines stay in sync around the same project, without trapping you in the middle.**
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/design/workflow/workflow-en-dark.svg">
-  <img src="docs/design/workflow/workflow-en-light.svg" width="100%" alt="Nodicarta core mechanism diagram: shared project memory connecting Dev, Testing, Promo & Ops, and Support agents">
+  <img src="docs/design/workflow/workflow-en-light.svg" width="100%" alt="Nodicarta core mechanism diagram: shared project memory connecting Dev, Testing, Promo & Ops, and public Q&A agents">
 </picture>
 
 ---
@@ -43,21 +43,21 @@ Running development, promotion, support, and testing across multiple hosts aroun
 - **Cross-machine work depends on images and approved originals, not just text**<br>
   Promotion agents need current brand marks, posters and product visuals. Operations teams need approved guides and reference files. Plain-text memory leaves files behind, and cannot tell the difference between "a file sitting in a folder" and "the exact version approved for this release." Nodicarta binds decisions, supporting evidence, and versioned originals together, so an authorized host without source code can trace why a file was chosen and download the exact original it needs.
 
-- **Give each agent the access its role requires**<br>
-  An editor can update one product and check internal decisions in another. Give support a separate key to search approved answers and send feedback. Internal notes, original files and the API catalog stay with the team.
+- **Set access for each agent on each project**<br>
+  An editor can update one product and check internal decisions in another. Give a public bot a separate key to search approved answers. You can also let it submit redacted feedback. Internal notes, original files and the API catalog stay with the team.
 
 ---
 
 ## How It Feels in Practice
 
 - **Each team can check what changed**<br>
-  When you approve artwork on your workstation, save the decision and pin the exact file version. A teammate on another machine can check the reason and use the approved original. For customers, review a separate answer under **Publications**. Revising the underlying decision hides the old answer until a replacement is approved.
+  When you approve artwork on your workstation, save the decision and pin the exact file version. A teammate on another machine can check the reason and use the approved original. After saving a user-facing rule, an agent with **Internal · Edit** access proposes a separate, redacted draft. Review it against the source in **Public content**. Public bots can find the answer only after approval. Revising or superseding the decision hides the old answer automatically.
 
 - **Shut down, travel, or switch machines without breaking stride**<br>
-  Power off your main workstation for the night while support and promotion keep running against the same project memory on an always-on host. On the road, start a new chat with an authorized assistant and ask what remains open. It can look up the latest decisions, past trade-offs and pending approvals.
+  Power off your main workstation for the night while agents on an always-on host use approved public text for promotion and Q&A. On the road, start a new chat with an authorized assistant and ask what remains open. It can look up the latest decisions, past trade-offs and pending approvals.
 
 - **Carry customer feedback back to development**<br>
-  Several people ask why an export button is missing. Support submits reports with personal details removed. The developer checks the grouped reports, reproduces the issue and proposes a reply. The owner or a designated reviewer approves the wording. Your team then contacts the customer through the original channel.
+  Several people ask why an export button is missing. An agent with permission to submit feedback removes personal details and sends the reports. The developer checks the grouped reports, reproduces the issue and proposes a reply. The owner or a designated reviewer approves the wording. Your team then contacts the customer through the original channel.
 
 ---
 
@@ -75,34 +75,36 @@ Every few months, the sharpest model and the best client tool change again. When
 Static handoff notes go stale the moment circumstances shift. Because Nodicarta preserves not only *what* was decided but *what evidence and constraints* drove that choice, an agent or collaborator joining six months or two years later can reason through situations nobody anticipated at the time—seeing which boundaries still hold, which assumptions have changed, and which open questions still call for your judgment.
 
 ### 4. Start solo across your own machines; grow naturally into shared team memory
-Invite a colleague to the projects they work on, individually or through a group. They can open the project brief, follow a decision back to its evidence and check the latest approved API definition before making their first change.
+Invite a colleague to the projects they work on, individually or through a group. They can open the project brief, follow a decision back to its evidence and check the live version in **API catalog**. After verifying an HTTP API change, an agent with **Internal · Edit** access extracts the contract locally and submits a draft. The owner checks the deployed version before marking the API live.
 
 ---
 
 ## Getting Started
 
-Nodicarta Core 3.0.0 keeps decisions, evidence and shared originals on an always-on host. Each agent gets its own project permission and can use project knowledge without a source checkout.
+Nodicarta Core 3.0.3 keeps decisions, evidence and shared originals on an always-on host. Each agent gets its own project permission and can use project knowledge without a source checkout.
 
 Upgrading an existing Core? [Back up and upgrade](deploy/public/README.md#backup-upgrade-and-restore) first. Review customer-facing keys, which retain their existing internal permissions.
 
 **1. Install Core and its database.** On a Linux x86-64 machine with Docker Engine, the Docker Compose plugin and curl installed, run this command. It starts Core and PostgreSQL, generates the database credentials and connects Core to its database.
 
 ```sh
-(installer=$(mktemp) && trap 'rm -f "$installer"' EXIT && curl -fsSL https://raw.githubusercontent.com/Yafeiml/nodikarta/v3.0.0/deploy/public/install.sh -o "$installer" && sh "$installer")
+(installer=$(mktemp) && trap 'rm -f "$installer"' EXIT && curl -fsSL https://raw.githubusercontent.com/Yafeiml/nodikarta/v3.0.3/deploy/public/install.sh -o "$installer" && sh "$installer")
 ```
 
 **2. Open your Core web page.** When installation finishes, the terminal prints the web address and a one-time setup code. Open that address, enter the code and create your administrator account. Sign in and choose **Projects → Create project**.
 
-**3. Give each agent access.** In **Connectors → Add connector**, select one or more projects. Choose **Internal · Edit**, **Internal · Read**, **Published only** or **Support + feedback** for each. Core shows the key once. Save it in the client’s private settings before closing the dialog. Use **Manage access** to change grants. Everyone with the key can use all its grants. Give public bots their own key limited to published material or support.
+**3. Give each agent access.** In **Connectors → New key**, select one or more projects. Choose **Public · Read**, **Internal · Read** or **Internal · Edit** for each. Only **Public · Read** offers the **Allow feedback** checkbox. Checking it changes the displayed access to **Public · Feedback**.
 
-**Working with a team?** Invite people in **Team** and assign project access directly or by group. See [team access, publications, customer feedback and the API catalog](docs/operations/WORKSPACE_3.md).
+Core shows the key once. Save it in the client’s private settings before closing the dialog. Use **Manage access** to change grants. Everyone with the key can use all its grants. Give public bots a separate key with public access only to the projects they need.
+
+**Working with a team?** Invite people in **Team** and assign project access directly or by group. See [team access, Public content, customer feedback and the API catalog](docs/operations/WORKSPACE_3.md).
 
 **Hosted agents such as Octop.** [Connect directly over remote MCP](docs/operations/CORE_REMOTE_MCP.md#connect-two-agents). Use the Streamable HTTP URL and authorization header. Keep the key out of chat. For multiple projects, call `list_projects` and pass the chosen `projectId` to each project tool. You can add the optional [Nodicarta Skill](skills/nodicarta/SKILL.md) from the [GitHub directory](https://github.com/Yafeiml/nodikarta/tree/main/skills/nodicarta) or download the ZIP under **Connectors → Official Skill**.
 
 **Several project folders on one computer.** With Node.js 22 or later, install the [lightweight launcher](launcher/README.md) in PowerShell 7 or a Unix shell. Run this command to install or update the launcher and its managed Skill.
 
 ```sh
-npm install -g --ignore-scripts --allow-remote=root https://github.com/Yafeiml/nodikarta/releases/download/v3.0.0/nodicarta-3.0.0.tgz && nodicarta setup
+npm install -g --ignore-scripts --allow-remote=root https://github.com/Yafeiml/nodikarta/releases/download/v3.0.3/nodicarta-3.0.3.tgz && nodicarta setup
 ```
 
 Add the printed `nodicarta mcp` stdio configuration to your client once. Run the following command from any folder.
@@ -113,7 +115,7 @@ ndct
 
 Use ↑ and ↓ or enter a number, then press Enter. Choose **1** to add your Core URL and API key. The key stays hidden. Public servers require HTTPS. For [HTTP on a trusted LAN](launcher/README.md#self-hosted-addresses), confirm the plaintext warning first. With a key saved, choose **2** to bind the current folder or enter another path and pick a project. Each folder gets its own credential. Choose **3** to verify access and **0** to exit. Reconnect MCP after a binding change.
 
-Make a decision with an internal editor. In a new chat with an internal reader, ask what changed and why. Check the saved revision under **Project → Memory checks**.
+Record a decision with an agent that has **Internal · Edit** access. In a new chat with an agent that has **Internal · Read** access, ask what changed and why. Check the saved revision under **Project → Memory checks**.
 
 - [Core deployment guide, external PostgreSQL and backups](deploy/public/README.md)
 - [MCP setup and common questions](docs/operations/CORE_REMOTE_MCP.md) · [Launcher commands](launcher/README.md) · [Core source](src/ProjectHub.Core/)
