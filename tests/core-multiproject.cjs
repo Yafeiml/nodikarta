@@ -20,7 +20,7 @@ let phase='setup';
 
 async function run({origin,admin,submitForm,data}) {
     assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
-    assert.equal(data('SELECT max(version) FROM schema_version'),'18');
+    assert.equal(data('SELECT max(version) FROM schema_version'),'19');
     async function project(name) {
         const requestId=randomUUID();
         await submitForm('/projects',{name,requestId});

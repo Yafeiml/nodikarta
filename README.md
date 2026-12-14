@@ -81,14 +81,14 @@ Invite a colleague to the projects they work on, individually or through a group
 
 ## Getting Started
 
-Nodicarta Core 3.0.4 keeps decisions, evidence and shared originals on an always-on host. Each agent gets its own project permission and can use project knowledge without a source checkout.
+Nodicarta Core 3.0.5 keeps decisions, evidence and shared originals on an always-on host. Each agent gets its own project permission and can use project knowledge without a source checkout.
 
 Upgrading an existing Core? [Back up and upgrade](deploy/public/README.md#backup-upgrade-and-restore) first. Review customer-facing keys, which retain their existing internal permissions.
 
 **1. Install Core and its database.** On a Linux x86-64 machine with Docker Engine, the Docker Compose plugin and curl installed, run this command. It starts Core and PostgreSQL, generates the database credentials and connects Core to its database.
 
 ```sh
-(installer=$(mktemp) && trap 'rm -f "$installer"' EXIT && curl -fsSL https://raw.githubusercontent.com/Yafeiml/nodikarta/v3.0.4/deploy/public/install.sh -o "$installer" && sh "$installer")
+(installer=$(mktemp) && trap 'rm -f "$installer"' EXIT && curl -fsSL https://raw.githubusercontent.com/Yafeiml/nodikarta/v3.0.5/deploy/public/install.sh -o "$installer" && sh "$installer")
 ```
 
 **2. Open your Core web page.** When installation finishes, the terminal prints the web address and a one-time setup code. Open that address, enter the code and create your administrator account. Sign in and choose **Projects → Create project**.
@@ -104,7 +104,7 @@ Core shows the key once. Save it in the client’s private settings before closi
 **Several project folders on one computer.** With Node.js 22 or later, install the [lightweight launcher](launcher/README.md) in PowerShell 7 or a Unix shell. Run this command to install or update the launcher and its managed Skill.
 
 ```sh
-npm install -g --ignore-scripts --allow-remote=root https://github.com/Yafeiml/nodikarta/releases/download/v3.0.4/nodicarta-3.0.4.tgz && nodicarta setup
+npm install -g --ignore-scripts --allow-remote=root https://github.com/Yafeiml/nodikarta/releases/download/v3.0.5/nodicarta-3.0.5.tgz && nodicarta setup
 ```
 
 Add the printed `nodicarta mcp` stdio configuration to your client once. Run the following command from any folder.

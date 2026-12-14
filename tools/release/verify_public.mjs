@@ -1,4 +1,4 @@
-// Run against the current public stable release: node tools/release/verify_public.mjs 3.0.4 [sha256:IMAGE_CONFIG_HASH]
+// Run against the current public stable release: node tools/release/verify_public.mjs 3.0.5 [sha256:IMAGE_CONFIG_HASH]
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 

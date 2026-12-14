@@ -1,4 +1,4 @@
-// node tests/core-upgrade-210.cjs [published 2.x or 3.0.0 schema 14–17 DLL] <candidate Core DLL>
+// node tests/core-upgrade-210.cjs [published 2.x or 3.0.x schema 14–18 DLL] <candidate Core DLL>
 // Both services run in sequence on the fixture's loopback port and disposable database.
 const assert = require('node:assert/strict');
 const {randomBytes, randomUUID} = require('node:crypto');
@@ -20,13 +20,14 @@ async function main() {
     // core-activity reserves the optional second argument for the older schema-10 migration.
     const candidate = resolve(process.argv.pop());
     const previous = buildVersion(process.argv[2]);
-    assert.ok(['2.0.0','2.1.2','2.2.6','3.0.0'].includes(previous));
+    assert.ok(['2.0.0','2.1.2','2.2.6','3.0.0','3.0.4'].includes(previous));
     const current = readFileSync(resolve(__dirname,'../src/ProjectHub.Core/ProjectHub.Core.csproj'),'utf8')
         .match(/<Version>([^<]+)<\/Version>/)[1];
     assert.equal(buildVersion(candidate),current);
     await runFixture(async ({origin, admin, submitForm, data, restartBinary}) => {
         const original=data('SELECT max(version) FROM schema_version');
-        if (previous==='3.0.0') assert.ok(['14','15','16','17'].includes(original));
+        if (previous==='3.0.4') assert.equal(original,'18');
+        else if (previous==='3.0.0') assert.ok(['14','15','16','17'].includes(original));
         else assert.equal(original, previous==='2.2.6'?'13':'12');
         const projectRequest = randomUUID();
         await submitForm('/projects', {name:'Catalog', requestId:projectRequest});
@@ -76,8 +77,17 @@ async function main() {
         const ledger = () => data(`SELECT count(*) FROM audit_log WHERE connector_id='${writer.id}'
             AND request_id='${change.requestId}' AND action='knowledge.commit' AND result='success'`);
         assert.equal(ledger(), '1');
-        let priorFeedback;
-        if (previous==='3.0.0') {
+        const publicRows=()=>data(`SELECT * FROM publication_drafts WHERE project_id='${projectId}' ORDER BY id`);
+        let priorFeedback, priorPublication;
+        if (Number(original)>=14) {
+            const draft=await writer.tool('propose_publication',{requestId:randomUUID(),commitId:saved.commitId,
+                title:'Printing',body:'Green ink is available.'});
+            const approval=await admin('/publications?handler=Review',{method:'POST',body:new URLSearchParams({
+                __RequestVerificationToken:csrf,projectId,id:draft.id,decision:'publish'
+            })});
+            assert.equal(approval.status,302);
+            assert.equal(data(`SELECT state FROM publication_drafts WHERE id='${draft.id}'`),'live');
+            priorPublication=publicRows();
             const invite=await admin('/team?handler=Save',{method:'POST',body:new URLSearchParams({
                 __RequestVerificationToken:csrf,username:'Carry', ['access_'+projectId]:'published'
             })});
@@ -112,7 +122,7 @@ async function main() {
                     await reporter.tool('get_feedback_status',{feedbackId:issued.feedbackId},/not_found/);
                 }};
         }
-        const legacy = data(['2.2.6','3.0.0'].includes(previous)
+        const legacy = data(Number(original)>=13
             ? 'SELECT c.id,c.project_id,k.request_id,c.access_mode,k.token_digest,k.revoked_at FROM connectors c JOIN connector_keys k ON k.id=c.key_id AND c.id=k.id WHERE NOT k.requires_project ORDER BY c.id'
             : 'SELECT id,project_id,request_id,access_mode,token_digest,revoked_at FROM connectors ORDER BY id');
         console.log('PASS Core '+previous+' schema '+original+' setup, grants, revocation, two revisions, original and receipt');
@@ -124,11 +134,21 @@ async function main() {
         assert.equal(launcher.version, current);
         assert.equal(launcher.fileName, `nodicarta-${current}.tgz`);
         assert.equal(typeof launcher.available, 'boolean');
-        assert.equal(data('SELECT max(version) FROM schema_version'), '18');
+        assert.equal(data('SELECT max(version) FROM schema_version'), '19');
+        if (priorPublication!==undefined) assert.equal(publicRows(),priorPublication,'Published row changed during migration');
+        // The live index must allow sibling titles but reject normalized duplicates.
+        assert.equal(data(`WITH inserted AS (INSERT INTO publication_drafts
+            (id,project_id,item_id,source_version,title,body,author_id,request_id,state,published_at)
+            SELECT gen_random_uuid(),'${projectId}','${first.itemId}',${saved.version},title,'Ready in two days.',
+                '${writer.id}',gen_random_uuid(),'live',now() FROM (VALUES ('Pickup'),(' PICKUP '),('Delivery')) t(title)
+            ON CONFLICT (project_id,item_id,lower(btrim(title))) WHERE state='live' DO NOTHING RETURNING 1)
+            SELECT count(*) FROM inserted`),'2');
+        console.log('PASS schema '+original+' to 19, live title uniqueness'+
+            (priorPublication===undefined?'':', existing publication preserved'));
         assert.equal(data(`SELECT api_approval,publication_approval FROM projects WHERE id='${projectId}'`),'manual|manual');
         const protectedCount=data('SELECT count(*) FROM connector_keys WHERE protected_token IS NOT NULL');
         const copy=await post('CopySecret', {keyId:writer.id});
-        if (original==='17') {
+        if (Number(original)>=17) {
             assert.equal(protectedCount,'3'); // Writer, reader and support remain active.
             assert.equal(copy.status,200);
             assert.ok((await copy.json()).token===writer.token,'Protected token changed during upgrade');

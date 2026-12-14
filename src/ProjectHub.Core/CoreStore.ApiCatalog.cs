@@ -150,10 +150,9 @@ public sealed partial class CoreStore
                 """,id,project);
             await retire.ExecuteNonQueryAsync();
         }
-        await using var update=Query(conn,tx,"""
+        await using var update=Query(conn,tx,$"""
             UPDATE projecthub.api_revisions a SET state=$3 WHERE a.id=$1 AND a.project_id=$2 AND a.state=$4
-             AND ($3!='live' OR NOT EXISTS(SELECT 1 FROM projecthub.api_revisions b
-               WHERE b.project_id=a.project_id AND b.method=a.method AND b.route=a.route AND b.version>a.version))
+             AND ($3!='live' OR ({ApprovableApi}))
             """,id,project,decision=="release"?"live":"retired",decision=="retire"?"live":"draft");
         if(await update.ExecuteNonQueryAsync()!=1) return false;
         await AuditAsync(conn,tx,owner,decision=="release"?"api.release":"api.retire",project,id);

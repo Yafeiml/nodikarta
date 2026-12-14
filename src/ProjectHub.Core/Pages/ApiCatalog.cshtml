@@ -135,7 +135,7 @@
                         <input type="hidden" name="projectId" value="@row.ProjectId">
                         <input type="hidden" name="id" value="@row.Id">
                         @if(row.State=="draft"){
-                            <button type="submit" name="decision" value="release">@T("确认上线","Mark released")</button>
+                            @if(row.Approvable){<button type="submit" name="decision" value="release">@T("确认上线","Mark released")</button>}
                             <button type="submit" name="decision" value="discard">@T("弃用草稿","Discard")</button>
                         } else {
                             <button type="submit" name="decision" value="retire">@T("停用","Retire")</button>

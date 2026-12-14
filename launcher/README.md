@@ -11,12 +11,12 @@ Use Node.js 22+ and npm. Windows also needs PowerShell 7 (`pwsh.exe`) for Window
 Download the launcher under **Connectors → Workspace binding** in Core. From the download folder, run the following command.
 
 ```sh
-npm install -g --ignore-scripts ./nodicarta-3.0.4.tgz && nodicarta setup
+npm install -g --ignore-scripts ./nodicarta-3.0.5.tgz && nodicarta setup
 ```
 
 Upgrading from 2.x? Install the matching package after upgrading Core. Check `ndct v`, `ndct k s` and `ndct p`. In each bound folder, run `ndct s` and reconnect MCP. Existing bindings keep their scope unless a project grant has changed. See [legacy keys](#upgrade-an-existing-login) before adding projects to a 2.1.2 key.
 
-Launcher 3.0.4 uses the system display language for help, prompts and errors. Chinese locales use Simplified Chinese. All other locales use English. On Linux the lookup order is `LC_ALL`, `LC_MESSAGES`, then `LANG`. Command names, project names and MCP data stay unchanged.
+Launcher 3.0.5 uses the system display language for help, prompts and errors. Chinese locales use Simplified Chinese. All other locales use English. On Linux the lookup order is `LC_ALL`, `LC_MESSAGES`, then `LANG`. Command names, project names and MCP data stay unchanged.
 
 Run `ndct up --check` to see the available version. To install it, run `ndct up`, review the source and version, and confirm. Use `ndct up https://core.example.org` to specify a trusted self-hosted or cloud Core. Without a URL, the launcher uses `NODICARTA_UPDATE_URL` first, then your saved Core addresses. If Core lacks the automatic update endpoint, download the package manually from **Connectors**.
 

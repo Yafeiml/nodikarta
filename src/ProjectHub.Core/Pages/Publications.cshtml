@@ -123,7 +123,11 @@
                 <td data-label="@T("公开内容预览","Public preview")"><strong>@row.Title</strong><p class="prose">@row.Body</p>
                     <small>@T("内部来源","Internal source") · <a asp-page="/Project" asp-route-id="@row.ProjectId" asp-route-objectId="@row.ItemId" asp-route-version="@row.SourceVersion">@row.SourceTitle · v@(row.SourceVersion)</a></small></td>
                 <td data-label="@T("状态","State")">
-                    <span class="status @(row.State=="live" && row.Current?"good":row.State=="draft"?"bad":"quiet")">@(!row.Current && row.State is "live" or "draft"?T("来源已变化 · 不可见","Source changed · Hidden"):states[row.State])</span>
+                    @if(row.State=="draft" && row.Current && !row.Approvable){
+                        <span class="status quiet">@T("已有更新稿","Superseded draft")</span>
+                    } else {
+                        <span class="status @(row.State=="live" && row.Current?"good":row.State=="draft"?"bad":"quiet")">@(!row.Current && row.State is "live" or "draft"?T("来源已变化 · 不可见","Source changed · Hidden"):states[row.State])</span>
+                    }
                     @if (Model.ProjectId.HasValue) { <small><partial name="_Time" model="row.Created"/></small> }
                 </td>
                 <td class="actions" data-label="@T("操作","Action")">
@@ -132,7 +136,7 @@
                         <input type="hidden" name="projectId" value="@row.ProjectId">
                         <input type="hidden" name="id" value="@row.Id">
                         @if(row.State=="draft"){
-                            @if(row.Current){<button type="submit" name="decision" value="publish">@T("批准公开","Approve")</button>}
+                            @if(row.Approvable){<button type="submit" name="decision" value="publish">@T("批准公开","Approve")</button>}
                             <button type="submit" name="decision" value="reject">@T("退回","Reject")</button>
                         } else {
                             <button type="submit" name="decision" value="withdraw">@T("撤回","Withdraw")</button>

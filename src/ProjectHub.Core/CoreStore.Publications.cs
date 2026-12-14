@@ -31,13 +31,19 @@ public sealed partial class CoreStore
         {CurrentSource} AND NOT EXISTS (
             SELECT 1 FROM projecthub.publication_drafts newer
             WHERE newer.project_id=d.project_id AND newer.item_id=d.item_id AND newer.published_at IS NOT NULL
+              AND lower(btrim(newer.title))=lower(btrim(d.title))
               AND (newer.created_at,newer.id)>(d.created_at,d.id))
         """;
     private const string ApprovablePublication = $"""
         d.state='draft' AND {PublishableSource} AND NOT EXISTS (
             SELECT 1 FROM projecthub.publication_drafts newer
             WHERE newer.project_id=d.project_id AND newer.item_id=d.item_id AND newer.state='draft'
+              AND lower(btrim(newer.title))=lower(btrim(d.title))
               AND newer.source_version=d.source_version AND (newer.created_at,newer.id)>(d.created_at,d.id))
+        """;
+    private const string WithdrawSameTitle = """
+        UPDATE projecthub.publication_drafts SET state='withdrawn'
+        WHERE project_id=$1 AND item_id=$2 AND state='live' AND lower(btrim(title))=lower(btrim($3))
         """;
     private const string PublishedForProject = $"""
         FROM projecthub.publication_drafts d
@@ -53,6 +59,7 @@ public sealed partial class CoreStore
     {
         if (requestId==Guid.Empty || commitId==Guid.Empty || !IsValidName(title,160) || !ValidText(body,4000) ||
             UnsafeSharedText(title+" "+body)) throw InvalidInput();
+        title=title.Trim();
         await using var conn=await db.OpenConnectionAsync();
         await using var tx=await conn.BeginTransactionAsync();
         var grant=await RequireConnectorAsync(conn,tx,scope,true);
@@ -67,7 +74,7 @@ public sealed partial class CoreStore
         await using (var r=await check.ExecuteReaderAsync())
             if(await r.ReadAsync())
             {
-                if(r.GetString(2)!=title.Trim() || r.GetString(3)!=body.Trim() || r.GetGuid(4)!=commitId) throw VersionConflict();
+                if(r.GetString(2)!=title || r.GetString(3)!=body.Trim() || r.GetGuid(4)!=commitId) throw VersionConflict();
                 return new {id=r.GetGuid(0),state=r.GetString(1),requestId};
             }
 
@@ -77,10 +84,10 @@ public sealed partial class CoreStore
         // now() is the same transaction timestamp used by the created_at default.
         await using (var source=Query(conn,tx,$"""
             SELECT d.item_id,d.source_version,({PublishableSource}) FROM (
-                SELECT project_id,item_id,version AS source_version,now() AS created_at,$3::uuid AS id
+                SELECT project_id,item_id,version AS source_version,now() AS created_at,$3::uuid AS id,$4::text AS title
                 FROM projecthub.knowledge_versions WHERE project_id=$1 AND commit_id=$2
             ) d
-            """,scope.ProjectId,commitId,id))
+            """,scope.ProjectId,commitId,id,title))
         await using (var r=await source.ExecuteReaderAsync())
         {
             if(!await r.ReadAsync()) throw UnknownResource();
@@ -90,17 +97,14 @@ public sealed partial class CoreStore
         }
         if(automatic)
         {
-            await using var withdraw=Query(conn,tx,"""
-                UPDATE projecthub.publication_drafts SET state='withdrawn'
-                WHERE project_id=$1 AND item_id=$2 AND state='live'
-                """,scope.ProjectId,item);
+            await using var withdraw=Query(conn,tx,WithdrawSameTitle,scope.ProjectId,item,title);
             await withdraw.ExecuteNonQueryAsync();
         }
         var state=automatic?"live":"draft";
         await using var cmd=Query(conn,tx,"""
             INSERT INTO projecthub.publication_drafts(id,project_id,item_id,source_version,title,body,author_id,request_id,state,published_at)
             VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,CASE WHEN $9='live' THEN clock_timestamp() END)
-            """,id,scope.ProjectId,item,version,title.Trim(),body.Trim(),grant.ConnectorId,requestId,state);
+            """,id,scope.ProjectId,item,version,title,body.Trim(),grant.ConnectorId,requestId,state);
         await cmd.ExecuteNonQueryAsync();
         await AuditAsync(conn,tx,grant.ConnectorId,"publication.propose",scope.ProjectId,id,requestId:requestId,
             detail:automatic?"auto":null,connectorId:grant.ConnectorId);
@@ -123,16 +127,33 @@ public sealed partial class CoreStore
     private static async Task<List<PublishedText>> PublishedTextAsync(NpgsqlConnection conn,NpgsqlTransaction tx,
         Guid project,string query,bool snapshot)
     {
-        await using var cmd=Query(conn,tx,$"""
+        // Snapshots keep non-matches, and an empty preview shows the latest entries.
+        await using var cmd=snapshot || query.Length==0 ? Query(conn,tx,$"""
             SELECT d.title,d.body,d.published_at {PublishedForProject}
-              AND ($3 OR strpos(lower(d.title || ' ' || d.body),lower($2))>0)
             ORDER BY (strpos(lower(d.title || ' ' || d.body),lower($2))>0) DESC,d.published_at DESC,d.id LIMIT 20
-            """,project,query,snapshot);
+            """,project,query) : Query(conn,tx,$"""
+            WITH published AS (
+                SELECT d.id,d.title,d.body,d.published_at,lower(d.title || ' ' || d.body) AS content
+                {PublishedForProject}
+            )
+            SELECT p.title,p.body,p.published_at FROM published p
+            CROSS JOIN LATERAL (
+                SELECT count(*) AS hits,bool_or(strpos(lower(p.title),term)>0) AS title_hit
+                FROM unnest($3::text[]) AS terms(term) WHERE strpos(p.content,term)>0
+            ) score
+            WHERE strpos(p.content,lower($2))>0 OR score.hits>0
+            ORDER BY (strpos(p.content,lower($2))>0) DESC,score.hits DESC,score.title_hit DESC NULLS LAST,
+                p.published_at DESC,p.id LIMIT 20
+            """,project,query,PublicationTerms(query));
         var items=new List<PublishedText>();
         await using var r=await cmd.ExecuteReaderAsync();
         while(await r.ReadAsync()) items.Add(new(r.GetString(0),r.GetString(1),r.GetDateTime(2)));
         return items;
     }
+
+    private static string[] PublicationTerms(string query) =>
+        Regex.Split(query.ToLowerInvariant(),@"[\s/／,，、;；?？!！:：。|]+")
+            .Where(term=>term.Length>0).Distinct(StringComparer.Ordinal).Take(8).ToArray();
 
     internal async Task<(List<PublicationRow> Rows,long TotalCount,long ApprovableDraftCount)> PublicationsAsync(Guid owner,Guid? project,string filter,int offset)
     {
@@ -168,6 +189,7 @@ public sealed partial class CoreStore
             """
             UPDATE projecthub.publication_drafts old SET state='withdrawn' FROM projecthub.publication_drafts next
             WHERE next.id=ANY($1) AND old.project_id=next.project_id AND old.item_id=next.item_id AND old.state='live'
+              AND lower(btrim(old.title))=lower(btrim(next.title))
             """,
             "UPDATE projecthub.publication_drafts SET state='live',published_at=clock_timestamp() WHERE id=ANY($1) AND state='draft'");
 
@@ -180,14 +202,21 @@ public sealed partial class CoreStore
         await using var gate=Query(conn,tx,"SELECT id FROM projecthub.projects WHERE id=$1 AND owner_id=$2 FOR UPDATE",project,owner);
         if(await gate.ExecuteScalarAsync()==null) return false;
         await using var find=Query(conn,tx,$"""
-            SELECT d.item_id FROM projecthub.publication_drafts d WHERE d.id=$1 AND d.project_id=$2
-            AND d.state=$3 AND (NOT $4 OR ({PublishableSource}))
+            SELECT d.item_id,d.title FROM projecthub.publication_drafts d WHERE d.id=$1 AND d.project_id=$2
+            AND d.state=$3 AND (NOT $4 OR ({ApprovablePublication}))
             FOR UPDATE
             """,id,project,decision=="withdraw"?"live":"draft",decision=="publish");
-        if (await find.ExecuteScalarAsync() is not Guid item) return false;
+        Guid item;
+        string title;
+        await using (var r=await find.ExecuteReaderAsync())
+        {
+            if(!await r.ReadAsync()) return false;
+            item=r.GetGuid(0);
+            title=r.GetString(1);
+        }
         if (decision=="publish")
         {
-            await using var retire=Query(conn,tx,"UPDATE projecthub.publication_drafts SET state='withdrawn' WHERE project_id=$1 AND item_id=$2 AND state='live'",project,item);
+            await using var retire=Query(conn,tx,WithdrawSameTitle,project,item,title);
             await retire.ExecuteNonQueryAsync();
         }
         await using var change=Query(conn,tx,"""

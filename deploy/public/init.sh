@@ -17,7 +17,7 @@ if [ -d data ] && [ -n "$(find data -mindepth 1 ! -type d -print -quit)" ]; then
     echo 'Existing data found. Restore its matching .env before starting Core.' >&2
     exit 1
 fi
-image=${1:-${NODICARTA_CORE_IMAGE:-ghcr.io/yafeiml/nodikarta-core:3.0.4}}
+image=${1:-${NODICARTA_CORE_IMAGE:-ghcr.io/yafeiml/nodikarta-core:3.0.5}}
 # A tagless image silently means latest. Accept explicit release tags or SHA-256 digests.
 case "$image" in
     *[!a-zA-Z0-9._/@:-]*|'') echo 'Supply a versioned Core image from the release or your registry mirror.' >&2; exit 2 ;;

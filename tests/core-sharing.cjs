@@ -194,16 +194,33 @@ async function run({origin,admin,submitForm,data}){
     const foreignText=await publish(await newRecord(other),'North region only.',other);
     const oldText=await publish(current,'Earlier proposal.'),newestText=await publish(current,'Latest proposal.');
     const remainingText=await publish(await newRecord(writer),'Another item.');
+    const approvalPage=async (tab,projectId,language='en')=>{
+        const response=await admin('/'+tab+(projectId?'?projectId='+projectId:''),{headers:{'Accept-Language':language}});
+        assert.equal(response.status,200);
+        return (await response.text()).replace(/&#x([0-9a-f]+);/gi,(_,hex)=>String.fromCodePoint(parseInt(hex,16)));
+    };
+    const checkboxIds=html=>[...html.matchAll(/class="batch-check"[^>]*value="([^"]+)"/g)].map(m=>m[1]).sort();
+    const reviewRow=(html,draft)=>{
+        const row=html.match(/<tr>[\s\S]*?<\/tr>/g).find(tr=>tr.includes(`name="id" value="${draft.id}"`));
+        assert.ok(row,'Missing review row for '+draft.id);
+        return row;
+    };
     for(const [tab,old,newest,remaining,outside,state,action,prior,retired] of [
         ['apis',oldApi,newestApi,remainingApi,foreignApi,apiState,'api.release',next,'retired'],
         ['publications',oldText,newestText,remainingText,foreignText,publicationState,'publication.publish',visible,'withdrawn']
     ]){
-        const eligible=async projectId=>{
-            const response=await admin('/'+tab+(projectId?'?projectId='+projectId:''));
-            assert.equal(response.status,200);
-            const html=await response.text();
-            return [...html.matchAll(/class="batch-check"[^>]*value="([^"]+)"/g)].map(m=>m[1]).sort();
-        };
+        const eligible=async projectId=>checkboxIds(await approvalPage(tab,projectId));
+        const html=await approvalPage(tab,id),oldRow=reviewRow(html,old);
+        const decision=tab==='apis'?'release':'publish';
+        const button=`name="decision" value="${decision}"`;
+        assert.ok(!oldRow.includes(button));
+        assert.ok(reviewRow(html,newest).includes(button));
+        assert.equal((await (tab==='apis'?mark:review)(old,decision)).status,409);
+        if(tab==='publications'){
+            assert.match(oldRow,/class="status quiet">Superseded draft</);
+            assert.match(reviewRow(await approvalPage(tab,id,'zh-CN'),old),/class="status quiet">已有更新稿</);
+            assert.ok(oldRow.includes('name="decision" value="reject"'));
+        }else assert.ok(oldRow.includes('name="decision" value="discard"'));
         assert.deepEqual(await eligible(id),[newest.id,remaining.id].sort());
         assert.deepEqual(await eligible(null),[newest.id,remaining.id,outside.id].sort());
         assert.equal((await batch(tab,[newest,outside])).status,409);
@@ -243,5 +260,102 @@ async function run({origin,admin,submitForm,data}){
     assert.equal(publicationState(stale),'draft');
     assert.deepEqual((await read(external)).map(x=>x.body).sort(),['Another item.','Latest proposal.']);
     console.log('PASS cross-project rejection, rollback on audit failure, eligible-only subsets, latest drafts, concurrent project and global batches, per-item audit');
+
+    phase='multiple FAQs from one revision';
+    const faq=(title,body)=>writer.tool('propose_publication',{commitId:current.commitId,requestId:randomUUID(),title,body});
+    const checkApproval=async drafts=>{
+        const html=await approvalPage('publications',id);
+        assert.deepEqual(checkboxIds(html),drafts.map(d=>d.id).sort());
+        const pending=html.match(/Review public content<\/span>\s*<span class="queue-cnt">(\d+)<\/span>/);
+        assert.equal(Number(pending?.[1]??0),drafts.length);
+        if(drafts.length)assert.ok(html.includes(`>Batch approve (${drafts.length})</button>`));
+        else assert.ok(!html.includes('class="primary batch-approve"'));
+        for(const draft of drafts)assert.ok(reviewRow(html,draft).includes('name="decision" value="publish"'));
+    };
+    const visibleBodies=async expected=>{
+        for(const client of [published,external])
+            assert.deepEqual((await read(client)).map(row=>row.body).sort(),[...expected].sort());
+    };
+    const options=await faq('Shipping options','Choose a delivery window.');
+    const android=await faq('安卓 app','Use the Android version.');
+    const dates=await faq('Dispatch dates','See shipping delivery dates.');
+    await checkApproval([options,android,dates]);
+    // Publishing the newest sibling must leave both older drafts approvable.
+    assert.equal((await review(dates,'publish')).status,302);
+    assert.equal(publicationState(newestText),'live');
+    await checkApproval([options,android]);
+    const replacement=await faq('  SHIPPING  ','Updated estimate.');
+    await checkApproval([options,android,replacement]);
+    assert.equal((await batch('publications',null)).status,302);
+    await checkApproval([]);
+    assert.equal(publicationState(newestText),'withdrawn');
+    for(const row of [dates,options,android,replacement,remainingText])assert.equal(publicationState(row),'live');
+    const manual=['Another item.','Updated estimate.','See shipping delivery dates.','Choose a delivery window.','Use the Android version.'];
+    await visibleBodies(manual);
+    const briefPublications=async ()=>(await reader.tool('get_project_brief',{})).publications;
+    const shared=await briefPublications();
+    assert.equal(shared.count,manual.length);
+    assert.deepEqual(shared.items.filter(item=>item.commitId===current.commitId).map(item=>item.id).sort(),
+        [dates,options,android,replacement].map(row=>row.id).sort());
+    assert.equal((await review(oldText,'publish')).status,409);
+    assert.equal((await review(oldText,'reject')).status,302);
+    console.log('PASS same-source manual approvals, eligible counts, normalized batch replacement and independent sources');
+
+    phase='automatic sibling FAQs';
+    assert.equal((await policy('publications','auto')).status,302);
+    const ios=await faq('iOS app','Use the mobile version.');
+    const pickup=await faq('Local pickup','Collect at a store.');
+    assert.equal(ios.state,'live');
+    assert.equal(pickup.state,'live');
+    await visibleBodies([...manual,'Use the mobile version.','Collect at a store.']);
+    const updated=await faq('  iOS APP  ','Contact delivery support.');
+    assert.equal(updated.state,'live');
+    assert.equal(publicationState(ios),'withdrawn');
+    const all=[...manual,'Contact delivery support.','Collect at a store.'];
+    await visibleBodies(all);
+    console.log('PASS automatic publication keeps siblings and replaces only the normalized title');
+
+    phase='public search relevance and empty preview';
+    for(const client of [published,external]){
+        const search=async query=>{
+            const {items}=await client.tool('search_project_knowledge',{query});
+            for(const item of items)assert.deepEqual(Object.keys(item).sort(),['body','publishedAt','title']);
+            return items.map(item=>item.title);
+        };
+        // Phrase first, then both terms, then single-term title hits ahead of newer body-only hits.
+        assert.deepEqual(await search('shipping delivery'),['Dispatch dates','Shipping options','SHIPPING','Shipping','iOS APP']);
+        assert.deepEqual(await search('shipping，DELIVERY/delivery'),['Shipping options','Dispatch dates','SHIPPING','Shipping','iOS APP']);
+        for(const query of ['安卓 iOS','安卓、iOS；?!？！'])
+            assert.deepEqual(await search(query),['iOS APP','安卓 app']);
+        assert.deepEqual(await search('absent1 absent2 absent3 absent4 absent5 absent6 absent7 absent8 安卓'),[]);
+        assert.deepEqual(await search('SecretRef Restricted unknown'),[]);
+    }
+    const preview=await admin(`/access-preview?keyId=${keyId}&projectId=${id}`);
+    assert.equal(preview.status,200);
+    const html=await preview.text();
+    assert.ok(html.includes(`data-count="knowledge">${all.length}<`));
+    assert.equal(html.match(/<article>/g)?.length,all.length);
+    for(const body of all)assert.ok(html.includes(body));
+    for(const hidden of [msg.title,msg.evidence,current.commitId,commit.itemId,'Use the mobile version.'])assert.ok(!html.includes(hidden));
+    console.log('PASS multi-term public search, punctuation, deduplication, ranking, term cap, no leaks and empty access preview');
+
+    phase='single normalized title replacement';
+    assert.equal((await policy('publications','manual')).status,302);
+    const revisedPickup=await faq('  LOCAL Pickup  ','Collect at the counter.');
+    assert.equal((await review(revisedPickup,'publish')).status,302);
+    assert.equal(publicationState(pickup),'withdrawn');
+    await visibleBodies([...manual,'Contact delivery support.','Collect at the counter.']);
+    console.log('PASS single review replaces only the matching title and retains sibling FAQs');
+
+    phase='all previous-source FAQs hidden';
+    const revised=await writer.tool('submit_knowledge_commit',{...msg,body:'New revision',itemId:commit.itemId,baseVersion:2,requestId:randomUUID()});
+    assert.equal(revised.version,3);
+    await visibleBodies(['Another item.']);
+    const remaining=await briefPublications();
+    assert.equal(remaining.count,1);
+    assert.deepEqual(remaining.items.map(item=>item.id),[remainingText.id]);
+    for(const client of [published,external])
+        assert.deepEqual((await client.tool('search_project_knowledge',{query:'安卓 iOS delivery'})).items,[]);
+    console.log('PASS revision 3 hides every revision 2 FAQ while preserving the unrelated source');
 }
 fixture(run).catch(e=>{console.error('FAIL',phase,e.message,e.stack?.match(/core-sharing.cjs:\d+/)?.[0]);process.exitCode=1});
