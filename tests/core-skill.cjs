@@ -35,8 +35,10 @@ function checkSyncGuidance(files) {
     const publication = skill.split('**公开资料**')[1].split('**接口文档**')[0];
     const baseline = sync.split('## 公开资料治理与基线清单')[1];
     for (const text of [publication,baseline]) {
-        for (const term of ['list_publications(history=true)','待审草稿','approvalPolicy','needsRefresh=true','一问一主题'])
+        for (const term of ['list_publications(history=true)','待审草稿','approvalPolicy','needsRefresh=true','一问一主题',
+            'get_memory_overview','stale_publication','stale_handoff'])
             assert.ok(text.includes(term),'Missing publication guidance: '+term);
+        assert.match(text,/propose_publication.*similarQuestions.*最多 8 条.*脱敏.*内部信息.*链接/);
     }
     assert.match(publication,/references\/sync\.md.*基线清单.*修订.*刷新/);
     assert.match(publication,/不同标题.*同名标题.*替换旧稿/);
@@ -69,7 +71,7 @@ function readSkillZip(bytes) {
     for (const name of names) {
         const body = contents['nodicarta/'+name];
         const source = fs.readFileSync(path.join(__dirname, '../skills/nodicarta', name), 'utf8');
-        if (name==='SKILL.md' || name==='references/sync.md') assert.doesNotMatch(source,/^\uFEFF|\r/);
+        assert.doesNotMatch(source,/^\uFEFF|\r/);
         assert.equal(body, source.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n'));
         assert.doesNotMatch(body, /ncm_[\da-f]{32}|nodicarta_[\da-f]{8}|Bearer\s+\S+|https?:\/\/|[A-Z]:\\/i);
         for (const [,link] of body.matchAll(/\]\(([^)]+)\)/g)) {
@@ -311,7 +313,7 @@ async function check({ origin, admin, data, restartBinary }) {
             for (const text of [full,instructions]) {
                 for (const term of ['list_projects','compressed conversation summaries','external coding worker',
                     'propose_publication','propose_api_change','manual review','automatic approval','returned state',
-                    'list_publications','history=true','approvalPolicy','needsRefresh'])
+                    'list_publications','history=true','approvalPolicy','needsRefresh','similarQuestions'])
                     assert.ok(text.includes(term),term);
             }
         }

@@ -57,8 +57,9 @@ internal static class ProjectGuidance
         use list_publications with history=true to check approvalPolicy, avoid duplicate entries and find
         titles hidden by a source revision (needsRefresh=true). If approvalPolicy is auto and only drafting
         is authorized, keep the draft local. For authorized proposals or refreshes, use propose_publication
-        with the current commitId and a separate redacted title and body. Omit code,
-        APIs, internal evidence, secrets and personal data. Keep uncertain facts internal.
+        with the current commitId and a separate redacted title and body. For public search, similarQuestions
+        may include up to 8 redacted phrasings without links. Omit code, APIs, internal details, secrets and
+        personal data throughout. Keep uncertain facts internal.
         Read released APIs by default via list_project_apis and get_api_definition. After verifying an HTTP
         API addition, change or retirement, extract the method, relative path, field names and types, purpose
         and release version locally. First use list_project_apis with history=true to find the latest version

@@ -10,6 +10,10 @@ public sealed record AdminProject(Guid Id, string Name, long KnowledgeCount, lon
 public sealed record AdminResource(Guid Id, string Name, long Version, DateTimeOffset Created, Guid? SourceId,
     string SourceLabel, bool Replaced, string Caption, string? Validity, long Size, Guid? ConnectorId, string? ContentType = null);
 public sealed record AdminReference(Guid Id, long Version, string Name, string Role, string? Locator);
+public sealed record AdminDerivedPublication(Guid Id, string Title, string State, long SourceVersion, bool Current);
+public sealed record AdminDecisionLink(Guid ItemId, long Version, string Title, bool Current);
+public sealed record AdminKnowledgeImpact(IReadOnlyList<AdminDerivedPublication> Publications,
+    AdminDecisionLink? Supersedes, IReadOnlyList<AdminDecisionLink> SupersededBy);
 public sealed record HistoricalSource(Guid Id, string Label);
 public sealed record WorkspaceNavSummary(long Projects, long Members, long ActiveKeys,
     IReadOnlyList<RecentProject> RecentProjects);
@@ -299,6 +303,43 @@ public sealed partial class CoreStore
             ORDER BY v.version DESC LIMIT 1
             """, owner, project, id, version);
         return await cmd.ExecuteScalarAsync() is string data ? JsonSerializer.Deserialize<JsonElement>(data) : null;
+    }
+
+    // Only the revision establishing a replacement carries the link. Keep its pinned
+    // predecessor, but follow each successor to its latest revision in the same snapshot.
+    internal async Task<AdminKnowledgeImpact> AdminKnowledgeImpactAsync(Guid owner, Guid projectId, Guid itemId)
+    {
+        await using var cmd = AdminQuery($"""
+            SELECT jsonb_build_object(
+                'publications',ARRAY(
+                    SELECT jsonb_build_object('id',d.id,'title',d.title,'state',d.state,
+                        'sourceVersion',d.source_version,'current',s.source_current)
+                    FROM projecthub.publication_drafts d
+                    CROSS JOIN LATERAL (SELECT ({CurrentSource}) AS source_current) s
+                    WHERE d.project_id=p.id AND d.item_id=$3 AND d.state<>'rejected'
+                    ORDER BY CASE WHEN d.state='live' AND s.source_current THEN 1
+                        WHEN d.state='draft' THEN 2 WHEN d.state='live' THEN 3 ELSE 4 END,
+                        d.created_at DESC,d.id LIMIT 20),
+                'supersedes',(
+                    SELECT jsonb_build_object('itemId',v.item_id,'version',v.version,'title',v.title,'current',NOT {ReplacedItem})
+                    FROM projecthub.knowledge_versions origin JOIN projecthub.knowledge_versions v
+                        ON (v.project_id,v.item_id,v.version)=(origin.project_id,origin.supersedes_item_id,origin.supersedes_version)
+                    WHERE origin.project_id=p.id AND origin.item_id=$3 AND origin.supersedes_item_id IS NOT NULL
+                    ORDER BY origin.version DESC LIMIT 1),
+                'supersededBy',ARRAY(
+                    SELECT jsonb_build_object('itemId',v.item_id,'version',v.version,'title',v.title,'current',NOT {ReplacedItem})
+                    FROM projecthub.knowledge_versions successor
+                    CROSS JOIN LATERAL (
+                        SELECT project_id,item_id,version,title,created_at FROM projecthub.knowledge_versions
+                        WHERE project_id=successor.project_id AND item_id=successor.item_id
+                        ORDER BY version DESC LIMIT 1
+                    ) v
+                    WHERE successor.project_id=p.id AND successor.supersedes_item_id=$3
+                    ORDER BY v.created_at DESC,v.item_id LIMIT 20))
+            FROM projecthub.projects p WHERE p.owner_id=$1 AND p.id=$2
+            """, owner, projectId, itemId);
+        if (await cmd.ExecuteScalarAsync() is not string json) return new([], null, []);
+        return JsonSerializer.Deserialize<AdminKnowledgeImpact>(json, JsonSerializerOptions.Web) ?? throw new JsonException();
     }
 
     public async Task<List<AdminReference>> AdminReferencesAsync(Guid owner, Guid project, bool assets, Guid id, long version)

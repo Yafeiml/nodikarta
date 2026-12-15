@@ -53,7 +53,7 @@ public sealed partial class CoreStore(NpgsqlDataSource db, IHttpContextAccessor?
         await prepare.ExecuteNonQueryAsync();
         await using var read = new NpgsqlCommand("SELECT coalesce(max(version), 0) FROM projecthub.schema_version", conn, tx);
         var version = (int)(await read.ExecuteScalarAsync())!;
-        if (version > 19)
+        if (version > 20)
             throw new InvalidOperationException("数据库版本高于当前 Core 支持的版本。");
         if (version == 0)
         {
@@ -204,6 +204,15 @@ public sealed partial class CoreStore(NpgsqlDataSource db, IHttpContextAccessor?
                 CREATE UNIQUE INDEX publication_live ON projecthub.publication_drafts(project_id,item_id,lower(btrim(title)))
                     WHERE state='live';
                 INSERT INTO projecthub.schema_version(version) VALUES (19);
+                """, conn, tx);
+            await migrate.ExecuteNonQueryAsync();
+        }
+        if (version < 20)
+        {
+            await using var migrate = new NpgsqlCommand("""
+                ALTER TABLE projecthub.publication_drafts
+                    ADD COLUMN IF NOT EXISTS similar_questions text[] NOT NULL DEFAULT '{}';
+                INSERT INTO projecthub.schema_version(version) VALUES (20);
                 """, conn, tx);
             await migrate.ExecuteNonQueryAsync();
         }

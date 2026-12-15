@@ -32,6 +32,22 @@ async function run({origin,admin,submitForm,data}){
     const {client:other}=await issue('readWrite',foreign);
     const list=async c=>(await c.rpc('tools/list',{})).tools.map(t=>t.name).sort();
     const common=['list_projects','get_project_snapshot','search_project_knowledge'];
+    async function expectError(client,name,args,code,nextTool){
+        const result=await client.rpc('tools/call',{name,arguments:args});
+        assert.equal(result.isError,true,name);
+        const error=result.structuredContent?.error;
+        assert.equal(error?.code,code,name);
+        assert.ok(error.message?.trim() && error.hint?.trim());
+        assert.equal(result.content[0].text,code+' '+error.message);
+        assert.equal(error.nextTool,nextTool);
+        assert.equal(Object.hasOwn(error,'nextTool'),nextTool!==undefined);
+        const details=JSON.stringify(result.structuredContent);
+        for(const hidden of [id,foreign,'SecretRef','Restricted source','ncm_','StackTrace','ProjectHub.Core'])
+            assert.ok(!details.includes(hidden));
+        if(client===published || client===external)
+            assert.doesNotMatch(details,/get_knowledge_history|get_memory_receipt|list_publications|list_project_apis|submit_knowledge_commit|propose_|get_memory_overview/);
+        return error.hint;
+    }
     assert.deepEqual(await list(published),common.slice().sort());
     assert.deepEqual(await list(external),[...common,'submit_feedback'].sort());
     assert.ok((await list(reader)).includes('list_project_apis'));
@@ -48,17 +64,36 @@ async function run({origin,admin,submitForm,data}){
         'get_project_brief','list_feedback_groups','get_api_definition','propose_api_change','propose_publication','list_feedback','get_feedback_detail','claim_feedback'])
         await external.tool(name,{},/forbidden/);
     console.log('PASS tool disclosure, direct-call isolation and stale permission update refused');
+    phase='permission-aware error details';
+    for(const client of [published,external]){
+        const invalid=await expectError(client,'get_project_snapshot',{projectId:'invalid'},'invalid_argument','list_projects');
+        assert.match(invalid,/projectId/);
+        const denied=await expectError(client,'get_knowledge_history',{projectId:id},'forbidden','list_projects');
+        assert.ok(denied.includes('accessMode') && denied.includes('audience'));
+    }
+    await expectError(reader,'list_publications',{projectId:foreign},'forbidden','list_projects');
+    const feedback={requestId:randomUUID(),summary:'Delivery question.'};
+    await external.tool('submit_feedback',feedback);
+    await expectError(external,'submit_feedback',{...feedback,summary:'Different question.'},'version_conflict');
+    console.log('PASS project selector and permission hints, support conflict without internal tool disclosure');
     phase='publications';
     const msg={requestId:randomUUID(),title:'SecretRef ABC',body:'Internal implementation: /api/internals',evidence:'Restricted source'};
     const commit=await writer.tool('submit_knowledge_commit',msg);
+    const overview=(client=reader)=>client.tool('get_memory_overview',{});
+    const fresh=await overview();
+    assert.equal(fresh.stalePublicationCount,0);
+    assert.equal(fresh.staleHandoffCount,0);
+    await expectError(writer,'submit_knowledge_commit',{...msg,body:'Another change'},'idempotency_conflict','get_memory_receipt');
     const read=async c=>(await c.tool('get_project_snapshot',{task:'shipping'})).items;
     assert.deepEqual(await read(external),[]);
     const proposal={requestId:randomUUID(),commitId:commit.commitId,title:'Shipping',body:'Delivery takes 3 days.'};
     await other.tool('propose_publication',proposal,/not_found/);
+    await expectError(other,'propose_publication',proposal,'not_found');
     await writer.tool('propose_publication',{...proposal,body:'See /api/example'},/invalid_argument/);
     const draft=await writer.tool('propose_publication',proposal);
     assert.equal(draft.state,'draft');
     assert.deepEqual(await writer.tool('propose_publication',proposal),draft);
+    assert.deepEqual(await writer.tool('propose_publication',{...proposal,similarQuestions:null}),draft);
     assert.deepEqual(await read(published),[]);
     const publications=(client,args={})=>client.tool('list_publications',args);
     assert.deepEqual((await publications(reader)).items,[]);
@@ -71,7 +106,7 @@ async function run({origin,admin,submitForm,data}){
     assert.deepEqual(entry,{
         id:draft.id,itemId:commit.itemId,sourceVersion:1,sourceCommitId:commit.commitId,sourceTitle:msg.title,
         title:proposal.title,body:proposal.body,state:'draft',sourceCurrent:true,visibleToPublic:false,
-        needsRefresh:false,approvable:true
+        needsRefresh:false,approvable:true,similarQuestions:[]
     });
     assert.deepEqual((await publications(other,{history:true,query:'Shipping'})).items,[]);
     await other.tool('list_publications',{projectId:id,history:true},/forbidden/);
@@ -102,6 +137,15 @@ async function run({origin,admin,submitForm,data}){
         assert.deepEqual((await publications(reader,{query,history:false})).items,livePage.items);
     assert.deepEqual((await publications(reader,{query:'Restricted source'})).items,[]);
     const current=await writer.tool('submit_knowledge_commit',{...msg,body:'New internal instructions',itemId:commit.itemId,baseVersion:1,requestId:randomUUID()});
+    await expectError(writer,'submit_knowledge_commit',{...msg,requestId:randomUUID(),itemId:commit.itemId,baseVersion:1},
+        'version_conflict','get_knowledge_history');
+    const changed=await overview();
+    assert.equal(changed.stalePublicationCount,1);
+    assert.equal(changed.issueCount,fresh.issueCount+1);
+    assert.deepEqual(changed.issues.filter(i=>i.issue==='stale_publication'),[
+        {issue:'stale_publication',itemId:commit.itemId,version:2,title:proposal.title}
+    ]);
+    assert.equal((await overview(other)).stalePublicationCount,0);
     assert.deepEqual(await read(external),[]);
     assert.deepEqual((await publications(reader)).items,[]);
     const hidden=await publications(reader,{history:true});
@@ -117,6 +161,7 @@ async function run({origin,admin,submitForm,data}){
     await writer.tool('propose_api_change',{...input,parameters:'token:MYVALUE'},/invalid_argument/);
     await writer.tool('propose_api_change',{...input,route:'https://internal.example/orders'},/invalid_argument/);
     const v1=await writer.tool('propose_api_change',input);
+    await expectError(writer,'propose_api_change',{...input,release:'4.0'},'version_conflict','list_project_apis');
     assert.equal(v1.state,'draft');
     assert.deepEqual(await writer.tool('propose_api_change',input),v1);
     assert.deepEqual(await apis(reader),[]);
@@ -204,6 +249,7 @@ async function run({origin,admin,submitForm,data}){
     await other.tool('propose_publication',projectText,/not_found/);
     const live=await writer.tool('propose_publication',projectText);
     assert.equal(live.state,'live');
+    assert.equal((await overview()).stalePublicationCount,0);
     assert.deepEqual(await writer.tool('propose_publication',projectText),live);
     await writer.tool('propose_publication',{...projectText,title:'Changed'},/version_conflict/);
     for(const body of ['Bearer sensitive','secret=private','/api/orders','```code```'])
@@ -395,6 +441,7 @@ async function run({origin,admin,submitForm,data}){
     phase='all previous-source FAQs hidden';
     const revised=await writer.tool('submit_knowledge_commit',{...msg,body:'New revision',itemId:commit.itemId,baseVersion:2,requestId:randomUUID()});
     assert.equal(revised.version,3);
+    assert.equal((await overview()).stalePublicationCount,6);
     await visibleBodies(['Another item.']);
     const remaining=await briefPublications();
     assert.equal(remaining.count,1);
@@ -429,5 +476,105 @@ async function run({origin,admin,submitForm,data}){
     assert.equal(data(`SELECT count(*) FROM audit_log WHERE project_id='${id}' AND entry='mcp'
         AND action='publication.read' AND result='success' AND match_count=50`),'2');
     console.log('PASS public inventory, source revisions, approval policy, history priority, paging, limits and read audit');
+
+    phase='similar questions';
+    const mobile={requestId:randomUUID(),commitId:revised.commitId,title:'适用平台',body:'目前仅提供桌面应用。',
+        similarQuestions:['  合适壁纸有没有手机端？  ','  Ｐｏｃｋｅｔ　Ｍｏｄｅ  ','pocket mode','合适壁纸有没有手机端?','网络设置']};
+    const normalized=['合适壁纸有没有手机端?','Pocket Mode','网络设置'];
+    const suggestText=fields=>writer.tool('propose_publication',fields);
+    const boundary=['边界','字'.repeat(160),...Array.from({length:6},(_,i)=>'问法'+i)];
+    const accepted=await suggestText({...mobile,requestId:randomUUID(),title:'Question limits',similarQuestions:boundary});
+    assert.deepEqual((await publications(reader,{history:true,query:'Question limits'})).items.map(x=>x.similarQuestions),[boundary]);
+    assert.equal((await review(accepted,'reject')).status,302);
+    for(const similarQuestions of [Array(9).fill('手机端'),['短'],['字'.repeat(161)],['  '],[null],['两\n行'],
+        ['secret=private'],['Bearer sensitive'],['／ａｐｉ／private'],['https://example.invalid/help'],['```code```']])
+        await writer.tool('propose_publication',{...mobile,requestId:randomUUID(),similarQuestions},/invalid_argument/);
+    const mobileDraft=await suggestText(mobile);
+    assert.equal(mobileDraft.state,'draft');
+    assert.deepEqual(await suggestText({...mobile,similarQuestions:normalized}),mobileDraft);
+    await expectError(writer,'propose_publication',{...mobile,similarQuestions:['新问法']},'version_conflict','list_publications');
+    const byAlias={query:'  pOCket mode  '};
+    assert.deepEqual((await publications(reader,byAlias)).items,[]);
+    const matches=await publications(reader,{...byAlias,history:true});
+    assert.deepEqual(matches.items.map(x=>[x.id,x.similarQuestions]),[[mobileDraft.id,normalized]]);
+    assert.deepEqual((await publications(other,{...byAlias,history:true})).items,[]);
+    assert.deepEqual((await published.tool('search_project_knowledge',{query:'Pocket Mode'})).items,[]);
+    const page=await admin('/publications?'+new URLSearchParams({projectId:id,q:'PoCket Mode'}));
+    assert.equal(page.status,200);
+    const filtered=await page.text();
+    assert.deepEqual(checkboxIds(filtered),[mobileDraft.id]);
+    assert.ok(!filtered.includes('Paging FAQ'));
+    assert.equal((await review(mobileDraft,'publish')).status,302);
+    assert.deepEqual((await publications(reader,byAlias)).items.map(x=>x.similarQuestions),[normalized]);
+    console.log('PASS normalized questions, replay and conflict, sensitive text rejection and internal inventory search');
+
+    phase='Chinese public search';
+    const releaseText={title:'网络设置',body:'在关于页面查看版本号。'};
+    const install={title:'登录与安装',body:'Windows 可离线使用。今天更新了机器人和网络设置。'};
+    for(const fields of [releaseText,install]){
+        const row=await suggestText({requestId:randomUUID(),commitId:revised.commitId,...fields});
+        assert.equal((await review(row,'publish')).status,302);
+    }
+    for(const client of [published,external]){
+        const lookup=async (query,snapshot=false)=>{
+            const result=await client.tool(snapshot?'get_project_snapshot':'search_project_knowledge',snapshot?{task:query}:{query});
+            assert.deepEqual(Object.keys(result).sort(),['audience','items']);
+            for(const row of result.items)assert.deepEqual(Object.keys(row).sort(),['body','publishedAt','title']);
+            for(const hidden of [...normalized.slice(0,2),id,commit.itemId,revised.commitId,mobileDraft.id,msg.title,msg.evidence])
+                assert.ok(!JSON.stringify(result).includes(hidden));
+            return result.items.map(row=>row.title);
+        };
+        for(const query of ['合适壁纸有没有手机版','合适壁纸有没有手机端','请问合适壁纸有手机版吗？','pocket mode'])
+            assert.deepEqual(await lookup(query),[mobile.title]);
+        assert.equal((await lookup('合适壁纸有没有手机版',true))[0],mobile.title);
+        for(const query of ['怎么查看当前最新版本号','版本'])
+            assert.deepEqual(await lookup(query),[releaseText.title]);
+        for(const query of ['登录','Windows','请问断网可以吗','请问断网可以登录吗'])
+            assert.deepEqual(await lookup(query),[install.title]);
+        assert.deepEqual(await lookup('网络设置'),[mobile.title,releaseText.title,install.title]);
+        for(const query of ['家里断网以后扫地机器人还能按时清扫吗','今天北京天气怎么样','磁悬浮电梯的安装扭矩是多少','SecretRef'])
+            assert.deepEqual(await lookup(query),[]);
+    }
+    assert.equal((await review(mobileDraft,'withdraw')).status,302);
+    assert.deepEqual((await external.tool('search_project_knowledge',{query:'合适壁纸有没有手机版'})).items,[]);
+    console.log('PASS Chinese FAQ, body, aliases, short queries, field weights, unrelated collisions and public projection');
+
+    phase='superseded source and aged handoff';
+    const save=fields=>other.tool('submit_knowledge_commit',{...msg,requestId:randomUUID(),...fields});
+    const validity={kind:'decision',scope:'Delivery window'};
+    const original=await save({validity});
+    const note=await publish(original,'A delivery window is available.',other);
+    assert.equal((await review(note,'publish',foreign)).status,302);
+    await save({validity:{...validity,supersedesItemId:original.itemId,supersedesVersion:1},title:'New delivery window'});
+    const superseded=await overview(other);
+    assert.equal(superseded.stalePublicationCount,1);
+    assert.deepEqual(superseded.issues.filter(i=>i.issue==='stale_publication'),[
+        {issue:'stale_publication',itemId:original.itemId,title:proposal.title,version:1}
+    ]);
+    assert.equal((await review(note,'withdraw',foreign)).status,302);
+    assert.equal((await overview(other)).stalePublicationCount,0);
+    const open=await save({title:'Confirm pickup',handoff:{state:'open',nextStep:'Call carrier'}});
+    const recent=await overview(other);
+    assert.equal(recent.staleHandoffCount,0);
+    data(`UPDATE knowledge_versions SET created_at=clock_timestamp()-interval '45 days'
+          WHERE project_id='${foreign}' AND commit_id='${open.commitId}'`);
+    const aged=await overview(other);
+    assert.equal(aged.staleHandoffCount,1);
+    assert.equal(aged.openCount,1);
+    assert.equal(aged.issueCount,recent.issueCount+1);
+    assert.deepEqual(aged.issues.filter(i=>i.issue==='stale_handoff'),[
+        {issue:'stale_handoff',itemId:open.itemId,title:'Confirm pickup',version:1}
+    ]);
+    assert.equal((await overview()).staleHandoffCount,0);
+    await save({itemId:open.itemId,baseVersion:1,title:'Confirm pickup',evidence:'Carrier confirmed.',handoff:{state:'resolved'}});
+    const resolved=await overview(other);
+    assert.equal(resolved.openCount,0);
+    assert.equal(resolved.staleHandoffCount,0);
+    assert.ok(!resolved.issues.some(i=>i.issue==='stale_handoff'));
+    const obs=await save({validity:{kind:'observation',subject:'Arrival',observedAt:new Date().toISOString()}});
+    const hint=await expectError(other,'submit_knowledge_commit',{...msg,requestId:randomUUID(),body:'Changed observation',
+        itemId:obs.itemId,baseVersion:1},'observation_confirmation_required');
+    for(const field of ['validity.kind=observation','subject','observedAt','evidence'])assert.ok(hint.includes(field));
+    console.log('PASS revised and superseded source diagnostics, refresh and withdrawal, overdue handoff resolution and observation hint');
 }
 fixture(run).catch(e=>{console.error('FAIL',phase,e.message,e.stack?.match(/core-sharing.cjs:\d+/)?.[0]);process.exitCode=1});

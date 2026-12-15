@@ -4,6 +4,10 @@
 
 一台电脑上有多个项目时，给客户端配置一次 stdio，启动器会按工作目录选择对应授权。进程由客户端按需启动，不常驻、不提供托盘或离线重放。云端机器人或固定服务于单个项目的智能体可以继续直连 Core。
 
+3.1.0 支持用 `ndct setup --client cursor` 一键配置 Cursor，加上 `--dry-run --json` 可先预览。仓库还提供 MCP Registry 的 [server.json](../server.json) 和 Claude Code、Cursor、Antigravity、Gemini CLI 的 Skill 插件清单。直连时请在客户端的私有设置中填写自己的 Core 地址和凭据。
+
+配合 Core 3.1.0，智能体可用不加空格的中文整句检索公开资料。内部读写智能体可在 `similarQuestions` 中附上最多 8 条脱敏的相似问法。MCP 调用失败时，重试前先查看[结构化错误提示](../docs/operations/CORE_REMOTE_MCP.zh-CN.md)。
+
 ## 安装和更新
 
 需要 Node.js 22 及以上版本和 npm。Windows 还需要 PowerShell 7（`pwsh.exe`）保护凭据。请使用 PowerShell 7 或兼容的 Unix 终端。
@@ -11,12 +15,12 @@
 从 Core 后台「智能体接入 → 目录绑定」下载启动器。在下载目录中执行下面的命令。
 
 ```sh
-npm install -g --ignore-scripts ./nodicarta-3.0.6.tgz && nodicarta setup
+npm install -g --ignore-scripts ./nodicarta-3.1.0.tgz && nodicarta setup
 ```
 
 从 2.x 升级时，先升级 Core，再安装配套启动器。依次运行 `ndct v`、`ndct k s`、`ndct p`，核对版本、Skill 和授权项目。在已绑定目录运行 `ndct s` 并重连 MCP。未改权的目录沿用原绑定。使用 2.1.2 的旧密钥时，请在增加项目前先[迁移旧版授权](#迁移旧登录)。
 
-启动器 3.0.6 的帮助、提示和错误信息跟随操作系统的显示语言。中文环境使用简体中文，其他语言使用英语。Linux 按 `LC_ALL`、`LC_MESSAGES`、`LANG` 的顺序确定语言。命令名、项目名称和 MCP 数据保持原样。
+启动器 3.1.0 的帮助、提示和错误信息跟随操作系统的显示语言。中文环境使用简体中文，其他语言使用英语。Linux 按 `LC_ALL`、`LC_MESSAGES`、`LANG` 的顺序确定语言。命令名、项目名称和 MCP 数据保持原样。
 
 运行 `ndct up --check` 仅检查版本。要安装更新，运行 `ndct up`，核对来源和版本后确认。可用 `ndct up https://core.example.org` 指定可信的自托管或商业版 Core 地址。省略地址时优先使用 `NODICARTA_UPDATE_URL`，其次使用本机已保存的 Core 地址。若 Core 未提供自动更新接口，请从后台「智能体接入」手动下载安装包。
 
@@ -56,12 +60,45 @@ npm install -g --ignore-scripts ./nodicarta-3.0.6.tgz && nodicarta setup
 
 指定其他目录可用 `ndct b 项目ID --path "D:\Work\Project A"`。在交互终端中，`ndct b` 遇到多个候选时会列出项目、本机密钥 ID 和权限，输入序号选择，按回车取消。脚本中请使用 `ndct b 项目ID`，同一项目有多份授权时加 `--key-id 本机密钥ID`。用命令直接改绑时须传入 `--replace`，使用向导时按提示确认即可。
 
-默认把随包 Skill 安装到 `~/.agents/skills/nodicarta`，并输出不含凭据的 MCP 配置。将输出合并到客户端的**用户私有配置**一次。客户端格式不同时，按输出的程序和参数添加名称为 `nodicarta` 的 stdio 服务，等效命令为 `nodicarta mcp`。不要固定启动目录，也不要保留重复指向这些项目的全局直连入口。
+## 配置 MCP 客户端
 
-- 只需要 MCP 配置时使用 `nodicarta setup --no-skill`。自定义技能目录可用 `nodicarta setup --skills-dir 路径`，之后操作 Skill 时也要指定该目录。
+以 Cursor 为例，先查看各客户端的默认配置路径，预览改动，再写入配置。
+
+```sh
+ndct setup --client list
+ndct setup --client cursor --dry-run
+ndct setup --client cursor
+```
+
+其他客户端可将 `cursor` 换为 `vscode`、`claude-desktop`、`windsurf`、`cline`、`trae`、`opencode` 或 `codex`。也可写成 `--client=cursor`。选定客户端后，可用 `--config-path 文件路径` 指定其他配置文件。查看列表和预览都不会修改客户端配置或安装 Skill。
+
+启动器只为 `nodicarta` 写入 stdio 命令和参数，不写入凭据。其他服务和设置保持不变。替换已有文件前会在同目录备份为 `<文件名>.nodicarta.bak`。配置一致时不改写文件。启动器拒绝覆盖损坏的 JSON，也不会通过符号链接写入。
+
+不指定 `--client` 时，`ndct setup` 仍输出 `mcpServers` JSON，供手动合并到客户端的**用户私有配置**。客户端会通过 stdio 启动 `nodicarta mcp`。在交互终端直接运行该命令会显示提示并退出。要打开向导，请运行 `ndct`。不要固定启动目录，也不要保留重复指向这些项目的全局直连入口。
+
+默认情况下，setup 还会在 `~/.agents/skills/nodicarta` 安装或更新随包 Skill。
+
+- 加 `--no-skill` 跳过 Skill 同步，例如 `ndct setup --client cursor --no-skill`。只需打印配置时使用 `nodicarta setup --no-skill`。自定义技能目录可用 `nodicarta setup --skills-dir 路径`，之后操作 Skill 时也要指定该目录。
 - 执行 `nodicarta skill status` 查看状态，`nodicarta skill update` 同步当前已安装版本内置的 Skill，`nodicarta skill remove` 仅移除未被改动的受管副本。启动器不在后台联网更新。
 - 自定义文件或被用户修改过的 Skill 会保留。请先备份并比对，确认后再替换。以前安装过五个分开的旧技能时，请先将它们备份到技能搜索路径以外，以免重复触发。
 - 更换 Node 安装位置后请重新执行 setup，更新客户端保存的路径。
+
+## 脚本读取 JSON
+
+加上 `--json` 后，脚本可从标准输出读取一份不含凭据的 JSON。
+
+```sh
+ndct setup --client list --json
+ndct setup --client cursor --dry-run --json
+ndct status --json
+ndct projects --json
+ndct skill status --json
+ndct update --check --json
+```
+
+- 客户端列表是数组，每项包含路径和文件是否存在的标记 `exists`。指定客户端时，查看 `action`（`created`、`updated` 或 `unchanged`）和 `dryRun`。预览时可在 `preview` 中查看将写入的条目。
+- 当前目录未绑定时，`status` 退出码为 2，Core 核验失败时为 1。任一密钥核验失败时，`projects` 退出码为 1。这些情况下仍可读取 JSON，检查 `verified` 和 `error`。
+- `skill install`、`skill update` 和 `skill remove` 也支持 `--json`。`update [URL]` 输出 JSON 时必须加 `--check`，只查询版本、包大小和 SHA-256，不安装更新。
 
 ## 更换已轮转的密钥
 

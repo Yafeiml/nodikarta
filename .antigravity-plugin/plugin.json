@@ -1,0 +1,16 @@
+{
+  "name": "nodicarta",
+  "displayName": "Nodicarta · 脉络",
+  "version": "3.1.0",
+  "description": "Resume a project, check the original evidence and record confirmed changes with Nodicarta Core.",
+  "author": { "name": "Yafeiml" },
+  "repository": "https://github.com/Yafeiml/nodikarta",
+  "license": "MIT",
+  "logo": "docs/design/brand/nodicarta.svg",
+  "skills": "./skills",
+  "suggestedPrompts": [
+    "帮我接手当前项目，列出现行决定、待办和还需确认的事项。",
+    "核对这项决定的原文依据，标明引用的版本和无法核实的细节。",
+    "把本次已确认的变更同步到获准的项目记录，核对回执并告诉我保存结果。"
+  ]
+}

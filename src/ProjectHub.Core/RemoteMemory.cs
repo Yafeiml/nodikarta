@@ -87,8 +87,10 @@ internal static class RemoteMemory
             });
             filters.AddCallToolFilter(next => async (request, ct) =>
             {
-                var activity = request.Services!.GetRequiredService<IHttpContextAccessor>().HttpContext!
-                    .Features.Get<CoreActivityRequest>()!;
+                var http = request.Services!.GetRequiredService<IHttpContextAccessor>().HttpContext!;
+                var activity = http.Features.Get<CoreActivityRequest>()!;
+                var identity = http.Features.Get<ChannelIdentity>();
+                ConnectorAccess? grant = null;
                 activity.Action = request.Params?.Name switch
                 {
                     "get_project_brief" => "project.brief",
@@ -125,13 +127,11 @@ internal static class RemoteMemory
                 activity.IsRead = activity.Action is not ("knowledge.commit" or "memory.check" or "asset.publish" or "memory.propose" or "memory.review" or "feedback.submit" or "feedback.confirm" or "feedback.claim" or "feedback.analysis" or "publication.propose" or "api.propose");
                 try
                 {
-                    var http = request.Services!.GetRequiredService<IHttpContextAccessor>().HttpContext!;
                     var session = request.Services!.GetRequiredService<ConnectorSession>();
                     if (request.Params is { Name: not "list_projects" } tool)
                     {
-                        var grant = SelectProject(session,tool.Arguments);
+                        grant = SelectProject(session,tool.Arguments);
                         SetActivity(activity,grant);
-                        var identity=http.Features.Get<ChannelIdentity>();
                         if (!Permitted(grant,tool.Name,activity.IsRead,identity))
                             throw new MemoryApiError(403,"forbidden","Tool not authorized for this project.");
                         if (grant.Audience=="support") ValidateFeedbackArguments(tool.Name,tool.Arguments);
@@ -154,7 +154,8 @@ internal static class RemoteMemory
                 {
                     activity.Failure = error.Code;
                     return new CallToolResult { IsError = true,
-                        Content = [new TextContentBlock { Text = error.Code + " " + error.Message }] };
+                        Content = [new TextContentBlock { Text = error.Code + " " + error.Message }],
+                        StructuredContent = ErrorDetails(error, request.Params?.Name, grant, identity) };
                 }
                 catch (Exception ex)
                 {
@@ -165,6 +166,48 @@ internal static class RemoteMemory
                 }
             });
         });
+    }
+
+    private static JsonElement ErrorDetails(MemoryApiError error, string? tool, ConnectorAccess? grant, ChannelIdentity? identity)
+    {
+        (string hint, string? nextTool) = error.Code switch
+        {
+            "forbidden" => ("当前密钥在该项目没有此权限。请用 list_projects 核对 accessMode 和 audience。", "list_projects"),
+            "version_conflict" => tool switch
+            {
+                "submit_knowledge_commit" or "propose_knowledge_change" =>
+                    ("用 get_knowledge_history 核对最新修订，合并变更后以最新 baseVersion 和新 requestId 提交。", "get_knowledge_history"),
+                "propose_api_change" =>
+                    ("用 list_project_apis 查询 history=true，核对含草稿的最新版本后更新 baseVersion。", "list_project_apis"),
+                "propose_publication" =>
+                    ("用 list_publications 查询 history=true，核对来源版本和已有草稿。修改内容时使用新 requestId。", "list_publications"),
+                "confirm_feedback_result" =>
+                    ("用 get_feedback_status 核对工单当前状态和版本，再确认处理结果。", "get_feedback_status"),
+                "submit_feedback" => ("重试需保持内容与 requestId 一致。新反馈请使用新的 UUID。", null),
+                _ => ("请用 get_memory_receipt 核对原请求的处理结果。", "get_memory_receipt")
+            },
+            "not_found" => ("当前项目中找不到该 ID 或版本。请先核对最新列表，再复制准确的 ID 和版本。", null),
+            "request_in_use" or "idempotency_conflict" =>
+                ("该 requestId 已被其他内容占用。用 get_memory_receipt 核对原请求，新内容请使用新的 UUID。", "get_memory_receipt"),
+            "observation_confirmation_required" =>
+                ("修订实测结论时请显式提供 validity.kind=observation、subject、带时区的 observedAt 和 evidence。", null),
+            "invalid_argument" => ("请对照工具的参数定义核对必填字段、格式和取值范围。", null),
+            _ => ("请按错误消息核对请求和当前项目状态。", null)
+        };
+        hint = error.Hint ?? hint;
+        nextTool = error.NextTool ?? nextTool;
+
+        // A key may have wider rights on other projects. Only suggest visible
+        // read tools on this grant, and suppress the matching hint as a unit.
+        if (nextTool is not (null or "list_projects") && (grant is null ||
+            !Registered.Any(t => t.Name == nextTool && t.ReadOnly) || !Permitted(grant, nextTool, true, identity)))
+        {
+            hint = "请核对当前项目中的最新状态和请求内容。";
+            nextTool = null;
+        }
+        var details = new JsonObject { ["code"] = error.Code, ["message"] = error.Message, ["hint"] = hint };
+        if (nextTool != null) details["nextTool"] = nextTool;
+        return JsonSerializer.SerializeToElement(new { error = details });
     }
 
     private static McpClient? ReportedClient(JsonRpcMessage message)
@@ -249,7 +292,11 @@ internal static class RemoteMemory
     }
 
     private static MemoryApiError InvalidProject() =>
-        new(400,"invalid_argument","Use list_projects and pass one exact projectId to each project tool.");
+        new(400,"invalid_argument","Use list_projects and pass one exact projectId to each project tool.")
+        {
+            Hint = "先调用 list_projects，选择目标项目并传入准确的 projectId。",
+            NextTool = "list_projects"
+        };
 
     private static ConnectorAccess SelectProject(ConnectorSession session,IDictionary<string,JsonElement>? args)
     {

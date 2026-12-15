@@ -1,3 +1,8 @@
 *.sh text eol=lf
 launcher/*.cjs text eol=lf
 skills/nodicarta/**/*.md text eol=lf
+/server.json text eol=lf
+/.claude-plugin/*.json text eol=lf
+/.cursor-plugin/*.json text eol=lf
+/.antigravity-plugin/plugin.json text eol=lf
+/gemini-extension.json text eol=lf

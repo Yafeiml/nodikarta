@@ -1,0 +1,15 @@
+{
+  "name": "nodicarta",
+  "owner": { "name": "Yafeiml" },
+  "plugins": [
+    {
+      "name": "nodicarta",
+      "source": "./",
+      "version": "3.1.0",
+      "description": "Shared project memory, source verification and handoffs with Nodicarta Core.",
+      "repository": "https://github.com/Yafeiml/nodikarta",
+      "license": "MIT",
+      "skills": "./skills"
+    }
+  ]
+}

@@ -26,7 +26,7 @@ public sealed class PublicationsModel(CoreStore store) : PageModel
         }
         else Projects=await store.ListProjectsAsync(Owner);
         ProjectId=projectId; Filter=filter; Number=number; Query=q?.Trim()??"";
-        (Publications,TotalCount,ApprovableDraftCount)=await store.PublicationsAsync(Owner,projectId,filter,AdminUi.Offset(number));
+        (Publications,TotalCount,ApprovableDraftCount)=await store.PublicationsAsync(Owner,projectId,filter,AdminUi.Offset(number),Query);
         return Page();
     }
     public async Task<IActionResult> OnPostPolicyAsync([FromForm] Guid projectId,[FromForm] string mode)

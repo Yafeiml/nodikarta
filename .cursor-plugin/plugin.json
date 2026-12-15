@@ -1,0 +1,9 @@
+{
+  "name": "nodicarta",
+  "version": "3.1.0",
+  "description": "Resume a project, check the original evidence and record confirmed changes with Nodicarta Core.",
+  "repository": "https://github.com/Yafeiml/nodikarta",
+  "license": "MIT",
+  "logo": "docs/design/brand/nodicarta.svg",
+  "skills": "./skills"
+}

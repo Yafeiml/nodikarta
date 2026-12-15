@@ -81,14 +81,21 @@
 
 ## 开始使用
 
-脉络 Core 3.0.6 在一台持续在线的主机上保存项目决定、依据和共享原件。每个智能体单独授权，接手的一端无需持有项目源码。
+脉络 Core 3.1.0 在一台持续在线的主机上保存项目决定、依据和共享原件。每个智能体单独授权，接手的一端无需持有项目源码。
+
+**3.1.0 新功能**
+
+- 运行 `ndct setup --client cursor` 即可为 Cursor 写入 stdio 配置。用 `ndct setup --client list --json` 查看支持的客户端。
+- 提议公开答复时，`similarQuestions` 可附上最多 8 条脱敏的相似问法。用户可以直接用不加空格的中文整句检索，结果只展示获准公开的内容。
+- [MCP 指南](docs/operations/CORE_REMOTE_MCP.zh-CN.md)介绍了结构化错误中的处理提示，以及如何根据权限核对建议调用的工具。
+- [MCP Registry 清单](server.json)提供本机启动器配置和远程连接示例。填写凭据前请将示例地址换成自己的 Core 地址。[Claude Code](.claude-plugin/plugin.json)、[Cursor](.cursor-plugin/plugin.json)、[Antigravity](.antigravity-plugin/plugin.json) 和 [Gemini CLI](gemini-extension.json) 的清单共用[同一份 Skill](skills/nodicarta/SKILL.md)。
 
 已有 Core 时，请先[备份并升级](deploy/public/README.zh-CN.md#备份升级和还原)。原密钥会保留内部权限，请逐一核查对客机器人的授权。
 
 **1. 安装 Core 和数据库。** 准备一台已装好 Docker Engine、Docker Compose 插件和 curl 的 Linux x86-64 主机，运行下面这一条命令。安装器会启动 Core 和 PostgreSQL，自动生成数据库密码并为 Core 配好连接。
 
 ```sh
-(installer=$(mktemp) && trap 'rm -f "$installer"' EXIT && curl -fsSL https://raw.githubusercontent.com/Yafeiml/nodikarta/v3.0.6/deploy/public/install.sh -o "$installer" && sh "$installer")
+(installer=$(mktemp) && trap 'rm -f "$installer"' EXIT && curl -fsSL https://raw.githubusercontent.com/Yafeiml/nodikarta/v3.1.0/deploy/public/install.sh -o "$installer" && sh "$installer")
 ```
 
 **2. 打开 Core 网页。** 安装完成后，终端会显示网页地址和一次性安装码。在浏览器打开这个地址，输入安装码，创建管理员账号。登录后，点「项目 → 创建项目」。
@@ -104,10 +111,10 @@ API 密钥只显示一次，请在关闭弹窗前存入客户端密钥设置。�
 **一台电脑上有多个项目目录。** 准备 Node.js 22 或更高版本，在 PowerShell 7 或 Unix 终端安装[轻量启动器](launcher/README.zh-CN.md)。运行下方命令即可安装或更新启动器和受管 Skill。
 
 ```sh
-npm install -g --ignore-scripts --allow-remote=root https://github.com/Yafeiml/nodikarta/releases/download/v3.0.6/nodicarta-3.0.6.tgz && nodicarta setup
+npm install -g --ignore-scripts --allow-remote=root https://github.com/Yafeiml/nodikarta/releases/download/v3.1.0/nodicarta-3.1.0.tgz && nodicarta setup
 ```
 
-将安装命令输出的 `nodicarta mcp` 标准输入输出（stdio）配置加入客户端一次。在任意目录运行以下命令。
+将安装命令输出的 `nodicarta mcp` 标准输入输出（stdio）配置加入客户端一次，也可以[用启动器写入配置](launcher/README.zh-CN.md)。在任意目录运行以下命令。
 
 ```sh
 ndct

@@ -36,7 +36,7 @@ public sealed partial class CoreStore
             WHERE $2::uuid IS NULL OR o.created_at<a.created_at OR (o.created_at=a.created_at AND o.item_id>a.item_id)
             ORDER BY o.created_at DESC,o.item_id LIMIT {OpenHandoffPageSize + 1} OFFSET $3
         ), issues AS (
-            SELECT s.*,f.issue FROM summary s CROSS JOIN LATERAL (
+            SELECT s.item_id,s.version,s.title,s.created_at,f.issue FROM summary s CROSS JOIN LATERAL (
                 SELECT 'duplicate' AS issue WHERE s.duplicates>1
                 UNION ALL SELECT 'scope_review' WHERE s.same_scope>1 AND s.kind='decision' AND s.duplicates=1
                 UNION ALL SELECT 'missing_evidence' WHERE s.missing_evidence
@@ -46,6 +46,15 @@ public sealed partial class CoreStore
                     WHERE r.project_id=$1 AND r.item_id=s.item_id AND r.knowledge_version=s.version
                     AND r.role='used' AND v.version>r.asset_version)
             ) f
+            UNION ALL
+            SELECT item_id,version,title,created_at,'stale_handoff'
+            FROM open_items WHERE created_at<clock_timestamp()-interval '30 days'
+            UNION ALL
+            -- A replaced source is absent from summary but its hidden publications still need review.
+            SELECT v.item_id,v.version,d.title,v.created_at,'stale_publication'
+            FROM projecthub.publication_drafts d JOIN latest v
+                ON (v.project_id,v.item_id)=(d.project_id,d.item_id)
+            WHERE d.project_id=$1 AND d.state='live' AND NOT ({CurrentSource})
         ), topics AS (
             SELECT kind,scope,count(*) AS total,max(created_at) AS changed,
                 (array_agg(item_id ORDER BY created_at DESC,item_id))[1] AS latest_id,
@@ -65,9 +74,11 @@ public sealed partial class CoreStore
                 'kind',kind,'scope',scope,'count',total,'itemId',latest_id,'title',title)) ORDER BY changed DESC,latest_id)
                 FROM topics),'[]'::jsonb),
             'issues',coalesce((SELECT jsonb_agg(jsonb_build_object('itemId',item_id,'version',version,
-                'title',title,'issue',issue) ORDER BY created_at DESC,item_id,issue)
-                FROM (SELECT * FROM issues ORDER BY created_at DESC,item_id,issue LIMIT 30) recent),'[]'::jsonb),
+                'title',title,'issue',issue) ORDER BY created_at DESC,item_id,issue,title)
+                FROM (SELECT * FROM issues ORDER BY created_at DESC,item_id,issue,title LIMIT 30) recent),'[]'::jsonb),
             'issueCount',(SELECT count(*) FROM issues),
+            'stalePublicationCount',(SELECT count(*) FROM issues WHERE issue='stale_publication'),
+            'staleHandoffCount',(SELECT count(*) FROM issues WHERE issue='stale_handoff'),
             'total',(SELECT count(*) FROM summary))
         WHERE $2::uuid IS NULL OR EXISTS (SELECT 1 FROM anchor)
         """;

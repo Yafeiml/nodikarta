@@ -186,9 +186,9 @@ async function main(webCheck) {
         await submitForm('/login',{username:'fixture',password});
         if (webCheck) {
             assert.ok(!previous, 'Supply only the current published Core DLL for UI checks');
-            const restartBinary = async binary => {
+            const restartBinary = async (binary = dll, overrides = {}) => {
                 await stop();
-                await start('', {}, resolve(binary));
+                await start('', overrides, resolve(binary));
             };
             return await webCheck({origin, cookies, admin, submitForm, data, restartBinary});
         }

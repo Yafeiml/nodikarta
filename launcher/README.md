@@ -4,6 +4,10 @@ English · [简体中文](README.zh-CN.md) · [Remote MCP](../docs/operations/CO
 
 Add each API key once and bind each project folder separately. The client starts this stdio process on demand. It has no tray, background service or offline queue. Hosted agents can [connect directly](../docs/operations/CORE_REMOTE_MCP.md#connect-two-agents).
 
+In 3.1.0, [configure a client](#configure-an-mcp-client) with `ndct setup --client cursor` or preview the change with `--dry-run --json`. The repository also includes [server.json](../server.json) for the MCP Registry and Skill manifests for Claude Code, Cursor, Antigravity and Gemini CLI. Keep the Core address and credentials in your own client settings when connecting directly.
+
+With Core 3.1.0, agents can look up public answers using unspaced Chinese questions. Editors can add up to eight redacted phrasings in `similarQuestions`. For failed MCP calls, check [structured error hints](../docs/operations/CORE_REMOTE_MCP.md#read-structured-mcp-errors) before retrying.
+
 ## Install and update
 
 Use Node.js 22+ and npm. Windows also needs PowerShell 7 (`pwsh.exe`) for Windows user credential protection. Run this in PowerShell 7 or a POSIX shell.
@@ -11,12 +15,12 @@ Use Node.js 22+ and npm. Windows also needs PowerShell 7 (`pwsh.exe`) for Window
 Download the launcher under **Connectors → Workspace binding** in Core. From the download folder, run the following command.
 
 ```sh
-npm install -g --ignore-scripts ./nodicarta-3.0.6.tgz && nodicarta setup
+npm install -g --ignore-scripts ./nodicarta-3.1.0.tgz && nodicarta setup
 ```
 
 Upgrading from 2.x? Install the matching package after upgrading Core. Check `ndct v`, `ndct k s` and `ndct p`. In each bound folder, run `ndct s` and reconnect MCP. Existing bindings keep their scope unless a project grant has changed. See [legacy keys](#upgrade-an-existing-login) before adding projects to a 2.1.2 key.
 
-Launcher 3.0.6 uses the system display language for help, prompts and errors. Chinese locales use Simplified Chinese. All other locales use English. On Linux the lookup order is `LC_ALL`, `LC_MESSAGES`, then `LANG`. Command names, project names and MCP data stay unchanged.
+Launcher 3.1.0 uses the system display language for help, prompts and errors. Chinese locales use Simplified Chinese. All other locales use English. On Linux the lookup order is `LC_ALL`, `LC_MESSAGES`, then `LANG`. Command names, project names and MCP data stay unchanged.
 
 Run `ndct up --check` to see the available version. To install it, run `ndct up`, review the source and version, and confirm. Use `ndct up https://core.example.org` to specify a trusted self-hosted or cloud Core. Without a URL, the launcher uses `NODICARTA_UPDATE_URL` first, then your saved Core addresses. If Core lacks the automatic update endpoint, download the package manually from **Connectors**.
 
@@ -56,12 +60,45 @@ The original `login`, `logout` and `--login` syntax still works. Pass the full l
 
 Use `ndct b PROJECT_ID --path "D:\Work\Project A"` for another directory. In an interactive terminal, `ndct b` lists the projects, local key IDs and permissions when several choices are available. Type a number to select one or press Enter to cancel. In scripts use `ndct b PROJECT_ID`, adding `--key-id KEY_ID` when multiple keys grant access. Changing an existing binding from the command line still requires `--replace`.
 
-Setup installs the bundled Skill under `~/.agents/skills/nodicarta` and prints a credential-free MCP configuration. Merge the server entry into your client's **private user settings** once. If it uses a different format, copy the printed command and arguments into a stdio server named `nodicarta`. The equivalent executable is `nodicarta mcp`. Keep the command independent of project files. Remove redundant global remote connectors for these same projects. Do not set a fixed working directory.
+## Configure an MCP client
 
-- Use `nodicarta setup --no-skill` to print the configuration alone.
+List the default configuration paths, preview the change for Cursor, then apply it.
+
+```sh
+ndct setup --client list
+ndct setup --client cursor --dry-run
+ndct setup --client cursor
+```
+
+Replace `cursor` with `vscode`, `claude-desktop`, `windsurf`, `cline`, `trae`, `opencode` or `codex`. You can also write `--client=cursor`. Use `--config-path FILE` to override the selected client's path. Listing and previewing leave both the client and Skill untouched.
+
+Setup writes only the `nodicarta` stdio command and arguments, without credentials. It preserves other servers and settings, backs up an existing file to `<file>.nodicarta.bak` before replacing it, and leaves a matching entry unchanged. It refuses to overwrite malformed JSON or write through symbolic links.
+
+Without `--client`, `ndct setup` still prints the `mcpServers` JSON for manual setup. Merge the entry into your client's **private user settings**. The client starts `nodicarta mcp` over stdio. Running it directly in an interactive terminal displays guidance and exits. Run `ndct` for the menu. Keep the command independent of project files. Remove redundant global remote connectors for these same projects. Do not set a fixed working directory.
+
+By default, setup also installs or updates the bundled Skill under `~/.agents/skills/nodicarta`.
+
+- Add `--no-skill` to skip Skill sync, for example `ndct setup --client cursor --no-skill`. Use `nodicarta setup --no-skill` to print the configuration alone.
 - Use `nodicarta setup --skills-dir PATH` for another client's skills directory. Use that same option with subsequent Skill commands.
 - Run `nodicarta skill status`, `nodicarta skill update` or `nodicarta skill remove` to inspect, sync from the installed launcher or remove the managed copy. The launcher does not check for updates in the background. Setup preserves modified files and other skills. Compare and back up local changes before replacing a custom copy.
 - If your Node installation moves, run setup again and replace its old command. If you use the previous five separate skills, back them up outside your skill discovery path before enabling the combined Skill.
+
+## JSON output for scripts
+
+Use `--json` to read a single JSON value from standard output without credentials.
+
+```sh
+ndct setup --client list --json
+ndct setup --client cursor --dry-run --json
+ndct status --json
+ndct projects --json
+ndct skill status --json
+ndct update --check --json
+```
+
+- The client list is an array with paths and an `exists` flag. For a specific client, check `action` (`created`, `updated` or `unchanged`) and `dryRun`. A dry run includes a `preview` of the entry.
+- `status` exits with code 2 for an unbound folder and 1 if Core verification fails. `projects` exits with code 1 if any key fails verification. Read the JSON even on those exits and check `verified` and `error`.
+- `skill install`, `skill update` and `skill remove` also accept `--json`. For `update [URL]`, JSON requires `--check` and reports the version, size and SHA-256 without installing anything.
 
 ## Replace a rotated key
 

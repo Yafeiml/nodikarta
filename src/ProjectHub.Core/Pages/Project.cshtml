@@ -107,6 +107,36 @@ else
             @foreach(var link in Model.References){<div class="detail-row"><span class="status quiet">@AdminUi.Role(link.Role)</span><div class="grow"><a asp-route-id="@p.Id" asp-route-tab="@(assets?"knowledge":"assets")" asp-route-objectId="@link.Id" asp-route-version="@link.Version">@link.Name · v@(link.Version)</a>@if(link.Locator is not null){<small>@link.Locator</small>}</div></div>}
             @if(Model.References.Count==0){<p class="empty">@T("暂无已记录的版本引用。", "No version references recorded.")</p>}
         </section>
+        @if (!assets && Model.Impact is { } impact &&
+            (impact.Publications.Count > 0 || impact.Supersedes is not null || impact.SupersededBy.Count > 0))
+        {
+            <section class="panel">
+                <div class="panel-head"><h2>@T("关联影响", "Related impact")</h2></div>
+                @foreach (var pub in impact.Publications)
+                {
+                    var (tone, label) = (pub.State, pub.Current) switch
+                    {
+                        ("live", true) => ("good", T("已发布", "Published")),
+                        ("live", false) => ("bad", T("来源已变化 · 不可见", "Source changed · Hidden")),
+                        ("draft", _) => ("bad", T("待审核", "Pending")),
+                        _ => ("quiet", T("已撤回", "Withdrawn"))
+                    };
+                    <div class="detail-row impact-row">
+                        <span class="status @tone">@label</span>
+                        <a asp-page="/Publications" asp-route-projectId="@p.Id" asp-route-q="@pub.Title"
+                           title="@pub.Title"><span>@pub.Title</span> · v@(pub.SourceVersion)</a>
+                    </div>
+                }
+                @if (impact.Supersedes is { } pred)
+                {
+                    await DecisionImpact(pred, T("取代旧决定", "Supersedes"));
+                }
+                @foreach (var next in impact.SupersededBy)
+                {
+                    await DecisionImpact(next, T("已被取代", "Superseded by"));
+                }
+            </section>
+        }
         @{await ResourceTable();}
         </div>
     }
@@ -133,6 +163,15 @@ else
     }
 }
 @{
+    async Task DecisionImpact(AdminDecisionLink decision, string label)
+    {
+        <div class="detail-row impact-row">
+            <span class="status quiet">@label</span>
+            <a asp-page="/Project" asp-route-id="@p.Id" asp-route-tab="knowledge" asp-route-objectId="@decision.ItemId"
+               asp-route-version="@decision.Version" title="@decision.Title"><span>@decision.Title</span> · v@(decision.Version)</a>
+        </div>
+    }
+
     void PreviewButton(Guid assetId, long version, string? name, string? fileName, string? contentType, long size, bool thumbnail)
     {
         var route = new { id = p.Id, assetId, version };

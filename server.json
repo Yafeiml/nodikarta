@@ -1,0 +1,37 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.yafeiml/nodikarta",
+  "title": "Nodicarta · 脉络",
+  "description": "Share project decisions, verify sources and find approved answers on your own Nodicarta Core.",
+  "version": "3.1.0",
+  "repository": {
+    "url": "https://github.com/Yafeiml/nodikarta",
+    "source": "github"
+  },
+  "websiteUrl": "https://github.com/Yafeiml/nodikarta",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "nodicarta",
+      "version": "3.1.0",
+      "transport": { "type": "stdio" },
+      "packageArguments": [
+        { "type": "positional", "value": "mcp" }
+      ]
+    }
+  ],
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://core.example.org/mcp",
+      "headers": [
+        {
+          "name": "Authorization",
+          "description": "Replace the example URL with your Core endpoint first. Enter Bearer followed by a space and your API key.",
+          "isRequired": true,
+          "isSecret": true
+        }
+      ]
+    }
+  ]
+}

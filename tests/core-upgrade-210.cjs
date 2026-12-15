@@ -1,4 +1,4 @@
-// node tests/core-upgrade-210.cjs [published 2.x or 3.0.x schema 14–18 DLL] <candidate Core DLL>
+// node tests/core-upgrade-210.cjs [published 2.x or 3.0.x schema 12–19 DLL] <candidate Core DLL>
 // Both services run in sequence on the fixture's loopback port and disposable database.
 const assert = require('node:assert/strict');
 const {randomBytes, randomUUID} = require('node:crypto');
@@ -20,13 +20,14 @@ async function main() {
     // core-activity reserves the optional second argument for the older schema-10 migration.
     const candidate = resolve(process.argv.pop());
     const previous = buildVersion(process.argv[2]);
-    assert.ok(['2.0.0','2.1.2','2.2.6','3.0.0','3.0.4'].includes(previous));
+    assert.ok(['2.0.0','2.1.2','2.2.6','3.0.0','3.0.4','3.0.5','3.0.6'].includes(previous));
     const current = readFileSync(resolve(__dirname,'../src/ProjectHub.Core/ProjectHub.Core.csproj'),'utf8')
         .match(/<Version>([^<]+)<\/Version>/)[1];
     assert.equal(buildVersion(candidate),current);
     await runFixture(async ({origin, admin, submitForm, data, restartBinary}) => {
         const original=data('SELECT max(version) FROM schema_version');
-        if (previous==='3.0.4') assert.equal(original,'18');
+        if (previous==='3.0.5' || previous==='3.0.6') assert.equal(original,'19');
+        else if (previous==='3.0.4') assert.equal(original,'18');
         else if (previous==='3.0.0') assert.ok(['14','15','16','17'].includes(original));
         else assert.equal(original, previous==='2.2.6'?'13':'12');
         const projectRequest = randomUUID();
@@ -77,11 +78,13 @@ async function main() {
         const ledger = () => data(`SELECT count(*) FROM audit_log WHERE connector_id='${writer.id}'
             AND request_id='${change.requestId}' AND action='knowledge.commit' AND result='success'`);
         assert.equal(ledger(), '1');
-        const publicRows=()=>data(`SELECT * FROM publication_drafts WHERE project_id='${projectId}' ORDER BY id`);
-        let priorFeedback, priorPublication;
+        // Compare every pre-existing column, checking the newly added array separately.
+        const publicRows=()=>data(`SELECT to_jsonb(d)-'similar_questions' FROM publication_drafts d
+            WHERE project_id='${projectId}' ORDER BY id`);
+        let priorFeedback, priorPublication, oldProposal;
         if (Number(original)>=14) {
-            const draft=await writer.tool('propose_publication',{requestId:randomUUID(),commitId:saved.commitId,
-                title:'Printing',body:'Green ink is available.'});
+            oldProposal={requestId:randomUUID(),commitId:saved.commitId,title:'Printing',body:'Green ink is available.'};
+            const draft=await writer.tool('propose_publication',oldProposal);
             const approval=await admin('/publications?handler=Review',{method:'POST',body:new URLSearchParams({
                 __RequestVerificationToken:csrf,projectId,id:draft.id,decision:'publish'
             })});
@@ -134,8 +137,18 @@ async function main() {
         assert.equal(launcher.version, current);
         assert.equal(launcher.fileName, `nodicarta-${current}.tgz`);
         assert.equal(typeof launcher.available, 'boolean');
-        assert.equal(data('SELECT max(version) FROM schema_version'), '19');
-        if (priorPublication!==undefined) assert.equal(publicRows(),priorPublication,'Published row changed during migration');
+        assert.equal(data('SELECT max(version) FROM schema_version'), '20');
+        assert.equal(data('SELECT count(*) FROM schema_version WHERE version=19'),'1');
+        console.log('PASS Core '+previous+' schema '+original+' upgraded to Core '+current+' schema 20');
+        if (priorPublication!==undefined) {
+            assert.equal(publicRows(),priorPublication,'Published row changed during migration');
+            const [existing]=(await reader.tool('list_publications',{query:'Green ink'})).items;
+            assert.equal(existing.title,oldProposal.title);
+            assert.equal(existing.state,'live');
+            assert.deepEqual(existing.similarQuestions,[]);
+            assert.deepEqual(await writer.tool('propose_publication',oldProposal),
+                {id:existing.id,state:'live',requestId:oldProposal.requestId});
+        }
         // The live index must allow sibling titles but reject normalized duplicates.
         assert.equal(data(`WITH inserted AS (INSERT INTO publication_drafts
             (id,project_id,item_id,source_version,title,body,author_id,request_id,state,published_at)
@@ -143,7 +156,16 @@ async function main() {
                 '${writer.id}',gen_random_uuid(),'live',now() FROM (VALUES ('Pickup'),(' PICKUP '),('Delivery')) t(title)
             ON CONFLICT (project_id,item_id,lower(btrim(title))) WHERE state='live' DO NOTHING RETURNING 1)
             SELECT count(*) FROM inserted`),'2');
-        console.log('PASS schema '+original+' to 19, live title uniqueness'+
+        assert.equal(data(`SELECT count(*) FROM publication_drafts WHERE similar_questions IS DISTINCT FROM '{}'::text[]`),'0');
+        const siblings=(await reader.tool('list_publications',{query:'Ready in two days'})).items;
+        assert.deepEqual(siblings.map(row=>row.similarQuestions),[[],[]]);
+        const similarQuestions=['When can I collect my order?'];
+        const added=await writer.tool('propose_publication',{requestId:randomUUID(),commitId:saved.commitId,
+            title:'Collection hours',body:'Open on weekdays.',similarQuestions});
+        assert.equal(added.state,'draft');
+        const found=await reader.tool('list_publications',{history:true,query:'collect my order'});
+        assert.deepEqual(found.items.map(row=>[row.id,row.similarQuestions]),[[added.id,similarQuestions]]);
+        console.log('PASS schema '+original+' to 20, live title uniqueness, empty defaults and searchable new questions'+
             (priorPublication===undefined?'':', existing publication preserved'));
         assert.equal(data(`SELECT api_approval,publication_approval FROM projects WHERE id='${projectId}'`),'manual|manual');
         const protectedCount=data('SELECT count(*) FROM connector_keys WHERE protected_token IS NOT NULL');

@@ -2,7 +2,7 @@
 
 [English](CORE_REMOTE_MCP.md) · [部署指南](../../deploy/public/README.zh-CN.md)
 
-Core 3.0.6 支持一把 API 密钥访问多个项目，同一个项目也可以授权给多把密钥。[每个项目可单独选择权限](WORKSPACE_3.md#逐项目选择权限)。接手的智能体无需持有项目源码。
+Core 3.1.0 支持一把 API 密钥访问多个项目，同一个项目也可以授权给多把密钥。[每个项目可单独选择权限](WORKSPACE_3.md#逐项目选择权限)。接手的智能体无需持有项目源码。
 
 侧栏有三个主入口。「项目」始终打开完整项目列表，「团队成员」管理人员和分组，「智能体接入」管理 API 密钥。从列表或「常用项目」打开项目后，可切换八个页签，包括接口清单、反馈中心和公开资料。
 
@@ -10,6 +10,8 @@ Core 3.0.6 支持一把 API 密钥访问多个项目，同一个项目也可以�
 
 - **云端智能体或直连客户端。** 支持 Streamable HTTP 和 `Authorization` 请求头的客户端可[直连 Core](#连接两个智能体)。调用时指定项目，切换目录不会改变直连授权。
 - **一台电脑上有多个项目目录。** [使用启动器绑定目录](#绑定本地项目目录)，客户端只需配置一条 stdio 命令。避免同时在全局启用各项目的直连配置，否则智能体离开绑定目录后仍能通过这些连接器访问项目。
+
+[MCP Registry 清单](../../server.json)列出两种连接方式。直连时，请先将 `https://core.example.org/mcp` 换成自己的 Core 端点，再填写凭据。[Claude Code](../../.claude-plugin/plugin.json)、[Cursor](../../.cursor-plugin/plugin.json)、[Antigravity](../../.antigravity-plugin/plugin.json) 和 [Gemini CLI](../../gemini-extension.json) 的清单加载同一份 Skill，MCP 访问权限需单独配置。
 
 升级前请[备份数据库、网页登录密钥和部署配置](../../deploy/public/README.zh-CN.md#备份升级和还原)。回滚到旧版需要恢复相匹配的数据库备份。
 
@@ -20,10 +22,12 @@ Core 3.0.6 支持一把 API 密钥访问多个项目，同一个项目也可以�
 1. **下载并安装启动器与 Skill**。在智能体所在的电脑上准备 Node.js 22 或更高版本，Windows 需使用 PowerShell 7。从「智能体接入 → 目录绑定」下载[启动器](../../launcher/README.zh-CN.md)，在下载目录运行以下命令。
 
    ```sh
-   npm install -g --ignore-scripts ./nodicarta-3.0.6.tgz && ndct setup
+   npm install -g --ignore-scripts ./nodicarta-3.1.0.tgz && ndct setup
    ```
 
-   将终端输出的 stdio 配置合并到客户端一次。之后随时可在 `ndct` 中选「9 查看 MCP 配置」。选「11 检查或更新启动器」可更新启动器和受管 Skill。只需同步内置 Skill 时选「7 检查或更新 Skill」。
+   将终端输出的 stdio 配置合并到客户端一次，也可以让启动器写入配置。运行 `ndct setup --client list` 查看支持的客户端。以 Cursor 为例，先用 `ndct setup --client cursor --dry-run --json` 预览，再运行 `ndct setup --client cursor` 写入。修改已有文件前，启动器会先备份。脚本可加 `--json` 读取不含凭据的结果。
+
+   之后随时可在 `ndct` 中选「9 查看 MCP 配置」。选「11 检查或更新启动器」可更新启动器和受管 Skill。只需同步内置 Skill 时选「7 检查或更新 Skill」。
 2. **打开 `ndct` 控制台添加密钥并绑定目录**。在项目根目录运行 `ndct`，选「1 添加密钥」（`/login`），输入从「智能体接入 → 目录绑定」复制的 Core 地址。公网必须使用 HTTPS。使用[可信局域网的 HTTP 地址](../../launcher/README.zh-CN.md#自托管地址)时，请填写私有 IPv4 地址，核对地址并确认明文传输风险。在隐藏输入框粘贴 API 密钥，按提示选择当前目录和项目，回车确认。
 
    其他项目只需进入对应的根目录运行 `ndct`，选「2 绑定或切换项目」（`/bind`）。若有多把密钥可访问同一项目，再选要使用的密钥。每个目录获得独立的单项目凭据。
@@ -56,7 +60,7 @@ Core 3.0.6 支持一把 API 密钥访问多个项目，同一个项目也可以�
 
 1. 在「智能体接入 → 新建密钥」为各智能体分别创建密钥。例如，给编辑在甲项目选「内部资料 · 读写」，在乙项目选「内部资料 · 只读」。给公开机器人另建密钥，甲、乙都选「公开资料 · 只读」，仅在乙项目勾选权限框左侧的「含反馈」。这样乙项目显示为「公开资料 · 含反馈」，机器人只能向乙项目提交脱敏反馈。
 2. 点击「生成连接配置」。确认智能体所在的主机能访问弹窗中的地址。跨机器请用 HTTPS，路径为 `/mcp`。若主机名不适用，在 Compose 部署目录的 `.env` 中将 `NODICARTA_PUBLIC_URL` 设为 Core 的完整 HTTPS 根地址，运行 `sudo docker compose up -d --no-build core` 使其生效。该变量对应容器内的 `ProjectHub__PublicUrl`。
-3. 在客户端添加 Streamable HTTP 服务，填入服务地址。自定义请求头时，名称填 `Authorization`，值填 `Bearer <令牌>`。若客户端有专门的 Bearer 令牌输入框，只填令牌本身。Core 3.0.6 还支持[让智能体安装或复制配置](#接入-mcp-客户端)。
+3. 在客户端添加 Streamable HTTP 服务，填入服务地址。自定义请求头时，名称填 `Authorization`，值填 `Bearer <令牌>`。若客户端有专门的 Bearer 令牌输入框，只填令牌本身。Core 3.1.0 还支持[让智能体安装或复制配置](#接入-mcp-客户端)。
 4. 将不含令牌的项目指引加入智能体规则。在新会话中无参数调用 `list_projects`，逐项核对 `projectId`、`accessMode` 和可选的 `audience`。内部权限省略 `audience`，只读和读写的 `accessMode` 分别为 `readOnly` 和 `readWrite`。公开权限的 `accessMode` 均为 `readOnly`，关闭反馈时 `audience` 为 `published`，开启时为 `support`。项目或权限不符时停止操作。
 5. 把 API 密钥存入客户端密钥设置。所有者可在「智能体接入」对自己签发的有效密钥点击「复制密钥」，也可在「管理 → 密钥与权限」查看完整密钥。成员个人密钥仅由成员本人领取。
 
@@ -83,7 +87,7 @@ Core 在所有者创建或轮转密钥时，保存用于鉴权的摘要和经 AS
 - 权限混合时，工具列表中可能有写入工具。Core 按目标项目逐次核验，保存决定、发布原件和提交提议均需对应项目的「内部资料 · 读写」权限。具备「公开资料 · 含反馈」权限的智能体可调用 `submit_feedback`，无需内部权限或聊天平台用户映射。
 - 权限变更会影响这把密钥的所有使用者，对应项目的启动器目录凭据也会失效。项目仍获授权时，在受影响的目录运行 `ndct`，选「2 绑定或切换项目」重新确认，再选「3 核对当前权限」并重连 MCP。取消勾选可移除该项目，点「撤销密钥」则停止该密钥的全部访问。项目历史记录保留。
 
-## Core 3.0.6 的接入与交接检查
+## Core 3.1.0 的接入与交接检查
 
 ### 接入 MCP 客户端
 
@@ -94,6 +98,10 @@ Core 在所有者创建或轮转密钥时，保存用于鉴权的摘要和经 AS
 - **导入 JSON**。若客户端支持 `mcpServers` 和 `"type": "http"`，可点击「复制 JSON 配置」，将新条目合并到客户端的私密配置中。其他格式可按上一步填写。
 
 请求头值和复制的 JSON 都含令牌，不要发到聊天里、写进项目规则或提交到代码库。
+
+### 读取 MCP 结构化错误提示
+
+工具返回 `isError=true` 时，若有 `structuredContent.error`，可读取错误码 `code`、消息 `message` 和处理建议 `hint`。可选的 `nextTool` 指向当前项目允许的读取工具。例如，修订知识遇到 `version_conflict` 时，先用 `get_knowledge_history` 核对最新修订，合并变更后用最新的 `baseVersion` 和新的 `requestId` 提交。文本响应仍保留错误码和消息。
 
 ### 查看活动记录中的客户端
 
@@ -113,9 +121,13 @@ Core 在所有者创建或轮转密钥时，保存用于鉴权的摘要和经 AS
 3. 在「项目 → 记忆检查」翻阅待办与待确认事项。MCP 调用 `get_memory_overview` 首次省略游标，随后将 `openNextCursor` 作为下一次的 `openAfter`，直至游标为空。每页最多 30 项，`openCount` 是全部未结项数。列表会随修订更新，获取新变更时从第一页刷新。
 4. 要核实旧成品的依据，先从 `get_asset_decisions` 找到当时的决定，按条目和修订号读 `get_knowledge_history`。省略 `version` 可读全部修订。新任务还要查 `isCurrent`、`validity.currentDecision` 与适用范围。
 
+查看 `get_memory_overview` 的 `issues`。其中 `stale_handoff` 表示未结交接已超过 30 天没有更新，`stale_publication` 表示公开答复因来源变化而隐藏。在「项目 → 项目记忆 → 条目」打开知识详情，有关联记录时会显示「关联影响」面板。可从这里反查由该条目生成的公开资料及其发布状态，追溯它取代的旧决定或取代它的新决定。
+
 ### 盘点公开资料
 
-只有「内部资料 · 只读」和「内部资料 · 读写」可以调用 `list_publications`。默认仅返回公开智能体当前可检索的答复（`state=live` 且 `sourceCurrent=true`）。用 `query` 筛选公开标题、正文或内部原记录标题。每页最多 50 条，保持筛选条件不变，将 `nextOffset` 作为下一次的 `offset`，直到没有下一页。
+只有「内部资料 · 只读」和「内部资料 · 读写」可以调用 `list_publications`。默认仅返回公开智能体当前可检索的答复（`state=live` 且 `sourceCurrent=true`）。用 `query` 筛选公开标题、正文、相似问法或内部原记录标题。每页最多 50 条，保持筛选条件不变，将 `nextOffset` 作为下一次的 `offset`，直到没有下一页。
+
+具备「内部资料 · 读写」权限时，可在 `propose_publication` 的 `similarQuestions` 数组中填写最多 8 条脱敏问法或别称，不含链接和内部信息。公开检索支持「怎么查看版本」这类中文无空格查询，会匹配相似问法、标题和正文。对外结果仅含标题、答复正文和发布时间。
 
 开启 `history=true` 还可查看待审草稿（`draft`）、已撤回（`withdrawn`）、已拒绝（`rejected`）及已隐藏的答复。若 `live` 条目标记了 `needsRefresh=true`，说明原记录已修订或被取代，旧答复已隐藏。刷新前按 `sourceCommitId` 与现行版本核对，内部依据不得对外提供。提交前核对 `approvalPolicy`，策略为 `auto` 时提交可能直接公开，仅授权拟稿时请保留本地草稿。详见[团队权限与审核](WORKSPACE_3.md#建立团队)。
 
@@ -146,7 +158,7 @@ Core 在所有者创建或轮转密钥时，保存用于鉴权的摘要和经 AS
 - **入口文件**。若客户端可跟随相对链接导入，请使用 `{origin}/skills/nodicarta/SKILL.md`，同时保留 `references/` 下的四个文件。若只能导入单个文件，建议使用压缩包。
 - **源码或命令行**。将完整的 `skills/nodicarta/` 放在客户端的项目技能目录，保留 `SKILL.md` 和 `references/`。也可在项目目录运行 `npx skills add Yafeiml/nodikarta --skill nodicarta`，按提示选择兼容的客户端和项目范围。[skills CLI 命令参考](https://github.com/vercel-labs/skills/blob/main/docs/commands.md)
 
-直连 Core 3.0.6 时，在连接器详情打开「官方 Skill」，将精简指引加入目标智能体的项目规则。使用 2.0.0 或未安装 Skill 时沿用完整项目指引。使用启动器时，项目规则中的服务名应与客户端配置的 stdio 服务名一致。客户端是否自动加载 Skill 取决于宿主和任务。可以用下列问题开新会话，再到 Core 活动记录核对工具调用。
+直连 Core 3.1.0 时，在连接器详情打开「官方 Skill」，将精简指引加入目标智能体的项目规则。使用 2.0.0 或未安装 Skill 时沿用完整项目指引。使用启动器时，项目规则中的服务名应与客户端配置的 stdio 服务名一致。客户端是否自动加载 Skill 取决于宿主和任务。可以用下列问题开新会话，再到 Core 活动记录核对工具调用。
 
 | 用途 | 可直接输入的示例 |
 | --- | --- |
@@ -191,3 +203,21 @@ Core 在所有者创建或轮转密钥时，保存用于鉴权的摘要和经 AS
 | `ProjectHub__Embeddings__` | 同上，另可设置 `Dimensions`、`MinSimilarity` 和 `IndexRevision` | 对现行条目的标题、范围、别名、正文前 1500 字及搜索词计算向量。证据字段及附件不加入向量请求。模型故障或索引未备好时用词法检索，纯向量命中提示核实。 |
 
 示例变量名为 `ProjectHub__MemoryReview__ProjectIds`。填写逗号分隔的项目 UUID。端点填兼容 OpenAI 的完整 HTTPS URL，分别以 `/v1/chat/completions` 和 `/v1/embeddings` 为例，本机回环测试可用 HTTP。更换模型或变更 `IndexRevision` 后按新配置重建派生索引。启用语义检索前，用本项目自己的保留问题对比正确依据命中、误采纳、延迟和费用。
+
+## MCP 工具清单总表
+
+所有权限均可使用通用工具。「内部资料 · 读写」包含「内部资料 · 只读」的工具。两种公开权限都只能检索当前可见的已发布答复。多项目密钥可能同时列出多个项目的工具，Core 每次调用都按目标项目核验权限。
+
+| 项目权限 | 用途或条件 | 工具 |
+| --- | --- | --- |
+| 通用 | 核对授权、检索答复 | `list_projects`、`get_project_snapshot`、`search_project_knowledge` |
+| 内部资料 · 只读 | 交接与依据 | `get_project_brief`、`get_memory_overview`、`get_knowledge_history`、`verify_knowledge_quotes`、`get_memory_receipt` |
+| 内部资料 · 只读 | 原件及引用 | `list_assets`、`get_asset`、`get_asset_decisions`、`download_asset` |
+| 内部资料 · 只读 | 公开资料与接口 | `list_publications`、`list_project_apis`、`get_api_definition` |
+| 内部资料 · 读写 | 知识与原件 | `check_project_memory`、`submit_knowledge_commit`、`propose_knowledge_change`、`publish_asset` |
+| 内部资料 · 读写 | 提议文档变更 | `propose_publication`、`propose_api_change` |
+| 内部资料 · 读写 | 需项目启用模型复核 | `queue_memory_review` |
+| 内部资料 · 读写 | 处理反馈 | `list_feedback`、`list_feedback_groups`、`get_feedback_detail`、`claim_feedback`、`submit_feedback_analysis` |
+| 公开资料 · 含反馈 | 提交脱敏反馈，使用旧工单回执时除外 | `submit_feedback` |
+| 公开资料 · 含反馈 | 需已验证的客户身份，仅限本人 | `list_my_feedback` |
+| 公开资料 · 含反馈 | 需已验证的客户身份或该单的旧回执 | `get_feedback_status`、`confirm_feedback_result` |

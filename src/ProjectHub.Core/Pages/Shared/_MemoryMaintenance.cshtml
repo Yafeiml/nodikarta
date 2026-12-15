@@ -16,6 +16,8 @@
         "scope_review" => T("同一范围有多条决定", "Multiple decisions in one scope"),
         "missing_evidence" => T("缺少依据", "Missing evidence"),
         "new_input" => T("引用的素材已有新版", "Newer input available"),
+        "stale_publication" => T("公开资料待刷新", "Public content needs refresh"),
+        "stale_handoff" => T("待办超期未动", "Stale open handoff"),
         _ => T("待复核", "Review")
     };
     string JobState(string status) => status switch {
@@ -69,10 +71,17 @@
         <details open class="panel-foot">
             <summary>@T("建议核查","Review suggested") · @total</summary>
             @foreach (var entry in view.GetProperty("issues").EnumerateArray()) {
+                var issue = entry.GetProperty("issue").GetString();
+                var title = entry.GetProperty("title").GetString();
                 <div class="detail-row">
-                    <span class="status quiet">@Reason(entry.GetProperty("issue").GetString())</span>
-                    <a asp-page="/Project" asp-route-id="@project" asp-route-objectId="@entry.GetProperty("itemId").GetGuid()"
-                       asp-route-version="@entry.GetProperty("version").GetInt64()">@entry.GetProperty("title").GetString()</a>
+                    @if (issue == "stale_publication") {
+                        <span class="status bad">@Reason(issue)</span>
+                        <a asp-page="/Publications" asp-route-projectId="@project" asp-route-q="@title">@title</a>
+                    } else {
+                        <span class="status quiet">@Reason(issue)</span>
+                        <a asp-page="/Project" asp-route-id="@project" asp-route-objectId="@entry.GetProperty("itemId").GetGuid()"
+                           asp-route-version="@entry.GetProperty("version").GetInt64()">@title</a>
+                    }
                 </div>
             }
             @if(total > 30) { <small>@T("仅显示最近 30 项","Showing the 30 most recent issues")</small> }

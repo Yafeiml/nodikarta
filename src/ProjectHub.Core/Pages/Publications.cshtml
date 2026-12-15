@@ -57,6 +57,8 @@
             <select name="filter" aria-label="@T("状态","State")">
                 @foreach(var state in states){<option value="@state.Key" selected="@(Model.Filter==state.Key)">@state.Value</option>}
             </select>
+            <input type="search" name="q" value="@Model.Query" maxlength="200"
+                   aria-label="@T("搜索公开资料","Search public content")" placeholder="@T("搜索标题、正文或问法","Search title, text or phrases")">
             <noscript><button class="secondary" type="submit">@T("筛选","Filter")</button></noscript>
         </form>
     </div>
@@ -87,10 +89,17 @@
 }
 <section class="panel">
     @if(Model.Publications.Count==0){
-        var hasFilters = Model.ProjectId.HasValue || Model.Filter != "all";
+        var hasFilters = Model.ProjectId.HasValue || Model.Filter != "all" || !string.IsNullOrEmpty(Model.Query);
         <div class="empty">
             <h3>@(hasFilters ? T("没有匹配的记录","No matching records") : T("暂无公开资料","No public content yet"))</h3>
-            <p>@T("内部读写智能体保存面向用户的规则或说明后，会自动提议脱敏草稿到此待审；老项目也可让智能体从现有项目记忆整理首批公开说明。","Internal edit agents automatically propose redacted drafts here after recording user-facing facts. For existing projects, ask an agent to draft an initial set from project memory.")</p>
+            @if (Model.Filter != "all" || Model.Query.Length > 0)
+            {
+                <a asp-page="/Publications" asp-route-projectId="@Model.ProjectId">@T("清除筛选","Clear filters")</a>
+            }
+            else
+            {
+                <p>@T("内部读写智能体保存面向用户的规则或说明后，会自动提议脱敏草稿到此待审；老项目也可让智能体从现有项目记忆整理首批公开说明。","Internal edit agents automatically propose redacted drafts here after recording user-facing facts. For existing projects, ask an agent to draft an initial set from project memory.")</p>
+            }
         </div>
     } else {
         <div class="table-scroll" role="region" aria-label="@ViewData["Title"]" tabindex="0"><table class="publications-table stack-on-mobile"><thead><tr>
@@ -121,6 +130,11 @@
                         <small><partial name="_Time" model="row.Created"/></small></td>
                 }
                 <td data-label="@T("公开内容预览","Public preview")"><strong>@row.Title</strong><p class="prose">@row.Body</p>
+                    @if (row.SimilarQuestions.Length > 0)
+                    {
+                        var questions = string.Join(" · ", row.SimilarQuestions);
+                        <small class="pub-similar" title="@questions">@T("相似问法", "Similar") · @questions</small>
+                    }
                     <small>@T("内部来源","Internal source") · <a asp-page="/Project" asp-route-id="@row.ProjectId" asp-route-objectId="@row.ItemId" asp-route-version="@row.SourceVersion">@row.SourceTitle · v@(row.SourceVersion)</a></small></td>
                 <td data-label="@T("状态","State")">
                     @if(row.State=="draft" && row.Current && !row.Approvable){

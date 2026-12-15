@@ -81,14 +81,21 @@ Invite a colleague to the projects they work on, individually or through a group
 
 ## Getting Started
 
-Nodicarta Core 3.0.6 keeps decisions, evidence and shared originals on an always-on host. Each agent gets its own project permission and can use project knowledge without a source checkout.
+Nodicarta Core 3.1.0 keeps decisions, evidence and shared originals on an always-on host. Each agent gets its own project permission and can use project knowledge without a source checkout.
+
+**New in 3.1.0**
+
+- With `ndct setup --client cursor`, the launcher adds the stdio entry to Cursor. Use `ndct setup --client list --json` to see supported clients.
+- When proposing a public answer, add up to eight redacted phrasings in `similarQuestions`. A customer can search with a natural Chinese question without inserting spaces. The results show only approved content.
+- [Structured MCP errors](docs/operations/CORE_REMOTE_MCP.md#read-structured-mcp-errors) include a recovery hint and, when available, a permitted next tool.
+- The [MCP Registry manifest](server.json) describes the local launcher and an example remote. Replace the example URL with your Core address before adding credentials. [Claude Code](.claude-plugin/plugin.json), [Cursor](.cursor-plugin/plugin.json), [Antigravity](.antigravity-plugin/plugin.json) and [Gemini CLI](gemini-extension.json) share the [same Skill](skills/nodicarta/SKILL.md).
 
 Upgrading an existing Core? [Back up and upgrade](deploy/public/README.md#backup-upgrade-and-restore) first. Review customer-facing keys, which retain their existing internal permissions.
 
 **1. Install Core and its database.** On a Linux x86-64 machine with Docker Engine, the Docker Compose plugin and curl installed, run this command. It starts Core and PostgreSQL, generates the database credentials and connects Core to its database.
 
 ```sh
-(installer=$(mktemp) && trap 'rm -f "$installer"' EXIT && curl -fsSL https://raw.githubusercontent.com/Yafeiml/nodikarta/v3.0.6/deploy/public/install.sh -o "$installer" && sh "$installer")
+(installer=$(mktemp) && trap 'rm -f "$installer"' EXIT && curl -fsSL https://raw.githubusercontent.com/Yafeiml/nodikarta/v3.1.0/deploy/public/install.sh -o "$installer" && sh "$installer")
 ```
 
 **2. Open your Core web page.** When installation finishes, the terminal prints the web address and a one-time setup code. Open that address, enter the code and create your administrator account. Sign in and choose **Projects → Create project**.
@@ -104,10 +111,10 @@ Core shows the key once. Save it in the client’s private settings before closi
 **Several project folders on one computer.** With Node.js 22 or later, install the [lightweight launcher](launcher/README.md) in PowerShell 7 or a Unix shell. Run this command to install or update the launcher and its managed Skill.
 
 ```sh
-npm install -g --ignore-scripts --allow-remote=root https://github.com/Yafeiml/nodikarta/releases/download/v3.0.6/nodicarta-3.0.6.tgz && nodicarta setup
+npm install -g --ignore-scripts --allow-remote=root https://github.com/Yafeiml/nodikarta/releases/download/v3.1.0/nodicarta-3.1.0.tgz && nodicarta setup
 ```
 
-Add the printed `nodicarta mcp` stdio configuration to your client once. Run the following command from any folder.
+Add the printed `nodicarta mcp` stdio configuration once, or use [client setup](launcher/README.md#configure-an-mcp-client) to write it for you. Run the following command from any folder.
 
 ```sh
 ndct

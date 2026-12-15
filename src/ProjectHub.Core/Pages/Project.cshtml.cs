@@ -14,6 +14,7 @@ public sealed class ProjectModel(CoreStore store) : PageModel
     public long? Version { get; private set; }
     public JsonElement Detail { get; private set; }
     public IReadOnlyList<AdminReference> References { get; private set; } = [];
+    public AdminKnowledgeImpact? Impact { get; private set; }
     public IReadOnlyList<AdminResource> Resources { get; private set; } = [];
     public ActivityPanel? Activity { get; private set; }
     public string Search { get; private set; } = "";
@@ -45,6 +46,7 @@ public sealed class ProjectModel(CoreStore store) : PageModel
                 Detail = details.Value;
                 Version = Detail.GetProperty("version").GetInt64();
                 References = await store.AdminReferencesAsync(owner,id,assets,resource,Version.Value);
+                if (!assets) Impact = await store.AdminKnowledgeImpactAsync(owner, id, resource);
             }
             (Resources, TotalCount) = await store.AdminResourcesAsync(owner,id,assets,Subject,Search,AdminUi.Offset(number),AdminUi.PageSize);
             store.ObserveAdminResource(owner,id,assets,Subject,Version,Resources.Count);

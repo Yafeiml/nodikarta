@@ -1,4 +1,4 @@
-// node tests/core-web-activity.cjs <published Core DLL>. Requires playwright-core and a local Chromium browser.
+// node tests/core-web-activity.cjs <Release or published Core DLL>. Requires playwright-core and a local Chromium browser.
 // The activity fixture provisions a private database and loopback HTTP service for this run.
 const assert = require('node:assert/strict');
 const {randomUUID, createHash} = require('node:crypto');
@@ -11,6 +11,11 @@ const {remote} = require('./core-connectors.cjs');
 const team = require('./core-team.cjs');
 const {fixtureCaptcha} = require('./login-challenge-fixture.cjs');
 const runFixture = require('./core-activity.cjs');
+const releaseDll = path.resolve(__dirname,'../src/ProjectHub.Core/bin/Release/net10.0/ProjectHub.Core.dll');
+const coreDll = path.resolve(process.argv[2] || releaseDll);
+// dotnet build leaves static files in the project. Published DLLs must serve their own wwwroot.
+if (coreDll === releaseDll && !fs.existsSync(path.join(path.dirname(coreDll),'wwwroot')))
+    process.env.ASPNETCORE_WEBROOT ??= path.resolve(__dirname,'../src/ProjectHub.Core/wwwroot');
 const launcherVersion = require('../launcher/package.json').version;
 const launcherFile = `nodicarta-${launcherVersion}.tgz`;
 const secrets = new Set();
@@ -335,7 +340,7 @@ async function issue(page, label, project, mode) {
         assert.equal(packageFile.status(),200);
         const payload=await packageFile.body();
         assert.ok(payload.length > 1000);
-        const packaged=path.join(path.dirname(path.resolve(process.argv[2] || 'src/ProjectHub.Core/bin/Release/net10.0/ProjectHub.Core.dll')),'launcher-dist',launcherFile);
+        const packaged=path.join(path.dirname(coreDll),'launcher-dist',launcherFile);
         assert.equal(hash(payload),hash(fs.readFileSync(packaged)));
         assert.equal(await issued.locator(`.binding-guide [download="${launcherFile}"]`).count(),1);
     } else {
@@ -618,6 +623,9 @@ async function checkLauncher(page,root,prefix,project,en) {
     if(en) assert.doesNotMatch(await root.textContent(),/[\u3400-\u9fff]/u);
     assert.equal(await steps.count(),3);
     assert.deepEqual(await steps.locator('h3').evaluateAll(nodes=>nodes.map(el=>el.innerText[0])),['①','②','③']);
+    const setup=await steps.first().innerText();
+    for(const text of ['ndct setup --client cursor','vscode','claude-desktop','windsurf','cline','trae','opencode','codex','JSON'])
+        assert.ok(setup.includes(text),text);
     const install=await copiedText(page,steps.nth(0),field('install'));
     assert.match(install,/^npm install -g --ignore-scripts .+ && ndct setup$/);
     assert.equal(install,await page.locator('#launcher-install').inputValue());
@@ -2798,9 +2806,9 @@ async function checkBatchToolbar(page,tab,english) {
         assert.ok(await tools.evaluate(el=>[el,el.closest('.ledger-bar'),document.querySelector('.table-scroll')]
             .every(node=>node.scrollWidth<=node.clientWidth) && document.documentElement.scrollWidth<=innerWidth),
             tab+' toolbar at '+width);
+        await aligned(tools.locator('select,.batch-approve,input[type=search]'),4,32);
         if(width>=1024) {
-            const controls=tools.locator('select,.batch-approve,input[type=search]');
-            await aligned(controls,api?4:3,32);
+            await aligned(tools.locator('select,.batch-approve'),3,32);
             const [action,state]=await Promise.all([button.boundingBox(),filter.boundingBox()]);
             const gap=state.x-action.x-action.width;
             assert.ok(Math.abs(action.y-state.y)<=0.5 && gap>=0 && gap<=16,tab+' before state filter at '+width);
@@ -2888,6 +2896,146 @@ async function checkApprovalWorkspace(page,data) {
     for(const tab of tabs) await checkApprovals(page,project,tab);
     await checkReadBoundaries(page,project,data);
     return project;
+}
+
+async function checkPublicationImpact(page,data) {
+    const project=await createProject(page,'Collection service');
+    const writer=(await issue(page,'CollectionEditor',project,'readWrite')).as('Codex');
+    const save=fields=>writer.tool('submit_knowledge_commit',{requestId:randomUUID(),evidence:'Store handbook',...fields});
+    const validity={kind:'decision',scope:'Order pickup'};
+    const previous=await save({title:'Old schedule',body:'Open on weekdays.',validity});
+    const title='Pickup hours';
+    const questions=['Can I collect on weekends?','What time do you close?'];
+    for(const [name,body,similarQuestions] of [[title,'Open weekdays until six.',questions],
+        ['Pickup desk','Go to the service counter.'],['Pickup map','Use the east entrance.']]) {
+        const result=await writer.tool('propose_publication',{requestId:randomUUID(),commitId:previous.commitId,
+            title:name,body,similarQuestions});
+        assert.equal(result.state,'draft');
+    }
+    const publications='/publications?projectId='+project;
+    const knowledge='/projects/'+project;
+    const input=page.locator('#approval-filters input[type=search][name=q]');
+    const filter=page.locator('#approval-filters select[name=filter]');
+    const table=page.locator('.publications-table');
+    const rows=table.locator('tbody tr');
+    const row=name=>rows.filter({has:page.getByText(name,{exact:true})});
+    const impact=page.locator('section.panel').filter({has:page.getByRole('heading',{name:/^(关联影响|Related impact)$/})});
+    const relation=name=>impact.locator('.detail-row').filter({hasText:name});
+    const impactWidths=[...widths,1160,641];
+    async function checkWidths() {
+        for(const width of impactWidths) {
+            await page.setViewportSize({width,height:width<600?844:900});
+            assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth &&
+                [...document.querySelectorAll('.ledger-bar,.bar-tools,.ledger-scroll,.table-scroll,.detail-row')]
+                    .every(el=>el.scrollWidth<=el.clientWidth) &&
+                [...document.querySelectorAll('.pub-similar')].every(el=>el.clientHeight>0 &&
+                    el.clientHeight<=Math.ceil(parseFloat(getComputedStyle(el).lineHeight))) &&
+                [...document.querySelectorAll('.impact-row')].every(el=>{
+                    const badge=el.querySelector('.status').getBoundingClientRect(),link=el.querySelector('a').getBoundingClientRect();
+                    return badge.right<=link.left && link.width>0 && Math.abs(badge.y+badge.height/2-link.y-link.height/2)<1;
+                })),page.url()+' at '+width);
+        }
+        await page.setViewportSize({width:1440,height:900});
+    }
+    await page.goto('/publications?q=unmatched-search-only');
+    assert.equal(await page.locator('.empty h3').innerText(),'没有匹配的记录');
+    await page.goto(publications);
+    await stamp(page);
+    assert.equal(await input.getAttribute('maxlength'),'200');
+    assert.equal(await rows.count(),3);
+    assert.equal(await row(title).locator('.prose + .pub-similar').innerText(),'相似问法 · '+questions.join(' · '));
+    assert.equal(await rows.locator('.pub-similar').count(),1);
+    await checkWidths();
+    const query='collect on weekends';
+    await input.fill(query);
+    await input.press('Enter');
+    await page.waitForURL(url=>url.searchParams.get('q')===query);
+    assert.deepEqual(await rows.locator('strong').allInnerTexts(),[title]);
+    await filter.selectOption('live');
+    await page.waitForURL(url=>url.searchParams.get('filter')==='live');
+    assert.equal(new URL(page.url()).searchParams.get('q'),query);
+    assert.equal(await input.inputValue(),query);
+    assert.equal(await page.locator('.empty h3').innerText(),'没有匹配的记录');
+    await follow(page,page.getByRole('link',{name:'清除筛选',exact:true}),'公开资料');
+    assert.equal(page.url(),base+publications);
+    assert.equal(await input.inputValue(),'');
+    assert.equal(await filter.inputValue(),'all');
+    assert.equal(await rows.count(),3);
+    await page.goto(publications+'&q=service+counter');
+    assert.deepEqual(await rows.locator('strong').allInnerTexts(),['Pickup desk']);
+    assert.equal(await rows.locator('.pub-similar').count(),0);
+    await input.clear();
+    await page.waitForURL(url=>!url.searchParams.get('q'));
+    assert.equal(await rows.count(),3);
+    proof('公开资料按相似问法搜索、状态切换保留查询、空态重置保留项目，无问法时省略整行');
+
+    for(const name of [title,'Pickup map']) {
+        await row(name).locator('button[value=publish]').click();
+        await row(name).locator('.status.good').waitFor();
+    }
+    await row('Pickup map').locator('button[value=withdraw]').click();
+    await row('Pickup map').getByText('已撤回',{exact:true}).waitFor();
+    const source=knowledge+'?tab=knowledge&objectId='+previous.itemId;
+    await page.goto(source);
+    assert.equal(await relation(title).locator('.status.good').innerText(),'已发布');
+    assert.equal(await relation('Pickup desk').locator('.status.bad').innerText(),'待审核');
+    assert.equal(await relation('Pickup map').locator('.status.quiet').innerText(),'已撤回');
+    const successor=await save({title:'Extended schedule',body:'Open daily.',
+        validity:{...validity,supersedesItemId:previous.itemId,supersedesVersion:previous.version}});
+    await save({itemId:successor.itemId,baseVersion:successor.version,title:'New schedule',body:'Open daily until seven.'});
+    const open=await save({title:'Confirm staff',body:'Check weekend cover.',handoff:{state:'open',nextStep:'Call the team'}});
+    // Age only the open handoff in the disposable fixture, without a month-long wait.
+    data(`UPDATE knowledge_versions SET created_at=clock_timestamp()-interval '45 days'
+          WHERE project_id='${project}' AND commit_id='${open.commitId}'`);
+    async function visit(link,path,params) {
+        const url=new URL(await link.getAttribute('href'),base);
+        assert.equal(url.pathname,path);
+        for(const [key,value] of Object.entries(params)) assert.equal(url.searchParams.get(key),value,key);
+        await link.click();
+        await page.waitForURL(url.href);
+    }
+    const target={projectId:project,q:title};
+    for(const en of [false,true]) {
+        if(en) await switchLanguage(page,'en');
+        await page.goto(source);
+        assert.equal(await impact.locator('h2').innerText(),en?'Related impact':'关联影响');
+        assert.equal(await relation(title).locator('.status.bad').innerText(),en?'Source changed · Hidden':'来源已变化 · 不可见');
+        assert.equal(await relation(title).locator('a').textContent(),'Pickup hours · v1');
+        await checkWidths();
+        const next=relation('New schedule');
+        assert.equal(await next.locator('.status.quiet').innerText(),en?'Superseded by':'已被取代');
+        assert.equal(await next.locator('a').textContent(),'New schedule · v2');
+        await visit(next.locator('a'),knowledge,{tab:'knowledge',objectId:successor.itemId,version:'2'});
+        assert.equal(await page.locator('.resource-detail h2').first().innerText(),'New schedule');
+        const prior=relation('Old schedule');
+        assert.equal(await prior.locator('.status.quiet').innerText(),en?'Supersedes':'取代旧决定');
+        assert.equal(await prior.locator('a').textContent(),'Old schedule · v1');
+        await visit(prior.locator('a'),knowledge,{tab:'knowledge',objectId:previous.itemId,version:'1'});
+        await visit(relation(title).locator('a'),'/publications',target);
+        assert.equal(await input.inputValue(),title);
+        assert.equal(await input.getAttribute('aria-label'),en?'Search public content':'搜索公开资料');
+        assert.equal(await input.getAttribute('placeholder'),en?'Search title, text or phrases':'搜索标题、正文或问法');
+        assert.deepEqual(await rows.locator('strong').allInnerTexts(),[title]);
+        assert.equal(await rows.locator('.pub-similar').innerText(),(en?'Similar':'相似问法')+' · '+questions.join(' · '));
+        await checkWidths();
+
+        const memory='/memory?projectId='+project;
+        const issue=label=>page.locator('.detail-row').filter({has:page.getByText(label,{exact:true})});
+        await page.goto(memory);
+        await checkWidths();
+        const stale=issue(en?'Public content needs refresh':'公开资料待刷新');
+        assert.ok(await stale.locator('.status.bad').isVisible());
+        await visit(stale.locator('a'),'/publications',target);
+        assert.equal(await row(title).locator('.status').innerText(),en?'Source changed · Hidden':'来源已变化 · 不可见');
+        await page.goto(memory);
+        const handoff=issue(en?'Stale open handoff':'待办超期未动');
+        await visit(handoff.locator('a'),knowledge,{objectId:open.itemId,version:'1'});
+        assert.equal(await page.locator('.resource-detail h2').first().innerText(),'Confirm staff');
+        assert.equal(await impact.count(),0);
+    }
+    await switchLanguage(page,'zh');
+    proof('中英文关联影响覆盖公开资料状态、取代双方的准确版本与无关联空态');
+    proof('中英文记忆检查定位隐藏的公开资料和超期待办，'+impactWidths.length+' 档视口无横向溢出');
 }
 
 async function checkAssetPreviews(page,data,other) {
@@ -3063,6 +3211,7 @@ async function main() {
         await runFixture(async ctx=>{
             const sample=await ownerPage(ctx,'en-US');
             const other=await checkApprovalWorkspace(sample,ctx.data);
+            await checkPublicationImpact(sample,ctx.data);
             await checkAssetPreviews(sample,ctx.data,other);
             await sample.close();
         });

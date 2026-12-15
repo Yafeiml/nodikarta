@@ -134,8 +134,8 @@
                 <a class="micro-button" asp-page="/Connectors" asp-page-handler="Launcher" download="@file">@T("下载启动器", "Download launcher") · @file</a>
             }
             @{ Command("install", T("安装启动器与 Skill", "Install the launcher and Skill"), $"npm install -g --ignore-scripts {package} && ndct setup"); }
-            <small>@T("安装启动器并同步内置 Skill，把输出的 stdio 配置合并到客户端一次；之后随时可在 ndct 中选「9 查看 MCP 配置」或「7 检查或更新 Skill」。",
-                "This installs the launcher and syncs the bundled Skill. Merge the printed stdio settings into your client once. Later, choose “9 Show MCP settings” or “7 Check or update Skill” in ndct.")</small>
+            <small>@T("ndct setup 输出 MCP 配置 JSON，ndct setup --client cursor 可自动写入客户端（也支持 vscode、claude-desktop、windsurf、cline、trae、opencode、codex）。",
+                "ndct setup prints MCP config as JSON. Use ndct setup --client cursor to write it directly (also supports vscode, claude-desktop, windsurf, cline, trae, opencode, codex).")</small>
         </section>
         <section class="guide-step">
             <h3>@T("② 打开 ndct 控制台添加密钥并绑定目录", "② Open the ndct console to add a key and bind a folder")</h3>

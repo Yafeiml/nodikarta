@@ -2,14 +2,14 @@
 
 [简体中文](README.zh-CN.md)
 
-This guide covers Core 3.0.6. To update an existing installation, go to [Backup, upgrade and restore](#backup-upgrade-and-restore).
+This guide covers Core 3.1.0. To update an existing installation, go to [Backup, upgrade and restore](#backup-upgrade-and-restore).
 
 ## First installation
 
-On an always-on Linux x86-64 host with Docker Engine, the Docker Compose plugin and curl installed, run the following command to install Core 3.0.6. Minimal distributions also need iproute2 and util-linux. The installer requests sudo access when you run it as a regular user.
+On an always-on Linux x86-64 host with Docker Engine, the Docker Compose plugin and curl installed, run the following command to install Core 3.1.0. Minimal distributions also need iproute2 and util-linux. The installer requests sudo access when you run it as a regular user.
 
 ```sh
-(installer=$(mktemp) && trap 'rm -f "$installer"' EXIT && curl -fsSL https://raw.githubusercontent.com/Yafeiml/nodikarta/v3.0.6/deploy/public/install.sh -o "$installer" && sh "$installer")
+(installer=$(mktemp) && trap 'rm -f "$installer"' EXIT && curl -fsSL https://raw.githubusercontent.com/Yafeiml/nodikarta/v3.1.0/deploy/public/install.sh -o "$installer" && sh "$installer")
 ```
 
 The installer starts Core and PostgreSQL 18 under `/home/docker/nodicarta`. It creates the database, generates separate passwords for the application and database administrator, and writes Core's connection string to the private `.env` file. Only Core publishes a host port. If you want to supply your own PostgreSQL, follow [Use an existing database](#use-an-existing-database) before running the installer.
@@ -31,7 +31,7 @@ For Core on a NAS, run `nodicarta login` from the project folder on the other co
 
 ## Use an existing database
 
-For a new Core backed by a PostgreSQL server you already operate, copy the contents of [`deploy/public/` from v3.0.6](./) into a fresh permanent deployment directory. Run the commands below from that copy.
+For a new Core backed by a PostgreSQL server you already operate, copy the contents of [`deploy/public/` from v3.1.0](./) into a fresh permanent deployment directory. Run the commands below from that copy.
 
 1. In PostgreSQL, create a dedicated login and database owned by that login. The following example runs in an administrator's interactive `psql` shell. `\password` prompts without putting the secret in SQL history.
 
@@ -76,11 +76,11 @@ docker compose -p nodicarta-restore up -d --no-build
 
 On the restore host, open `http://127.0.0.1:18080/`. Sign in and verify a project, its revision history and an original attachment. Check the permissions for any connectors that existed at backup time.
 
-**Upgrade from 2.x or an earlier 3.0 release to 3.0.6**
+**Upgrade from 2.x or 3.0.x to 3.1.0**
 
 Complete the backup and restore drill and record the current image digest. Existing API keys retain their original permissions and revocations. Read-only keys from 2.x still have internal access. Pause any public bots that use internal keys before upgrading and give each one a restricted key before reconnecting it.
 
-The first startup migrates older databases to schema 19. Pause writes during the maintenance window and keep the previous image and a final consistent backup. Running the installer again keeps your existing image. In the deployment's `.env`, set `NODICARTA_CORE_IMAGE` to `ghcr.io/yafeiml/nodikarta-core:3.0.6`, then run these commands.
+The first startup migrates older databases to schema 20. Existing public entries start with an empty `similarQuestions` list. Pause writes during the maintenance window and keep the previous image and a final consistent backup. Running the installer again keeps your existing image. In the deployment's `.env`, set `NODICARTA_CORE_IMAGE` to `ghcr.io/yafeiml/nodikarta-core:3.1.0`, then run these commands.
 
 ```sh
 sudo docker compose pull core
@@ -91,6 +91,8 @@ sudo docker compose ps
 1. Sign in and check projects, revision history, original files and source attribution. Review each key under **Connectors**. Remove any internal grants from public bots and verify in fresh sessions that the bots only see published material. Support keys can also submit feedback.
 2. For local work, [update the launcher and Skill](../../launcher/README.md). Before adding a project to a legacy single-project key, [migrate its authorization](../../launcher/README.md#upgrade-a-legacy-key). Rebind folders only for projects whose permissions changed.
 3. Refresh instructions for direct clients and reconnect MCP. Check `list_projects`, look up a known decision and verify the source under **Project → Activity log**.
+4. For a new local client, preview the configuration with `ndct setup --client cursor --dry-run --json` and apply it with `ndct setup --client cursor`. For direct access, replace the example URL in the [server.json](../../server.json) configuration with your Core endpoint before entering credentials. The Claude Code, Cursor, Antigravity and Gemini CLI manifests provide the same Skill.
+5. In **Connectors → Preview**, try an approved answer with an alternative phrasing or a Chinese query without spaces. If an MCP call fails, check the [structured error hint](../../docs/operations/CORE_REMOTE_MCP.md#read-structured-mcp-errors).
 
 To roll back, stop the new Core and restore the original database, configuration and keys in a separate directory. Start the previous image against that restored database. Never point an older Core at the migrated database. Keep the newer database for reconciliation.
 

@@ -34,4 +34,6 @@ internal sealed class MemoryApiError(int status, string code, string message) : 
 {
     public int Status { get; } = status;
     public string Code { get; } = code;
+    public string? Hint { get; init; }
+    public string? NextTool { get; init; }
 }
