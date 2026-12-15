@@ -197,7 +197,7 @@
     <rect x="36" y="27" width="286" height="38" rx="9" fill="#EDE4D5"/>
     <circle cx="56" cy="46" r="10" fill="#133E35"/>
     <text x="56" y="50" text-anchor="middle" class="t" fill="#FFFDF8" font-size="11" font-weight="800">1</text>
-    <text x="74" y="51" class="t" fill="#133E35" font-size="13.5" font-weight="800">Act 1 · Ship & Shut Down</text>
+    <text x="74" y="51" class="t" fill="#133E35" font-size="13.5" font-weight="800">Act 1 · Ship &amp; Shut Down</text>
   </g>
   <g class="tab2">
     <rect x="336" y="27" width="288" height="38" rx="9" fill="#E3F2EB"/>
@@ -256,7 +256,7 @@
 
     <g class="a1-b3">
       <rect x="54" y="304" width="388" height="72" rx="12" fill="#133E35"/>
-      <text x="76" y="333" class="t" fill="#FFFFFF" font-size="15" font-weight="700">Close your laptop & call it a night</text>
+      <text x="76" y="333" class="t" fill="#FFFFFF" font-size="15" font-weight="700">Close your laptop &amp; call it a night</text>
       <text x="76" y="357" class="t" fill="#B5E5CF" font-size="11.8">No copy-pasting updates to chats, docs, or support bots</text>
     </g>
   </g>
@@ -283,7 +283,7 @@
       <rect x="544" y="180" width="362" height="68" rx="14" fill="#133E35"/>
       <use href="#ndc_en_light_nod_dark" x="562" y="198" width="32" height="32"/>
       <text x="606" y="209" class="t" fill="#FFFFFF" font-size="13" font-weight="700">Hermes auto-checks Nodicarta Public FAQ</text>
-      <text x="606" y="231" class="t" fill="#B5E5CF" font-size="11.3">✓ Approved answer only · ✕ Code & APIs blocked</text>
+      <text x="606" y="231" class="t" fill="#B5E5CF" font-size="11.3">✓ Approved answer only · ✕ Code &amp; APIs blocked</text>
     </g>
 
     <g class="a2-b3">
@@ -316,7 +316,7 @@
       <rect x="516" y="180" width="390" height="68" rx="14" fill="#133E35"/>
       <use href="#ndc_en_light_nod_dark" x="534" y="198" width="32" height="32"/>
       <text x="578" y="209" class="t" fill="#FFFFFF" font-size="13" font-weight="700">Cursor auto-reads Nodicarta API Catalog</text>
-      <text x="578" y="231" class="m" fill="#F6D08A" font-size="11.5">✓ POST /api/v2/export · Fields & context</text>
+      <text x="578" y="231" class="m" fill="#F6D08A" font-size="11.5">✓ POST /api/v2/export · Fields &amp; context</text>
     </g>
 
     <g class="a3-b3">
