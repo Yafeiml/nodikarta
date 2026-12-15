@@ -141,7 +141,8 @@ async function main(webCheck) {
     // Optional second DLL argument exercises a real in-place schema 10 upgrade on this disposable database.
     const previous = process.argv[3] && resolve(process.argv[3]);
     const start = async (trustedProxy='', overrides={}, binary=dll) => {
-        proc = spawn('dotnet',[binary],{cwd:webCheck ? dirname(binary) : folder,windowsHide:true,stdio:['ignore','pipe','pipe'],env:{...process.env,
+        proc = spawn('dotnet',[binary],{cwd:webCheck ? dirname(binary) : folder,windowsHide:true,stdio:['ignore','pipe','pipe'],env:{
+            ProjectHub__UpdateCheck__Enabled:'false', ...process.env,
             ASPNETCORE_URLS:origin, ConnectionStrings__Core:`Host=127.0.0.1;Port=5432;Database=${database};Username=${database};Password=${password}`,
             ProjectHub__LocalHttp:'true', ProjectHub__KeyDirectory:folder, ProjectHub__TrustedProxy:trustedProxy,
             ProjectHub__MemoryReview__Enabled:'false', ProjectHub__Embeddings__Enabled:'false', ...overrides}});
@@ -190,7 +191,7 @@ async function main(webCheck) {
                 await stop();
                 await start('', overrides, resolve(binary));
             };
-            return await webCheck({origin, cookies, admin, submitForm, data, restartBinary});
+            return await webCheck({origin, cookies, admin, submitForm, data, restartBinary, getLog: () => log});
         }
         const owner=data("SELECT id FROM owner_account");
         const project=randomUUID(), other=randomUUID();

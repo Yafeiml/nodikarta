@@ -2,14 +2,14 @@
 
 [简体中文](README.zh-CN.md)
 
-This guide covers Core 3.1.0. To update an existing installation, go to [Backup, upgrade and restore](#backup-upgrade-and-restore).
+This guide covers Core 3.2.1. To update an existing installation, go to [Backup, upgrade and restore](#backup-upgrade-and-restore).
 
 ## First installation
 
-On an always-on Linux x86-64 host with Docker Engine, the Docker Compose plugin and curl installed, run the following command to install Core 3.1.0. Minimal distributions also need iproute2 and util-linux. The installer requests sudo access when you run it as a regular user.
+On an always-on Linux x86-64 host with Docker Engine, the Docker Compose plugin and curl installed, run the following command to install Core 3.2.1. Minimal distributions also need iproute2 and util-linux. The installer requests sudo access when you run it as a regular user.
 
 ```sh
-(installer=$(mktemp) && trap 'rm -f "$installer"' EXIT && curl -fsSL https://raw.githubusercontent.com/Yafeiml/nodikarta/v3.1.0/deploy/public/install.sh -o "$installer" && sh "$installer")
+(installer=$(mktemp) && trap 'rm -f "$installer"' EXIT && curl -fsSL https://raw.githubusercontent.com/Yafeiml/nodikarta/v3.2.1/deploy/public/install.sh -o "$installer" && sh "$installer")
 ```
 
 The installer starts Core and PostgreSQL 18 under `/home/docker/nodicarta`. It creates the database, generates separate passwords for the application and database administrator, and writes Core's connection string to the private `.env` file. Only Core publishes a host port. If you want to supply your own PostgreSQL, follow [Use an existing database](#use-an-existing-database) before running the installer.
@@ -19,9 +19,15 @@ The installer starts Core and PostgreSQL 18 under `/home/docker/nodicarta`. It c
 3. Choose **Projects → Create project**, then **Connectors → Add connector**. Issue each agent a separate API key. Select its projects and choose internal read/write, internal read-only, published only or support with feedback for each. Use **Preview access** to check the result. [Connect directly over remote MCP](../../docs/operations/CORE_REMOTE_MCP.md) or install the [optional launcher](../../launcher/README.md) to select a project by folder.
 4. Invite colleagues under **Team** so each person has their own account and keys. Give public bots separate keys restricted to published content or support. Everyone holding a key can access all projects selected for it. See the [team and access guide](../../docs/operations/WORKSPACE_3.md).
 
-Project records and attachments live in `data/postgres/`, and web authentication keys live in `data/keys/`. Run the maintenance commands below from `/home/docker/nodicarta`. If the setup code expires before you create the administrator, run `sudo docker compose restart core` and read the new code with `sudo docker compose logs --tail=50 core`.
+Project records and attachments live in `data/postgres/`, and `data/keys/` holds the data protection keys for web authentication and saved embedding API keys. Run the maintenance commands below from `/home/docker/nodicarta`. If the setup code expires before you create the administrator, run `sudo docker compose restart core` and read the new code with `sudo docker compose logs --tail=50 core`.
 
 If port 8080 is busy on first installation, replace the final `sh "$installer"` in the command with `NODICARTA_PORT=18080 sh "$installer"`. If an installed instance shows `127.0.0.1` and you need access from another computer, set `NODICARTA_BIND_ADDRESS` in the deployment's `.env` to the server's LAN IPv4 address, then run `sudo docker compose up -d --no-build core` in the deployment directory.
+
+## Update checks
+
+Core checks GitHub for a newer stable release every six hours by default. The request includes the Core version and carries no user data, project data or credentials. Only administrators see the **new** link in the sidebar. Core leaves installation to the administrator.
+
+For an isolated network, set `ProjectHub__UpdateCheck__Enabled: "false"` under `services.core.environment` in `compose.yaml` before starting Core. To change the interval, set `ProjectHub__UpdateCheck__IntervalMinutes` to a value from 1 to 1440. An optional `ProjectHub__UpdateCheck__FeedUrl` accepts an HTTPS endpoint or a loopback HTTP address. Apply changes to an existing installation with `sudo docker compose up -d --no-build core`.
 
 ## Connector address
 
@@ -31,7 +37,7 @@ For Core on a NAS, run `nodicarta login` from the project folder on the other co
 
 ## Use an existing database
 
-For a new Core backed by a PostgreSQL server you already operate, copy the contents of [`deploy/public/` from v3.1.0](./) into a fresh permanent deployment directory. Run the commands below from that copy.
+For a new Core backed by a PostgreSQL server you already operate, copy the contents of [`deploy/public/` from v3.2.1](./) into a fresh permanent deployment directory. Run the commands below from that copy.
 
 1. In PostgreSQL, create a dedicated login and database owned by that login. The following example runs in an administrator's interactive `psql` shell. `\password` prompts without putting the secret in SQL history.
 
@@ -76,11 +82,13 @@ docker compose -p nodicarta-restore up -d --no-build
 
 On the restore host, open `http://127.0.0.1:18080/`. Sign in and verify a project, its revision history and an original attachment. Check the permissions for any connectors that existed at backup time.
 
-**Upgrade from 2.x or 3.0.x to 3.1.0**
+**Upgrade to 3.2.1**
+
+Core 3.2.1 keeps schema 21. Databases already on schema 21 need no schema changes.
 
 Complete the backup and restore drill and record the current image digest. Existing API keys retain their original permissions and revocations. Read-only keys from 2.x still have internal access. Pause any public bots that use internal keys before upgrading and give each one a restricted key before reconnecting it.
 
-The first startup migrates older databases to schema 20. Existing public entries start with an empty `similarQuestions` list. Pause writes during the maintenance window and keep the previous image and a final consistent backup. Running the installer again keeps your existing image. In the deployment's `.env`, set `NODICARTA_CORE_IMAGE` to `ghcr.io/yafeiml/nodikarta-core:3.1.0`, then run these commands.
+The first startup migrates older databases to schema 21, adding embedding settings and a separate table for public vectors. Core preserves existing alternative questions and initializes `similarQuestions` to an empty list where the field was absent. Pause writes during the maintenance window and keep the previous image and a final consistent backup. Running the installer again keeps your existing image. In the deployment's `.env`, set `NODICARTA_CORE_IMAGE` to `ghcr.io/yafeiml/nodikarta-core:3.2.1`, then run these commands.
 
 ```sh
 sudo docker compose pull core

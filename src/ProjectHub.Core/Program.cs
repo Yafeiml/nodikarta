@@ -44,6 +44,8 @@ builder.Services.AddSingleton(services =>
 });
 builder.Services.AddHostedService<SemanticIndexMaintenance>();
 builder.Services.AddHostedService<MemoryReviewWorker>();
+builder.Services.AddSingleton<CoreUpdateCheck>();
+builder.Services.AddHostedService(services => services.GetRequiredService<CoreUpdateCheck>());
 builder.Services.AddRemoteMemory();
 builder.Services.AddHostedService<ActivityMaintenance>();
 var keyDirectory = builder.Configuration["ProjectHub:KeyDirectory"];
@@ -124,6 +126,9 @@ builder.Services.AddRateLimiter(options =>
         if (HttpMethods.IsGet(request.Method) && request.Path.StartsWithSegments("/login"))
             return RateLimitPartition.GetFixedWindowLimiter("challenge:" + client,
                 _ => new FixedWindowRateLimiterOptions { PermitLimit = 90, Window = TimeSpan.FromMinutes(1) });
+        if (HttpMethods.IsPost(request.Method) && request.Path.StartsWithSegments("/settings"))
+            return RateLimitPartition.GetFixedWindowLimiter("settings:" + client,
+                _ => new FixedWindowRateLimiterOptions { PermitLimit = 30, Window = TimeSpan.FromMinutes(1) });
         if (HttpMethods.IsPost(request.Method) && request.Path.StartsWithSegments("/member") &&
             !string.Equals(request.Query["handler"], "Password", StringComparison.OrdinalIgnoreCase))
             return RateLimitPartition.GetFixedWindowLimiter("member:" + client,
@@ -141,6 +146,14 @@ builder.Services.AddRateLimiter(options =>
 var app = builder.Build();
 var store = app.Services.GetRequiredService<CoreStore>();
 await store.InitializeAsync();
+try
+{
+    await store.LoadEmbeddingSettingsAsync();
+}
+catch (EmbeddingSettingsException)
+{
+    app.Logger.LogWarning("Saved embedding settings could not be loaded. Using lexical search until reconfigured.");
+}
 var installation = await store.IssueSetupCodeAsync();
 if (installation is { } setup)
 {

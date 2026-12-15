@@ -1,4 +1,6 @@
+using System.Security.Cryptography;
 using System.Text.Json;
+using Microsoft.AspNetCore.DataProtection;
 using Npgsql;
 using ProjectHub.Core.Pages;
 
@@ -17,6 +19,14 @@ public sealed record AdminKnowledgeImpact(IReadOnlyList<AdminDerivedPublication>
 public sealed record HistoricalSource(Guid Id, string Label);
 public sealed record WorkspaceNavSummary(long Projects, long Members, long ActiveKeys,
     IReadOnlyList<RecentProject> RecentProjects);
+public sealed record SemanticCoverage(long TotalKnowledge, long IndexedKnowledge, long SkippedKnowledge,
+    long TotalPublications, long IndexedPublications, long SkippedPublications);
+public sealed record EmbeddingSettingsInput(bool Enabled, string? Endpoint, string? Model, string? ApiKey,
+    bool ClearApiKey, int? Dimensions, double MinSimilarity);
+public sealed record EmbeddingSettingsView(bool Enabled, string? Endpoint, string? Model, bool HasApiKey,
+    string? ApiKeyHint, int? Dimensions, double MinSimilarity, bool EnvControlled, SemanticCoverage Coverage,
+    DateTimeOffset? BackoffUntilUtc);
+internal sealed class EmbeddingSettingsException(string message) : Exception(message);
 
 public sealed partial class CoreStore
 {
@@ -27,6 +37,198 @@ public sealed partial class CoreStore
         foreach (var value in values)
             cmd.Parameters.Add(new NpgsqlParameter { Value = value ?? DBNull.Value });
         return cmd;
+    }
+
+    private readonly IDataProtector? embeddingProtector = protection?.CreateProtector("ProjectHub.Core.EmbeddingApiKey.v1");
+    private readonly SemaphoreSlim embeddingWrites = new(1, 1);
+    private sealed record StoredEmbeddings(EmbeddingSettingsInput Fields, string? ProtectedKey, string? Hint, string Revision);
+
+    private static async Task<StoredEmbeddings> ReadEmbeddingSettingsAsync(NpgsqlConnection conn,
+        NpgsqlTransaction? tx = null, bool forUpdate = false)
+    {
+        const string sql = """
+            SELECT enabled,endpoint,model,dimensions,min_similarity,protected_api_key,api_key_hint,index_revision
+            FROM projecthub.embedding_settings WHERE singleton
+            """;
+        await using var cmd = new NpgsqlCommand(forUpdate ? sql + " FOR UPDATE" : sql, conn, tx);
+        await using var row = await cmd.ExecuteReaderAsync();
+        if (!await row.ReadAsync()) throw new InvalidOperationException("Missing embedding settings.");
+        string? Text(int i) => row.IsDBNull(i) ? null : row.GetString(i);
+        return new(new(row.GetBoolean(0), Text(1), Text(2), null, false,
+            row.IsDBNull(3) ? null : row.GetInt32(3), row.GetDouble(4)), Text(5), Text(6), row.GetString(7));
+    }
+
+    private void RequireEditableEmbeddings()
+    {
+        if (EnvControlled)
+            throw new EmbeddingSettingsException(WebText.T("向量检索由环境变量管理，当前为只读。",
+                "Embedding settings are managed by environment variables and are read-only."));
+    }
+
+    private IDataProtector KeyProtector(string endpoint) =>
+        (embeddingProtector ?? throw new InvalidOperationException("Embedding keys require data protection."))
+            .CreateProtector(endpoint);
+
+    // Compare the complete normalized URL, including the case-sensitive path, before decrypting.
+    // The protected value is also bound to that URL, so it cannot be moved to another endpoint.
+    private EmbeddingProvider BuildEmbeddingProvider(StoredEmbeddings saved, EmbeddingSettingsInput input)
+    {
+        try
+        {
+            var endpoint = EmbeddingProvider.NormalizeEndpoint(input.Endpoint);
+            var key = input.ApiKey;
+            if (string.IsNullOrWhiteSpace(key) && !input.ClearApiKey && endpoint == saved.Fields.Endpoint &&
+                saved.ProtectedKey is { } encrypted)
+                key = KeyProtector(endpoint).Unprotect(encrypted);
+            return EmbeddingProvider.Create(endpoint, input.Model, key, input.Dimensions, input.MinSimilarity,
+                embeddingBackoffMs, saved.Revision);
+        }
+        catch (ArgumentException ex)
+        {
+            throw new EmbeddingSettingsException(ex.Message);
+        }
+        catch (CryptographicException)
+        {
+            throw new EmbeddingSettingsException(WebText.T("无法解密已存密钥，请重新填写或清除。",
+                "The stored key could not be decrypted. Enter a new key or clear it."));
+        }
+    }
+
+    internal async Task LoadEmbeddingSettingsAsync()
+    {
+        if (EnvControlled) return;
+        await using var conn = await db.OpenConnectionAsync();
+        var saved = await ReadEmbeddingSettingsAsync(conn);
+        dbEmbeddings = saved.Fields.Enabled ? BuildEmbeddingProvider(saved, saved.Fields) : null;
+    }
+
+    internal async Task<EmbeddingSettingsView> AdminEmbeddingSettingsAsync(Guid owner, long sessionVersion)
+    {
+        EmbeddingProvider? provider;
+        await using (var conn = await db.OpenConnectionAsync())
+        await using (var tx = await conn.BeginTransactionAsync())
+        {
+            await RequireOwnerSessionAsync(conn, tx, owner, sessionVersion);
+            provider = EffectiveEmbeddings;
+            if (provider is null)
+            {
+                var saved = await ReadEmbeddingSettingsAsync(conn, tx);
+                var fields = saved.Fields;
+                return new(false, fields.Endpoint, fields.Model, saved.ProtectedKey is not null, saved.Hint,
+                    fields.Dimensions, fields.MinSimilarity, false, new(0, 0, 0, 0, 0, 0), null);
+            }
+        }
+        return new(true, provider.Endpoint, provider.Model, provider.HasApiKey, provider.ApiKeyHint,
+            provider.Dimensions, provider.MinSimilarity, EnvControlled,
+            await EmbeddingCoverageAsync(owner, provider, provider.ProjectIds), provider.BackoffUntilUtc);
+    }
+
+    private async Task<SemanticCoverage> EmbeddingCoverageAsync(Guid owner, EmbeddingProvider provider, Guid[]? projects)
+    {
+        await using var cmd = AdminQuery($"""
+            WITH scope AS (
+                SELECT id FROM projecthub.projects WHERE owner_id=$1 AND ($2::uuid[] IS NULL OR id=ANY($2))
+            ), knowledge AS (
+                SELECT count(*),count(e.embedding),count(e.item_id)-count(e.embedding)
+                FROM projecthub.knowledge_versions v JOIN scope s ON s.id=v.project_id
+                LEFT JOIN projecthub.knowledge_embeddings e ON e.project_id=v.project_id AND e.item_id=v.item_id
+                    AND e.version=v.version AND e.index_key=$3
+                WHERE {ActiveRevision}
+            ), publications AS (
+                SELECT count(*),count(e.embedding),count(e.publication_id)-count(e.embedding)
+                FROM projecthub.publication_drafts d JOIN scope s ON s.id=d.project_id
+                LEFT JOIN projecthub.publication_embeddings e ON e.project_id=d.project_id AND e.publication_id=d.id
+                    AND e.index_key=$3
+                WHERE d.state='live' AND {CurrentSource}
+            )
+            SELECT knowledge.*,publications.* FROM knowledge CROSS JOIN publications
+            """, owner, projects, provider.IndexKey);
+        await using var rows = await cmd.ExecuteReaderAsync();
+        await rows.ReadAsync();
+        return new(rows.GetInt64(0), rows.GetInt64(1), rows.GetInt64(2),
+            rows.GetInt64(3), rows.GetInt64(4), rows.GetInt64(5));
+    }
+
+    internal async Task<(int Dimensions, long LatencyMs)> TestEmbeddingSettingsAsync(Guid owner, long sessionVersion,
+        EmbeddingSettingsInput input, CancellationToken ct)
+    {
+        StoredEmbeddings saved;
+        await using (var conn = await db.OpenConnectionAsync(ct))
+        await using (var tx = await conn.BeginTransactionAsync(ct))
+        {
+            await RequireOwnerSessionAsync(conn, tx, owner, sessionVersion);
+            RequireEditableEmbeddings();
+            saved = await ReadEmbeddingSettingsAsync(conn, tx);
+        }
+        var target = BuildEmbeddingProvider(saved, input);
+        var result = await target.ProbeAsync(ct);
+        if (EffectiveEmbeddings is { } current && current.Endpoint == target.Endpoint &&
+            current.Model == target.Model && current.Dimensions == target.Dimensions)
+        {
+            current.ResetBackoff();
+            NotifyIndexChange();
+        }
+        return result;
+    }
+
+    internal Task SaveEmbeddingSettingsAsync(Guid owner, long sessionVersion, EmbeddingSettingsInput input) =>
+        UpdateEmbeddingSettingsAsync(owner, sessionVersion, input);
+
+    internal Task RebuildEmbeddingIndexAsync(Guid owner, long sessionVersion) =>
+        UpdateEmbeddingSettingsAsync(owner, sessionVersion, null);
+
+    private async Task UpdateEmbeddingSettingsAsync(Guid owner, long sessionVersion, EmbeddingSettingsInput? input)
+    {
+        // Keep commit order and the in-process provider swap in sync across concurrent saves and rebuilds.
+        await embeddingWrites.WaitAsync();
+        try
+        {
+            await using var conn = await db.OpenConnectionAsync();
+            await using var tx = await conn.BeginTransactionAsync();
+            await RequireOwnerSessionAsync(conn, tx, owner, sessionVersion);
+            RequireEditableEmbeddings();
+            var saved = await ReadEmbeddingSettingsAsync(conn, tx, forUpdate: true);
+            var rebuild = input is null;
+            if (rebuild)
+            {
+                if (!saved.Fields.Enabled)
+                    throw new EmbeddingSettingsException(WebText.T("请先启用向量检索。", "Enable vector search first."));
+                saved = saved with { Revision = Guid.NewGuid().ToString("N") };
+            }
+            input ??= saved.Fields;
+            EmbeddingProvider? provider = null;
+            if (!input.Enabled)
+            {
+                // Disabled form fields may be absent. Preserve the last working configuration.
+                await using var disable = Query(conn, tx, """
+                    UPDATE projecthub.embedding_settings SET enabled=false,updated_at=now(),
+                        protected_api_key=CASE WHEN NOT $1 THEN protected_api_key END,
+                        api_key_hint=CASE WHEN NOT $1 THEN api_key_hint END WHERE singleton
+                    """, input.ClearApiKey);
+                await disable.ExecuteNonQueryAsync();
+            }
+            else
+            {
+                provider = BuildEmbeddingProvider(saved, input);
+                var encrypted = !provider.HasApiKey ? null : string.IsNullOrWhiteSpace(input.ApiKey)
+                    ? saved.ProtectedKey : KeyProtector(provider.Endpoint).Protect(input.ApiKey.Trim());
+                await using var update = Query(conn, tx, """
+                    UPDATE projecthub.embedding_settings SET enabled=true,endpoint=$1,model=$2,
+                        protected_api_key=$3,api_key_hint=$4,dimensions=$5,min_similarity=$6,
+                        index_revision=$7,updated_at=now() WHERE singleton
+                    """, provider.Endpoint, provider.Model, encrypted, provider.ApiKeyHint,
+                    provider.Dimensions, provider.MinSimilarity, saved.Revision);
+                await update.ExecuteNonQueryAsync();
+            }
+            await AuditAsync(conn, tx, owner, "settings.embeddings", detail: rebuild ? "rebuild" : input.Enabled ? "enable" : "disable");
+            await tx.CommitAsync();
+            dbEmbeddings = provider;
+            NotifyIndexChange();
+        }
+        finally
+        {
+            embeddingWrites.Release();
+        }
     }
 
     internal async Task<bool> SetProjectApprovalAsync(Guid owner,long sessionVersion,Guid projectId,string kind,string mode)
@@ -111,9 +313,10 @@ public sealed partial class CoreStore
     {
         await using var cmd = AdminQuery("""
             WITH recent AS MATERIALIZED (
-                SELECT p.id,p.name,count(*) OVER () AS total,greatest(p.created_at,(
+                SELECT p.id,p.name,p.created_at,count(*) OVER () AS total,greatest(p.created_at,(
                     SELECT a.occurred_at FROM projecthub.audit_log a
-                    WHERE a.project_id=p.id ORDER BY a.occurred_at DESC,a.id DESC LIMIT 1
+                    WHERE a.project_id=p.id AND NOT a.is_diagnostic
+                    ORDER BY a.occurred_at DESC,a.id DESC LIMIT 1
                 )) AS last_activity
                 FROM projecthub.projects p WHERE p.owner_id=$1
                 ORDER BY last_activity DESC,p.id LIMIT 5
@@ -124,7 +327,7 @@ public sealed partial class CoreStore
                 SELECT (SELECT count(*) FROM projecthub.team_members WHERE owner_id=$1 AND removed_at IS NULL) members,
                        (SELECT count(*) FROM projecthub.connector_keys WHERE owner_id=$1 AND revoked_at IS NULL) active_keys
             ) counts LEFT JOIN recent r ON true
-            ORDER BY r.last_activity DESC,r.id
+            ORDER BY r.created_at DESC,r.id
             """, owner);
         var projects = new List<RecentProject>();
         await using var reader = await cmd.ExecuteReaderAsync();
@@ -188,9 +391,11 @@ public sealed partial class CoreStore
             ) f
             WHERE p.owner_id=$1 AND p.id=$2
             """, owner, projectId);
-        return await cmd.ExecuteScalarAsync() is string json
+        var shell = await cmd.ExecuteScalarAsync() is string json
             ? JsonSerializer.Deserialize<ProjectShellView>(json, JsonSerializerOptions.Web)
             : null;
+        if (shell is null || EffectiveEmbeddings is not { } provider || !provider.Includes(projectId)) return shell;
+        return shell with { SemanticCoverage = await EmbeddingCoverageAsync(owner, provider, [projectId]) };
     }
 
     public async Task<(List<AdminProject> Rows, long TotalCount)> AdminProjectsAsync(Guid owner, string search,

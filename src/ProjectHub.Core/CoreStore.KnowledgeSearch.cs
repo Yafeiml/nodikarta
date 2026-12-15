@@ -240,7 +240,7 @@ public sealed partial class CoreStore
             ORDER BY s.position
             """;
         await using var cmd = Query(conn, tx, sql, projectId, normalized, terms.Keys.ToArray(),
-            terms.Values.ToArray(), brief, GenericTerms, intent, concepts, vectors.Commits, purpose);
+            terms.Values.ToArray(), brief, GenericTerms, intent, concepts, vectors.Ids, purpose);
         var items = new List<JsonElement>();
         var more = false;
         await using var reader = await cmd.ExecuteReaderAsync();
@@ -264,8 +264,8 @@ public sealed partial class CoreStore
         };
         var retrieval = new
         {
-            mode = vectors.Commits.Length > 0 ? "hybrid" : "lexical",
-            vectorHits = vectors.Commits.Length,
+            mode = vectors.Ids.Length > 0 ? "hybrid" : "lexical",
+            vectorHits = vectors.Ids.Length,
             vectorOnly = items.Count(row => row.GetProperty("matchSource").GetString() == "vector"),
             fallback = vectors.Fallback
         };

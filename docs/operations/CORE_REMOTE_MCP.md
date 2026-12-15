@@ -2,7 +2,7 @@
 
 [简体中文](CORE_REMOTE_MCP.zh-CN.md) · [Deployment guide](../../deploy/public/README.md)
 
-Core 3.1.0 lets one API key access multiple projects and one project accept multiple keys. An agent can work without a copy of the source. Each project has [its own access level](WORKSPACE_3.md#choose-access-for-each-project).
+Core 3.2.1 lets one API key access multiple projects and one project accept multiple keys. An agent can work without a copy of the source. Each project has [its own access level](WORKSPACE_3.md#choose-access-for-each-project).
 
 Use the three sidebar links to navigate. **Projects** opens the full list, **Team members** manages people and groups, and **Connectors** manages API keys. Open a project from the list or a recent shortcut to see all eight tabs, including the API catalog, feedback and public content.
 
@@ -22,7 +22,7 @@ In **Connectors → New key**, select projects and permissions for this agent an
 1. **Install the launcher and Skill.** On the agent's computer, use Node.js 22 or later and PowerShell 7 on Windows. Download the [launcher](../../launcher/README.md) from **Connectors → Workspace binding** and run this command in the download folder.
 
    ```sh
-   npm install -g --ignore-scripts ./nodicarta-3.1.0.tgz && ndct setup
+   npm install -g --ignore-scripts ./nodicarta-3.2.1.tgz && ndct setup
    ```
 
    Merge the printed stdio configuration into your client once, or let the launcher add it. Run `ndct setup --client list` to find the client ID. For Cursor, preview the change with `ndct setup --client cursor --dry-run --json`, then run `ndct setup --client cursor` to apply it. Setup backs up an existing file before changing it. Scripts can add `--json` to read the result without credentials.
@@ -60,7 +60,7 @@ The launcher uses the single workspace root reported by the client, or the proce
 
 1. Under **Connectors → New key**, create a separate key for each agent. Give an editor **Internal · Edit** for Alpha and **Internal · Read** for Beta. For a public bot, choose **Public · Read** for both projects. Check **Feedback** to the left of the access selector for Beta only. Beta then shows **Public · Feedback**, so the bot can submit redacted feedback only to Beta.
 2. Select **Generate configuration**. Check that the agent's host can reach the displayed URL. Use HTTPS for remote connections and keep the `/mcp` path. If the host is incorrect, set `NODICARTA_PUBLIC_URL` in the Compose deployment's `.env` to the HTTPS origin, then run `sudo docker compose up -d --no-build core`. This variable maps to `ProjectHub__PublicUrl` in the container.
-3. Add a Streamable HTTP server in the client and enter its URL. For a custom header, use `Authorization` as the name and `Bearer <token>` as the value. If the client provides a dedicated bearer token field, enter just the token. In Core 3.1.0, you can also [ask an agent to set up the connection or copy a configuration](#connect-an-mcp-client).
+3. Add a Streamable HTTP server in the client and enter its URL. For a custom header, use `Authorization` as the name and `Bearer <token>` as the value. If the client provides a dedicated bearer token field, enter just the token. In Core 3.2.1, you can also [ask an agent to set up the connection or copy a configuration](#connect-an-mcp-client).
 4. Add the token-free project instructions to the agent rules. In a fresh conversation, call `list_projects` without arguments. Verify each `projectId`, `accessMode` and optional `audience`. Stop on a mismatch. Internal grants omit `audience` and use `readOnly` for reading or `readWrite` for editing. Both public grants use `readOnly`. Their `audience` is `published` with feedback off and `support` with feedback on.
 5. Save the API key in your client's secret settings. In **Connectors**, the owner can use **Copy key** for an active owner-issued key or view the full key under **Manage → Key and permissions**. Member keys stay personal.
 
@@ -87,7 +87,7 @@ For a multi-project key, pass the chosen `projectId` on **every project tool**, 
 - A mixed key may advertise write tools, but Core checks the target project on every call. Saving knowledge, publishing originals and submitting proposals require **Internal · Edit**. Agents with **Public · Feedback** can use `submit_feedback` without internal access or a messaging platform account mapping.
 - Editing permissions affects everyone using the key. Changes invalidate the affected project’s launcher bindings. If access remains, run `ndct` in each affected folder, choose **2 Bind or switch project**, then **3 Verify access** and reconnect MCP. Uncheck a project to remove it, or choose **Revoke key** to disable all access through that key. The project’s history remains available.
 
-## Setup and handoff checks in Core 3.1.0
+## Setup and handoff checks in Core 3.2.1
 
 ### Connect an MCP client
 
@@ -158,7 +158,7 @@ The [Nodicarta Skill](../../skills/nodicarta/SKILL.md) helps agents check eviden
 - **Entry file**. Use `{origin}/skills/nodicarta/SKILL.md` for clients that follow the four relative links under `references/`. Keep the files together. Use the ZIP if the client only imports one file.
 - **Source or command line**. Copy the entire `skills/nodicarta/` directory into the client's project skill directory, keeping `SKILL.md` and `references/`. Alternatively, run `npx skills add Yafeiml/nodikarta --skill nodicarta` from the project directory and select a compatible client and project scope. [skills CLI reference](https://github.com/vercel-labs/skills/blob/main/docs/commands.md)
 
-For a direct connection in 3.1.0, open **Official Skill** from the connector's details and add its short instructions to the agent's project rules. Use the full project instructions with 2.0.0 or when working without the Skill. If you use the launcher, refer to the stdio server by the name configured in your client. Automatic loading depends on the host and task. Try these prompts in a new conversation and check Core's activity log for the resulting calls.
+For a direct connection in 3.2.1, open **Official Skill** from the connector's details and add its short instructions to the agent's project rules. Use the full project instructions with 2.0.0 or when working without the Skill. If you use the launcher, refer to the stdio server by the name configured in your client. Automatic loading depends on the host and task. Try these prompts in a new conversation and check Core's activity log for the resulting calls.
 
 | Task | Example prompt |
 | --- | --- |
@@ -195,14 +195,31 @@ Use `list_projects` to verify the project and permission, then call `get_project
 
 ## Optional model services
 
-The default path uses PostgreSQL and lexical search. Both options start disabled and can run independently. Pass the settings into the Core process. In Compose, explicitly map them under the service's `environment`. Keep credentials out of tracked files. Confirm the provider may process the specified data for each project.
+Core uses PostgreSQL and keyword search by default. Vector search and memory review are independent and off by default. Confirm the provider may process the relevant data for every project in scope. In Compose, map environment variables explicitly under the Core service's `environment`. Keep secrets out of tracked files.
 
-| Variable prefix | Settings | Data and behavior |
-| --- | --- | --- |
-| `ProjectHub__MemoryReview__` | `Enabled=true`, `Endpoint`, `Model`, `ProjectIds`, optional `ApiKey` | `queue_memory_review` sends the authorized summary and evidence only. A draft requires owner review. Failed model calls get up to three attempts. Core clears temporary source summaries after approval or rejection. |
-| `ProjectHub__Embeddings__` | Same settings, plus optional `Dimensions`, `MinSimilarity` and `IndexRevision` | Indexes the current title, scope, aliases and first 1,500 body characters. Query text is also sent. Attachments and the evidence field stay out of embedding requests. Lexical search continues if indexing is incomplete or the provider fails. Vector-only matches require verification. |
+### Vector search
 
-For example, set `ProjectHub__MemoryReview__ProjectIds` to a comma-separated list of project UUIDs. Use complete OpenAI-compatible HTTPS endpoints such as `/v1/chat/completions` and `/v1/embeddings` on your chosen host. Loopback HTTP works for local tests. Changing the embedding model or `IndexRevision` starts a new derived index. Evaluate evidence recall, unsupported conclusions, latency and cost with held-out project questions before enabling semantic search broadly.
+1. As the owner, open **Settings → Vector search** (`/settings`) and turn on **Enable vector search**. Supply your own OpenAI-compatible embedding endpoint (BYOE), model name and API key if required. Leave **Dimensions** blank for automatic detection. **Minimum similarity** defaults to `0.6`.
+2. Choose **Test connection** to send `nodicarta-probe` as the test input, then **Save settings**. Enabling or disabling takes effect without restarting Core. **Index coverage** shows progress for all projects. Changing the model starts a new index. Use **Advanced options → Force index rebuild** if the model changed under the same name.
+3. Try representative questions with both internal and public keys. Check source accuracy, false matches, latency and cost. Keyword search remains available as the index builds. Verify matches found only by vector similarity against the source.
+
+**Scope and data.** The web setting covers internal knowledge and public content across **all projects**. Core sends queries and indexes titles and the first 1,500 body characters, plus scope and aliases for current knowledge or similar questions for current published answers. It skips text flagged for credentials and excludes attachments and evidence fields. The two indexes use separate requests and database tables. Each combines keyword and vector rankings using reciprocal rank fusion (RRF) within the caller's access.
+
+**Endpoint rules.** Use a full HTTPS URL such as `https://api.example.com/v1/embeddings` for a public endpoint. Omit credentials, query strings and fragments. HTTP is limited to loopback and private addresses. For Ollama on the same host as a native Core, use `http://127.0.0.1:11434/v1/embeddings`. In Docker, loopback points to the Core container. Use `http://ollama:11434/v1/embeddings` on a shared network or `http://host.docker.internal:11434/v1/embeddings` if that name resolves to a reachable private host address. HTTP hostnames must be single labels or `host.docker.internal`.
+
+Core checks the URL, then checks all resolved addresses when connecting and uses only those results. It blocks link-local addresses and redirects. ASP.NET Core Data Protection encrypts the API key saved in Settings and binds it to the normalized URL. Enter a new key when changing endpoints if required.
+
+**Environment override.** A valid `ProjectHub__Embeddings__Enabled=true` configuration with `Endpoint` and `Model` takes precedence and makes the page read-only. Use the same `ProjectHub__Embeddings__` prefix for all fields. To limit coverage, set `ProjectIds` to comma-separated project UUIDs. Omitting it or setting it to `*` covers all projects. Optional fields include `ApiKey`, `Dimensions`, `MinSimilarity` and `IndexRevision`. Change `IndexRevision` to rebuild. Removing the override restores the saved web settings on startup.
+
+**Failure and recovery.** After two consecutive endpoint errors or timeouts, the circuit breaker switches internal and public queries to keyword search without contacting the endpoint. In internal results, `retrieval.fallback` changes from `vector_error` or `vector_timeout` to `vector_backoff`. Settings shows a warning during cooldown.
+
+By default, after 30 seconds a single query tests the endpoint while concurrent queries still use keywords. Success restores hybrid search. Repeated failures extend the wait to 60, 120 and then 300 seconds. `ProjectHub__Embeddings__BackoffMs` sets the base delay (default `30000`, clamped to `50`–`300000` ms). The four steps use 1×, 2×, 4× and 10× that delay. Setting this variable alone keeps the page editable.
+
+Background indexing retries separately after 1, 2 and then 5 minutes. Saving settings, rebuilding or successfully testing the active endpoint, model and dimensions clears the cooldown and wakes the indexer.
+
+### Memory review
+
+Set `ProjectHub__MemoryReview__Enabled=true`, `Endpoint` (a full OpenAI-compatible HTTPS URL such as `https://api.example.com/v1/chat/completions`, or loopback HTTP), `Model` and `ProjectIds` (comma-separated project UUIDs). Use the same prefix for each field and add `ApiKey` if needed. `queue_memory_review` sends only the authorized summary and evidence. Model calls get up to three attempts. The owner reviews the draft and Core clears temporary summaries after approval or rejection.
 
 ## MCP tool reference
 

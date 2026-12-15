@@ -1,4 +1,4 @@
-// node tests/core-upgrade-210.cjs [published 2.x or 3.0.x schema 12–19 DLL] <candidate Core DLL>
+// node tests/core-upgrade-210.cjs [published 2.x or 3.0.x–3.2.0 schema 12–21 DLL] <candidate Core DLL>
 // Both services run in sequence on the fixture's loopback port and disposable database.
 const assert = require('node:assert/strict');
 const {randomBytes, randomUUID} = require('node:crypto');
@@ -20,13 +20,15 @@ async function main() {
     // core-activity reserves the optional second argument for the older schema-10 migration.
     const candidate = resolve(process.argv.pop());
     const previous = buildVersion(process.argv[2]);
-    assert.ok(['2.0.0','2.1.2','2.2.6','3.0.0','3.0.4','3.0.5','3.0.6'].includes(previous));
+    assert.ok(['2.0.0','2.1.2','2.2.6','3.0.0','3.0.4','3.0.5','3.0.6','3.1.0','3.2.0'].includes(previous));
     const current = readFileSync(resolve(__dirname,'../src/ProjectHub.Core/ProjectHub.Core.csproj'),'utf8')
         .match(/<Version>([^<]+)<\/Version>/)[1];
     assert.equal(buildVersion(candidate),current);
     await runFixture(async ({origin, admin, submitForm, data, restartBinary}) => {
         const original=data('SELECT max(version) FROM schema_version');
-        if (previous==='3.0.5' || previous==='3.0.6') assert.equal(original,'19');
+        if (previous==='3.2.0') assert.equal(original,'21');
+        else if (previous==='3.1.0') assert.equal(original,'20');
+        else if (previous==='3.0.5' || previous==='3.0.6') assert.equal(original,'19');
         else if (previous==='3.0.4') assert.equal(original,'18');
         else if (previous==='3.0.0') assert.ok(['14','15','16','17'].includes(original));
         else assert.equal(original, previous==='2.2.6'?'13':'12');
@@ -137,9 +139,12 @@ async function main() {
         assert.equal(launcher.version, current);
         assert.equal(launcher.fileName, `nodicarta-${current}.tgz`);
         assert.equal(typeof launcher.available, 'boolean');
-        assert.equal(data('SELECT max(version) FROM schema_version'), '20');
+        assert.equal(data('SELECT max(version) FROM schema_version'), '21');
+        assert.equal(data('SELECT count(*) FROM schema_version WHERE version=20'),'1');
         assert.equal(data('SELECT count(*) FROM schema_version WHERE version=19'),'1');
-        console.log('PASS Core '+previous+' schema '+original+' upgraded to Core '+current+' schema 20');
+        assert.equal(data('SELECT singleton,enabled,protected_api_key IS NULL,index_revision FROM embedding_settings'),'t|f|t|1');
+        assert.equal(data('SELECT count(*) FROM publication_embeddings'),'0');
+        console.log('PASS Core '+previous+' schema '+original+' upgraded to Core '+current+' schema 21');
         if (priorPublication!==undefined) {
             assert.equal(publicRows(),priorPublication,'Published row changed during migration');
             const [existing]=(await reader.tool('list_publications',{query:'Green ink'})).items;
@@ -165,7 +170,7 @@ async function main() {
         assert.equal(added.state,'draft');
         const found=await reader.tool('list_publications',{history:true,query:'collect my order'});
         assert.deepEqual(found.items.map(row=>[row.id,row.similarQuestions]),[[added.id,similarQuestions]]);
-        console.log('PASS schema '+original+' to 20, live title uniqueness, empty defaults and searchable new questions'+
+        console.log('PASS schema '+original+' to 21, live title uniqueness, empty defaults and searchable new questions'+
             (priorPublication===undefined?'':', existing publication preserved'));
         assert.equal(data(`SELECT api_approval,publication_approval FROM projects WHERE id='${projectId}'`),'manual|manual');
         const protectedCount=data('SELECT count(*) FROM connector_keys WHERE protected_token IS NOT NULL');

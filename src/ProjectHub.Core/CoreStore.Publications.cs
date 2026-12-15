@@ -173,17 +173,18 @@ public sealed partial class CoreStore
     internal async Task<object> ReadPublishedAsync(ProjectAccess scope,string? query,bool snapshot)
     {
         if(scope.Connector.Audience is not ("published" or "support") || query?.Length>1500) throw InvalidInput();
+        var vectorIds = string.IsNullOrWhiteSpace(query) ? [] : await PreparePublicationRecallAsync(scope,query);
         await using var conn=await db.OpenConnectionAsync();
         await using var tx=await conn.BeginTransactionAsync();
         await RequireConnectorAsync(conn,tx,scope,false,scope.Connector.Audience);
-        var items=await PublishedTextAsync(conn,tx,scope.ProjectId,query?.Trim()??"",snapshot);
+        var items=await PublishedTextAsync(conn,tx,scope.ProjectId,query?.Trim()??"",snapshot,vectorIds);
         return new { audience="published", items };
     }
 
     // Both callers validate access in the current transaction. Keep internal
     // knowledge IDs, evidence and source titles out of this projection.
     private static async Task<List<PublishedText>> PublishedTextAsync(NpgsqlConnection conn,NpgsqlTransaction tx,
-        Guid project,string query,bool snapshot)
+        Guid project,string query,bool snapshot,Guid[]? vectorIds=null)
     {
         var normalized=query.Normalize(NormalizationForm.FormKC).ToLowerInvariant();
         var terms=PublicationTerms(normalized);
@@ -216,13 +217,19 @@ public sealed partial class CoreStore
             ), classified AS (
                 -- A synonym group counts once. In a longer question require coverage
                 -- of at least half the concepts and more than generic overlap.
-                SELECT *, literal>0 OR (hits>0 AND ($6<=2 OR hits=$6 OR (specific>0 AND hits*2>=$6))) AS relevant
+                SELECT *, literal>0 OR (hits>0 AND ($6<=2 OR hits=$6 OR (specific>0 AND hits*2>=$6))) AS relevant,
+                    array_position($8::uuid[],id) AS vector_rank
                 FROM ranked
+            ), positions AS (
+                SELECT *,CASE WHEN relevant THEN row_number() OVER (
+                    PARTITION BY relevant ORDER BY literal DESC,hits DESC,weight DESC,published_at DESC,id
+                ) END AS lexical_rank
+                FROM classified WHERE relevant OR vector_rank IS NOT NULL OR $7
             )
-            SELECT title,body,published_at FROM classified WHERE relevant OR $7
-            ORDER BY literal DESC,relevant DESC,CASE WHEN relevant THEN hits END DESC,
-                CASE WHEN relevant THEN weight END DESC,published_at DESC,id LIMIT 20
-            """,project,normalized,terms.Keys.ToArray(),terms.Values.ToArray(),GenericTerms,concepts,snapshot);
+            SELECT title,body,published_at FROM positions
+            ORDER BY (coalesce(1.0/(60+lexical_rank),0)+coalesce(1.0/(60+vector_rank),0)) DESC,
+                lexical_rank,vector_rank,published_at DESC,id LIMIT 20
+            """,project,normalized,terms.Keys.ToArray(),terms.Values.ToArray(),GenericTerms,concepts,snapshot,vectorIds ?? []);
         var items=new List<PublishedText>();
         await using var r=await cmd.ExecuteReaderAsync();
         while(await r.ReadAsync()) items.Add(new(r.GetString(0),r.GetString(1),r.GetDateTime(2)));

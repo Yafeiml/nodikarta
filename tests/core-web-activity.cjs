@@ -2,7 +2,9 @@
 // The activity fixture provisions a private database and loopback HTTP service for this run.
 const assert = require('node:assert/strict');
 const {randomUUID, createHash} = require('node:crypto');
+const {once} = require('node:events');
 const fs = require('node:fs');
+const {createServer} = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 const {chromium} = require('playwright-core');
@@ -265,18 +267,73 @@ async function checkBrand(brand,english) {
     }),'Brand should center the icon, align text baselines and fit the rail');
 }
 
+async function checkReleaseHint(page,nav) {
+    const badge=nav.locator('.rail-foot .release-badge');
+    const tip=nav.locator('.rail-foot .release-tip[role=tooltip]');
+    const ids=await page.locator('.rail-foot .release-tip').evaluateAll(tips=>tips.map(el=>el.id));
+    assert.equal(ids.length,2);
+    assert.equal(new Set(ids).size,2);
+    assert.ok(ids.every(Boolean));
+    assert.equal(await badge.getAttribute('aria-describedby'),await tip.getAttribute('id'));
+    assert.equal(await badge.innerText(),'new');
+    assert.match(await tip.textContent(),/New version v9\.9\.9/);
+    await badge.hover();
+    await tip.waitFor();
+    const bounds=await nav.boundingBox(), bubble=await tip.boundingBox();
+    assert.ok(bubble.x>=bounds.x && bubble.x+bubble.width<=bounds.x+bounds.width,'Clipped release tooltip');
+    await page.mouse.move(bubble.x+bubble.width/2,bubble.y+bubble.height/2,{steps:10});
+    assert.ok(await tip.evaluate(el=>el.matches(':hover')),'Keep the tooltip open while moving onto it');
+    await page.keyboard.press('Escape');
+    await tip.waitFor({state:'hidden'});
+    assert.ok(await nav.isVisible(),'Escape must dismiss the tooltip before the drawer');
+    await page.mouse.move(0,0);
+    await nav.locator('.rail-foot a[href="/settings"]').focus();
+    await page.keyboard.press('Tab');
+    await tip.waitFor();
+    await page.keyboard.press('Escape');
+    await tip.waitFor({state:'hidden'});
+    assert.ok(await badge.evaluate(el=>el===document.activeElement));
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Shift+Tab');
+    await tip.waitFor();
+    await page.keyboard.press('Tab');
+    await tip.waitFor({state:'hidden'});
+}
+
 async function checkEnglishNavigation(page) {
     const mobile=await page.locator('.mobile-menu').isVisible();
     if(mobile) await page.locator('.mobile-menu summary').click();
     const nav=page.locator(mobile?'.mobile-index':'.side-rail');
     await checkBrand(nav.locator('.brand'),true);
-    const labels=await nav.locator('.admin-nav a').evaluateAll(links=>links.map(link=>{
+    const labels=selector=>nav.locator(selector).evaluateAll(links=>links.map(link=>{
         const label=document.createRange();
         label.setStartAfter(link.querySelector('svg'));
-        label.setEndBefore(link.querySelector('.idx-n'));
-        return [label.toString().trim(),label.getClientRects().length,link.scrollWidth<=link.clientWidth];
+        const count=link.querySelector('.idx-n');
+        if(count) label.setEndBefore(count);
+        else label.setEnd(link,link.childNodes.length);
+        return [label.toString().trim(),label.getClientRects().length,link.scrollWidth<=link.clientWidth,
+            count ? /^\d+$/.test(count.innerText) : null];
     }));
-    assert.deepEqual(labels,['Projects','Team','Connectors'].map(name=>[name,1,true]));
+    assert.deepEqual(await labels('.admin-nav a'),['Projects','Team','Connectors'].map(name=>[name,1,true,true]));
+    assert.deepEqual(await labels('.rail-foot a[href="/settings"]'),[['Settings',1,true,null]]);
+    await aligned(nav.locator('.admin-nav a,.rail-settings a'),4,36);
+    const edges=await nav.locator('.admin-nav .idx-n,.recent-projects small').evaluateAll(items=>
+        items.map(el=>el.getBoundingClientRect().right));
+    assert.ok(edges.length>3 && Math.max(...edges)-Math.min(...edges)<=0.5,'Rail count alignment: '+edges);
+    const github=nav.locator('.rail-foot .rail-github');
+    assert.equal(await github.getAttribute('href'),'https://github.com/Yafeiml/nodikarta');
+    assert.equal(await github.getAttribute('aria-label'),'GitHub repository');
+    assert.deepEqual(await github.locator('svg').evaluate(el=>{
+        const box=el.getBoundingClientRect();
+        return [box.width,box.height,el.getAttribute('fill')];
+    }),[16,16,'currentColor']);
+    assert.ok(await nav.locator('.rail-version').evaluate(row=>{
+        const rect=selector=>row.querySelector(selector).getBoundingClientRect();
+        const version=rect('.rail-ver-group > span'),badge=rect('.release-badge'),icon=rect('.rail-github');
+        return row.scrollWidth<=row.clientWidth && version.right<=badge.left && badge.right<=icon.left &&
+            Math.max(version.top,badge.top,icon.top)<Math.min(version.bottom,badge.bottom,icon.bottom);
+    }),'Keep version, badge and GitHub on a single line');
+    await checkReleaseHint(page,nav);
     if(mobile) await page.keyboard.press('Escape');
 }
 
@@ -284,7 +341,7 @@ async function checkEnglishUi(page, project) {
     // This project and its contents have no CJK text. User-authored titles on other pages stay unchanged.
     await switchLanguage(page,'en');
     const root='/projects/'+project;
-    for(const url of ['/projects','/team','/team/groups','/connectors','/account/password',root+'/brief',
+    for(const url of ['/projects','/team','/team/groups','/connectors','/settings','/account/password',root+'/brief',
         root,root+'?tab=assets',root+'?tab=activity',...['apis','feedback','publications','memory'].map(route=>'/'+route+'?projectId='+project)]) {
         const response=await page.goto(url);
         assert.equal(response.status(),200,url);
@@ -1267,7 +1324,7 @@ async function checkQuoteDiagnostics(page, shots, project, reader, writer, decis
 }
 
 async function checkWorkspaceNavigation(page,project,shots) {
-    const paths=['/projects','/team','/connectors'];
+    const paths=['/projects','/team','/connectors','/settings'];
     const mobile=page.locator('.mobile-menu');
     const account=page.locator('.account-picker');
     for(const width of [1440,390]){
@@ -1275,8 +1332,26 @@ async function checkWorkspaceNavigation(page,project,shots) {
         await page.setViewportSize({width,height:840});
         await page.goto('/projects');
         await stamp(page);
-        const nav=page.locator(compact?'.mobile-menu .admin-nav':'.side-rail .admin-nav');
+        const rail=page.locator(compact?'.mobile-index':'.side-rail');
+        const nav=rail.locator('.admin-nav');
+        const settings=rail.locator('.rail-foot a[href="/settings"]');
         assert.equal(await mobile.isVisible(),compact);
+        if(!compact) {
+            const links=page.locator('.side-rail .recent-projects a');
+            const order=()=>links.evaluateAll(items=>items.map(link=>link.pathname));
+            const before=await order();
+            assert.equal(before.length,2);
+            assert.deepEqual(before,await page.locator('tr[data-project-id]').evaluateAll(rows=>
+                rows.map(row=>'/projects/'+row.dataset.projectId)));
+            const second=links.nth(1);
+            await follow(page,second,await second.locator('span').innerText());
+            assert.equal(await second.getAttribute('aria-current'),'page');
+            assert.deepEqual(await order(),before);
+            // Read diagnostics can be written after the detail page has rendered.
+            await follow(page,nav.locator('a[href="/projects"]'),'项目');
+            assert.deepEqual(await order(),before);
+            proof('点击第二个常用项目进入详情并返回，侧栏顺序与项目列表一致');
+        }
         if(compact) {
             await mobile.locator('summary').click();
             await screenshot(page,shots,'workspace-navigation-narrow',width);
@@ -1284,15 +1359,25 @@ async function checkWorkspaceNavigation(page,project,shots) {
             assert(!await nav.isVisible());
             assert(await mobile.locator('summary').evaluate(el=>el===document.activeElement));
         }
-        assert.deepEqual(await nav.locator('a').evaluateAll(links=>links.map(link=>new URL(link.href).pathname)),paths);
+        assert.deepEqual(await rail.locator('.admin-nav a,.rail-settings a').evaluateAll(links=>links.map(link=>link.pathname)),paths);
         for(const [index,route] of paths.entries()){
             if(compact) await mobile.locator('summary').click();
-            const link=nav.locator('a[href="'+route+'"]');
-            const title=['项目','团队成员','智能体接入'][index];
+            const link=route==='/settings'?settings:nav.locator('a[href="'+route+'"]');
+            const title=['项目','团队成员','智能体接入','系统设置'][index];
             assert.ok((await link.innerText()).trim().startsWith(title));
             await follow(page,link,title);
             await checkNavCounts(page,2,0,1);
-            assert.equal(await nav.locator('[aria-current=page]').getAttribute('href'),route);
+            for(const root of ['.side-rail','.mobile-index']) {
+                const current=page.locator(root+' :is(.admin-nav,.rail-settings) [aria-current=page]');
+                assert.equal(await current.getAttribute('href'),route);
+            }
+            if(route==='/settings') {
+                if(compact) await mobile.locator('summary').click();
+                assert.ok(await settings.isVisible());
+                assert.ok(await settings.evaluate(el=>getComputedStyle(el).backgroundColor==='rgb(233, 242, 238)' &&
+                    getComputedStyle(el,'::before').width==='3px'),'Highlight the settings link after PJAX navigation');
+                if(compact) await page.keyboard.press('Escape');
+            }
             assert(await page.locator('header.masthead h1').isVisible());
             assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),route+' at '+width);
         }
@@ -3187,7 +3272,15 @@ async function checkAssetPreviews(page,data,other) {
 async function main() {
     // Chromium uses its UI language for native date fields, independently of the page's locale.
     const browser = await chromium.launch({channel:'msedge',headless:true,args:['--lang=en-US']});
+    const feed=createServer((request,response)=>{
+        response.writeHead(200,{'Content-Type':'application/json'});
+        response.end(JSON.stringify({tag_name:'v9.9.9',draft:false,prerelease:false}));
+    });
     try {
+        feed.listen(0,'127.0.0.1');
+        await once(feed,'listening');
+        process.env.ProjectHub__UpdateCheck__Enabled='true';
+        process.env.ProjectHub__UpdateCheck__FeedUrl='http://127.0.0.1:'+feed.address().port+'/latest';
         const errors=[];
         function monitor(tab) {
             tab.on('pageerror',error=>errors.push(error.message));
@@ -3242,7 +3335,10 @@ async function main() {
         proof('No browser console or page errors under strict CSP');
         fs.writeFileSync(path.join(shots,'results.json'),JSON.stringify({checkedAt:new Date().toISOString(),browser:browser.version(),checks,...result},null,2));
         console.log('验收产物 '+shots);
-    } finally {await browser.close();}
+    } finally {
+        feed.close();
+        await browser.close();
+    }
 }
 main().then(()=>process.stdout.write('',()=>process.exit(0)),e=>{
     let message = e.stack || e.message;

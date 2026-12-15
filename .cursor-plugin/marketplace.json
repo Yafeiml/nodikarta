@@ -5,7 +5,7 @@
     {
       "name": "nodicarta",
       "source": "./",
-      "version": "3.1.0",
+      "version": "3.2.1",
       "description": "Shared project memory, source verification and handoffs with Nodicarta Core.",
       "repository": "https://github.com/Yafeiml/nodikarta",
       "license": "MIT",

@@ -1,6 +1,6 @@
 {
   "name": "nodicarta",
-  "version": "3.1.0",
+  "version": "3.2.1",
   "description": "Resume a project, check the original evidence and record confirmed changes with Nodicarta Core.",
   "skills": "./skills"
 }

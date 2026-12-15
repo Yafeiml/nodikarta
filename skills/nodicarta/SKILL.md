@@ -41,6 +41,8 @@ Use the user's language. Work with the project connector chosen by the user or t
 
 ## 按任务使用
 
+仅在初次了解项目或跨设备接手、涉及本轮尚未讨论的历史事实、提交变更前需要去重核对时检索项目记忆。同一主题的连续追问、方案推演和刚在对话中修改但尚未保存的方案，沿用当前上下文，避免重复检索让旧记录干扰讨论。
+
 1. **了解项目或查问题**。用 `get_project_snapshot` 的 `task` 传入精简后的实际问题。找不到再用 `search_project_knowledge` 查具体名词。按 [检索与版本](references/recall.md) 判断当时、现在、哪一项还待定。
 2. **核对关键细节**。对地点、数量、日期、名称、单号，按 [原文核对](references/verification.md) 调用 `verify_knowledge_quotes`。传入所选修订的 `commitId` 和一个字符串 `quotes`，每行一个原文片段。照录 `matchedText`，保留单位、否定和条件。若有 `missingLines`，只重核这些行一次。工具不可用时按 `itemId` 查 `get_knowledge_history`。无法核实的细节说明未知。
 3. **跨会话接手或复刻**。按 [交接与原件](references/handoff.md) 找已选版本、原因、下一步及未批准事项。区分发布、选用和允许对外使用。

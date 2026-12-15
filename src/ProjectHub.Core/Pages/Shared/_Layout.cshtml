@@ -1,12 +1,15 @@
 @inject CoreStore Store
+@inject CoreUpdateCheck Updates
 @{
     var currentPage=ViewContext.RouteData.Values["page"] as string;
     var authenticated=User.Identity?.IsAuthenticated == true;
-    var owner=authenticated && !User.HasClaim("account_kind","member") && currentPage is not ("/MemberHome" or "/MemberJoin" or "/MemberFeedback");
+    var owner=authenticated && !User.HasClaim("account_kind","member") && currentPage is not ("/Login" or "/Setup" or "/MemberHome" or "/MemberJoin" or "/MemberFeedback");
     var language=Preference(Context.Request);
     var returnUrl=Context.Request.PathBase + Context.Request.Path +
         (HttpMethods.IsGet(Context.Request.Method) || currentPage=="/AccessPreview" ? Context.Request.QueryString : QueryString.Empty);
     var nav = owner ? await Store.WorkspaceNavAsync(AdminSession.OwnerId(User)) : new WorkspaceNavSummary(0, 0, 0, []);
+    var backoff = owner && Store.EmbeddingBackoffActive;
+    var update = owner ? Updates.Available : null;
     var links=new[] {
         (Page:"/Projects", Label:T("项目","Projects"), Count:nav.Projects, Icon:"M3 7V5a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v1M5 9h15a1 1 0 0 1 1 1.2l-1.5 8A2 2 0 0 1 17.5 20H5a2 2 0 0 1-2-2V7"),
         (Page:"/Team", Label:T("团队成员","Team"), Count:nav.Members, Icon:"M14 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM3 20v-1a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v1M17 5q5 2.5 0 6M19 14q3 1 3 5"),
@@ -17,14 +20,14 @@
     var section = currentPage switch {
         "/Groups" => "/Team",
         "/AccessPreview" => Context.Request.Query.ContainsKey("memberId") ? "/Team" : "/Connectors",
-        "/Team" or "/Connectors" or "/Password" => currentPage,
+        "/Team" or "/Connectors" or "/Settings" or "/Password" => currentPage,
         _ => "/Projects"
     };
     void Icon(string path)
     {
         <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="@path"/></svg>
     }
-    async Task Navigation()
+    async Task Navigation(string tipId)
     {
         <nav class="admin-nav" aria-label="@T("管理导航","Administration")">
         @foreach(var link in links)
@@ -44,6 +47,36 @@
                 }
             </nav>
         }
+        <div class="rail-foot">
+            <div class="rail-settings">
+                <a asp-page="/Settings" aria-current="@(section=="/Settings"?"page":null)">
+                    @{Icon("M3 7h3m6 0h9M3 17h9m6 0h3M12 7a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM18 17a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z");}@T("系统设置","Settings")
+                    @if (backoff)
+                    {
+                        var warning = T("向量检索冷却中，已回退到关键词检索", "Vector search is backing off, using keyword search");
+                        <span class="seal-dot" role="img" aria-label="@warning" title="@warning"></span>
+                    }
+                </a>
+            </div>
+            <small class="rail-version">
+                <span class="rail-ver-group">
+                    <span>Core v@(RemoteMemory.CoreVersion)</span>
+                    @if (update is { } next)
+                    {
+                        var tipText = T($"新版本 v{next.Version}", $"New version v{next.Version}");
+                        <span class="release-hint">
+                            <a class="release-badge" href="@next.Url" target="_blank" rel="noopener noreferrer" aria-describedby="@tipId" title="@tipText">new</a>
+                            <span id="@tipId" class="release-tip" role="tooltip">@tipText</span>
+                        </span>
+                    }
+                </span>
+                <a class="rail-github" href="@CoreUpdateCheck.RepositoryUrl" target="_blank" rel="noopener noreferrer" aria-label="@T("GitHub 开源主页", "GitHub repository")" title="GitHub">
+                    <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                        <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.65 7.65 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/>
+                    </svg>
+                </a>
+            </small>
+        </div>
     }
     async Task Brand()
     {
@@ -66,8 +99,7 @@
 @if (owner)
 {
     <aside class="side-rail">
-        @{await Brand(); await Navigation();}
-        <small class="rail-version">Core v@(RemoteMemory.CoreVersion)</small>
+        @{await Brand(); await Navigation("release-tip-desktop");}
     </aside>
 }
 <header class="topbar masthead"><div class="bar-inner">
@@ -75,7 +107,7 @@
     {
         <details class="mobile-menu" data-shell-menu>
             <summary aria-label="@T("工作区导航","Workspace navigation")">@{Icon("M4 6h16M4 12h16M4 18h16");}</summary>
-            <div class="mobile-index">@{await Brand(); await Navigation();}</div>
+            <div class="mobile-index">@{await Brand(); await Navigation("release-tip-mobile");}</div>
         </details>
         @if (project is not null)
         {

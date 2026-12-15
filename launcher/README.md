@@ -4,9 +4,9 @@ English · [简体中文](README.zh-CN.md) · [Remote MCP](../docs/operations/CO
 
 Add each API key once and bind each project folder separately. The client starts this stdio process on demand. It has no tray, background service or offline queue. Hosted agents can [connect directly](../docs/operations/CORE_REMOTE_MCP.md#connect-two-agents).
 
-In 3.1.0, [configure a client](#configure-an-mcp-client) with `ndct setup --client cursor` or preview the change with `--dry-run --json`. The repository also includes [server.json](../server.json) for the MCP Registry and Skill manifests for Claude Code, Cursor, Antigravity and Gemini CLI. Keep the Core address and credentials in your own client settings when connecting directly.
+In 3.2.1, [configure a client](#configure-an-mcp-client) with `ndct setup --client cursor` or preview the change with `--dry-run --json`. The repository also includes [server.json](../server.json) for the MCP Registry and Skill manifests for Claude Code, Cursor, Antigravity and Gemini CLI. Keep the Core address and credentials in your own client settings when connecting directly.
 
-With Core 3.1.0, agents can look up public answers using unspaced Chinese questions. Editors can add up to eight redacted phrasings in `similarQuestions`. For failed MCP calls, check [structured error hints](../docs/operations/CORE_REMOTE_MCP.md#read-structured-mcp-errors) before retrying.
+With Core 3.2.1, agents can look up public answers using unspaced Chinese questions. Editors can add up to eight redacted phrasings in `similarQuestions`. For failed MCP calls, check [structured error hints](../docs/operations/CORE_REMOTE_MCP.md#read-structured-mcp-errors) before retrying.
 
 ## Install and update
 
@@ -15,12 +15,12 @@ Use Node.js 22+ and npm. Windows also needs PowerShell 7 (`pwsh.exe`) for Window
 Download the launcher under **Connectors → Workspace binding** in Core. From the download folder, run the following command.
 
 ```sh
-npm install -g --ignore-scripts ./nodicarta-3.1.0.tgz && nodicarta setup
+npm install -g --ignore-scripts ./nodicarta-3.2.1.tgz && nodicarta setup
 ```
 
 Upgrading from 2.x? Install the matching package after upgrading Core. Check `ndct v`, `ndct k s` and `ndct p`. In each bound folder, run `ndct s` and reconnect MCP. Existing bindings keep their scope unless a project grant has changed. See [legacy keys](#upgrade-an-existing-login) before adding projects to a 2.1.2 key.
 
-Launcher 3.1.0 uses the system display language for help, prompts and errors. Chinese locales use Simplified Chinese. All other locales use English. On Linux the lookup order is `LC_ALL`, `LC_MESSAGES`, then `LANG`. Command names, project names and MCP data stay unchanged.
+Launcher 3.2.1 uses the system display language for help, prompts and errors. Chinese locales use Simplified Chinese. All other locales use English. On Linux the lookup order is `LC_ALL`, `LC_MESSAGES`, then `LANG`. Command names, project names and MCP data stay unchanged.
 
 Run `ndct up --check` to see the available version. To install it, run `ndct up`, review the source and version, and confirm. Use `ndct up https://core.example.org` to specify a trusted self-hosted or cloud Core. Without a URL, the launcher uses `NODICARTA_UPDATE_URL` first, then your saved Core addresses. If Core lacks the automatic update endpoint, download the package manually from **Connectors**.
 

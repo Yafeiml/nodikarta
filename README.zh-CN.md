@@ -81,21 +81,27 @@
 
 ## 开始使用
 
-脉络 Core 3.1.0 在一台持续在线的主机上保存项目决定、依据和共享原件。每个智能体单独授权，接手的一端无需持有项目源码。
+脉络 Core 3.2.1 在一台持续在线的主机上保存项目决定、依据和共享原件。每个智能体单独授权，接手的一端无需持有项目源码。
 
-**3.1.0 新功能**
+**3.2.1 新功能**
 
-- 运行 `ndct setup --client cursor` 即可为 Cursor 写入 stdio 配置。用 `ndct setup --client list --json` 查看支持的客户端。
-- 提议公开答复时，`similarQuestions` 可附上最多 8 条脱敏的相似问法。用户可以直接用不加空格的中文整句检索，结果只展示获准公开的内容。
-- [MCP 指南](docs/operations/CORE_REMOTE_MCP.zh-CN.md)介绍了结构化错误中的处理提示，以及如何根据权限核对建议调用的工具。
-- [MCP Registry 清单](server.json)提供本机启动器配置和远程连接示例。填写凭据前请将示例地址换成自己的 Core 地址。[Claude Code](.claude-plugin/plugin.json)、[Cursor](.cursor-plugin/plugin.json)、[Antigravity](.antigravity-plugin/plugin.json) 和 [Gemini CLI](gemini-extension.json) 的清单共用[同一份 Skill](skills/nodicarta/SKILL.md)。
+- 「系统设置」移至侧栏底部，向量检索处于熔断冷却期时会亮起红点。点击右下角的 GitHub 图标可打开项目仓库。
+- Core 默认每 6 小时[检查一次 GitHub 新版本](deploy/public/README.zh-CN.md#版本检查)。有更新的稳定版时，管理员可点击 Core 版本号旁的 **new** 查看发布说明。
+
+**检索与项目记忆**
+
+- 在后台「系统设置 → 向量检索」（`/settings`）[接入自备向量节点（BYOE）](docs/operations/CORE_REMOTE_MCP.zh-CN.md#向量检索)。可测试兼容 OpenAI 的接口或本地 Ollama，保存后开关立即生效，无需重启 Core。
+- 内部记忆与公开资料分开请求、分表存储向量。两类检索各自通过倒数排名融合（RRF）合并词法和向量排名，公开机器人只能查到当前有效的已批准答复。
+- Core 先校验接口地址，再在连接时核验所有 DNS 解析结果，两阶段防范 SSRF。保存的 API Key 加密存储并绑定到对应接口地址。
+- 节点连续故障两次后触发熔断，冷却期内查询直接回退词法检索。冷却到期后仅放行一次探测查询，成功即自动恢复混合检索。
+- [Skill](skills/nodicarta/SKILL.md) 在连续追问时沿用当前对话，仅在接手项目、核对尚未讨论的历史事实或保存前查重时检索项目记忆。
 
 已有 Core 时，请先[备份并升级](deploy/public/README.zh-CN.md#备份升级和还原)。原密钥会保留内部权限，请逐一核查对客机器人的授权。
 
 **1. 安装 Core 和数据库。** 准备一台已装好 Docker Engine、Docker Compose 插件和 curl 的 Linux x86-64 主机，运行下面这一条命令。安装器会启动 Core 和 PostgreSQL，自动生成数据库密码并为 Core 配好连接。
 
 ```sh
-(installer=$(mktemp) && trap 'rm -f "$installer"' EXIT && curl -fsSL https://raw.githubusercontent.com/Yafeiml/nodikarta/v3.1.0/deploy/public/install.sh -o "$installer" && sh "$installer")
+(installer=$(mktemp) && trap 'rm -f "$installer"' EXIT && curl -fsSL https://raw.githubusercontent.com/Yafeiml/nodikarta/v3.2.1/deploy/public/install.sh -o "$installer" && sh "$installer")
 ```
 
 **2. 打开 Core 网页。** 安装完成后，终端会显示网页地址和一次性安装码。在浏览器打开这个地址，输入安装码，创建管理员账号。登录后，点「项目 → 创建项目」。
@@ -111,7 +117,7 @@ API 密钥只显示一次，请在关闭弹窗前存入客户端密钥设置。�
 **一台电脑上有多个项目目录。** 准备 Node.js 22 或更高版本，在 PowerShell 7 或 Unix 终端安装[轻量启动器](launcher/README.zh-CN.md)。运行下方命令即可安装或更新启动器和受管 Skill。
 
 ```sh
-npm install -g --ignore-scripts --allow-remote=root https://github.com/Yafeiml/nodikarta/releases/download/v3.1.0/nodicarta-3.1.0.tgz && nodicarta setup
+npm install -g --ignore-scripts --allow-remote=root https://github.com/Yafeiml/nodikarta/releases/download/v3.2.1/nodicarta-3.2.1.tgz && nodicarta setup
 ```
 
 将安装命令输出的 `nodicarta mcp` 标准输入输出（stdio）配置加入客户端一次，也可以[用启动器写入配置](launcher/README.zh-CN.md)。在任意目录运行以下命令。

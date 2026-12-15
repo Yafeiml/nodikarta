@@ -1,0 +1,122 @@
+@page "/settings"
+@model SettingsModel
+@{
+    ViewData["Title"] = T("系统设置", "Settings");
+    var settings = Model.Settings;
+    var locked = settings.EnvControlled;
+    var hint = string.IsNullOrEmpty(settings.ApiKeyHint) ? null : $"••••{settings.ApiKeyHint}";
+    var keyPlaceholder = !settings.HasApiKey
+        ? (locked ? "" : T("本地 Ollama 可留空", "Optional for local Ollama"))
+        : locked ? (hint is null ? T("已配置", "Configured") : T($"已配置 ({hint})", $"Configured ({hint})"))
+        : hint is null ? T("已配置，留空不变", "Configured, leave blank to keep")
+        : T($"已配置 ({hint})，留空不变", $"Configured ({hint}), leave blank to keep");
+    var coverage = settings.Coverage;
+    var skipped = coverage.SkippedKnowledge + coverage.SkippedPublications;
+    var building = coverage.IndexedKnowledge + coverage.IndexedPublications + skipped <
+        coverage.TotalKnowledge + coverage.TotalPublications;
+}
+<div class="workspace embedding-settings">
+    <div class="ledger-bar">
+        <div class="bar-summary">
+            <strong>@T("向量检索", "Vector search")</strong>
+            <span>@T("仅用于语义查询，异常自动回退词法", "Semantic queries fall back to keyword search on error")</span>
+        </div>
+        @if (!locked)
+        {
+            <div class="bar-tools">
+                <button type="button" class="secondary" id="embedding-test" hidden="@(!settings.Enabled)">@T("测试连接", "Test connection")</button>
+                <button type="submit" form="embedding-settings-form" class="primary">@T("保存设置", "Save settings")</button>
+            </div>
+        }
+    </div>
+    <section class="panel ledger-scroll" aria-label="@T("向量检索", "Vector search")">
+        <form id="embedding-settings-form" class="stack" method="post" asp-page="/Settings" asp-page-handler="Save">
+            @if (Model.Error is { } error)
+            {
+                <p class="form-error" role="alert">@error</p>
+            }
+            @if (locked)
+            {
+                <p class="notice quiet">@T("向量检索由环境变量控制，当前设置只读。", "Environment variables control vector search. These settings are read-only.")</p>
+            }
+            <div class="embedding-toggle">
+                <div>
+                    <label for="embedding-enabled">@T("启用向量检索", "Enable vector search")</label>
+                    @if (!locked)
+                    {
+                        <small id="embedding-scope">@T("开启后对全部项目的内部记忆与公开资料生效；仅发送现行文本至自填节点，跳过附件与凭据",
+                            "Applies to knowledge and public content across all projects. Only current text goes to your endpoint. Attachments and credentials are skipped.")</small>
+                    }
+                </div>
+                <input type="checkbox" role="switch" switch id="embedding-enabled" name="enabled" value="true"
+                       checked="@settings.Enabled" disabled="@locked" aria-controls="embedding-config"
+                       aria-expanded="@(settings.Enabled ? "true" : "false")" aria-describedby="@(locked ? null : "embedding-scope")">
+            </div>
+            <fieldset id="embedding-config" class="stack" hidden="@(!settings.Enabled)">
+                <div class="field">
+                    <label for="embedding-endpoint">@T("接口地址", "Endpoint")</label>
+                    <input id="embedding-endpoint" name="endpoint" type="url" value="@settings.Endpoint" readonly="@locked"
+                           autocorrect="off" autocapitalize="none" spellcheck="false"
+                           placeholder="@T("https://api.example.com/v1/embeddings 或 http://localhost:11434/v1/embeddings",
+                               "https://api.example.com/v1/embeddings or http://localhost:11434/v1/embeddings")">
+                </div>
+                <div class="embedding-pair">
+                    <div class="field">
+                        <label for="embedding-model">@T("模型名称", "Model")</label>
+                        <input id="embedding-model" name="model" type="text" value="@settings.Model" readonly="@locked"
+                               autocorrect="off" autocapitalize="none" spellcheck="false">
+                    </div>
+                    <div class="field">
+                        <label for="embedding-key">API Key</label>
+                        <input id="embedding-key" name="apiKey" type="password" autocomplete="new-password"
+                               placeholder="@keyPlaceholder" readonly="@locked">
+                        @if (settings.HasApiKey && !locked)
+                        {
+                            <label class="embedding-clear"><input type="checkbox" name="clearApiKey" value="true">@T("清除已存密钥", "Clear saved key")</label>
+                        }
+                    </div>
+                </div>
+                <details class="embedding-advanced">
+                    <summary>@T("高级选项", "Advanced options")</summary>
+                    <div class="embedding-pair">
+                        <div class="field">
+                            <label for="embedding-dimensions">@T("向量维度", "Dimensions")</label>
+                            <input id="embedding-dimensions" name="dimensions" type="number" min="1" max="8192" step="1"
+                                   value="@settings.Dimensions" placeholder="@T("留空自动", "Automatic if blank")" readonly="@locked">
+                        </div>
+                        <div class="field">
+                            <label for="embedding-similarity">@T("最低相似度", "Minimum similarity")</label>
+                            <input id="embedding-similarity" name="minSimilarity" type="number" min="0" max="1" step="any"
+                                   value="@settings.MinSimilarity.ToString("0.00###############", System.Globalization.CultureInfo.InvariantCulture)" readonly="@locked">
+                        </div>
+                    </div>
+                    @if (Model.SavedEnabled && !locked)
+                    {
+                        <button type="submit" form="embedding-rebuild-form" class="micro-button">@T("强制重建索引", "Force index rebuild")</button>
+                    }
+                </details>
+                @if (!locked)
+                {
+                    <p id="embedding-result" class="notice" role="status" aria-live="polite" hidden></p>
+                }
+                @if (Model.SavedEnabled)
+                {
+                    <div class="embedding-coverage">
+                        <strong>@T("索引覆盖", "Index coverage")</strong>
+                        <span>@T("内部记忆", "Knowledge") @coverage.IndexedKnowledge/@coverage.TotalKnowledge · @T("公开资料", "Public content") @coverage.IndexedPublications/@coverage.TotalPublications</span>
+                        @if (settings.BackoffUntilUtc is not null)
+                        {
+                            <span class="status bad">@T("节点异常 · 冷却退避中，查询已回退词法", "Endpoint degraded · Backing off, using keyword search")</span>
+                        }
+                        @if (building) { <small>@T("后台构建中", "Building in background")</small> }
+                        @if (skipped > 0) { <small>@T($"跳过 {skipped} 条含凭据", $"Skipped {skipped} with credentials")</small> }
+                    </div>
+                }
+            </fieldset>
+        </form>
+        @if (Model.SavedEnabled && !locked)
+        {
+            <form id="embedding-rebuild-form" method="post" asp-page="/Settings" asp-page-handler="Rebuild"></form>
+        }
+    </section>
+</div>

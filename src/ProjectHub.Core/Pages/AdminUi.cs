@@ -181,7 +181,7 @@ public sealed record ProjectShellView(Guid Id, string Name, long KnowledgeCount,
     long AssetCount, long AssetVersions, long AssetBytes, long ApiCount, long FeedbackCount, long PublicationCount,
     long PendingProposalCount, long DecisionCount, long ObservationCount, long PendingPublicationCount,
     long PendingApiCount, long FollowUpCount, IReadOnlyList<ProjectShellKey> Keys,
-    string ApiApproval = "manual", string PublicationApproval = "manual")
+    string ApiApproval = "manual", string PublicationApproval = "manual", SemanticCoverage? SemanticCoverage = null)
 {
     public long HistoryCount => KnowledgeCount - DecisionCount - ObservationCount;
     public int ConnectorCount => Keys.Count;

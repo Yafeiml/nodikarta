@@ -53,7 +53,7 @@ public sealed partial class CoreStore(NpgsqlDataSource db, IHttpContextAccessor?
         await prepare.ExecuteNonQueryAsync();
         await using var read = new NpgsqlCommand("SELECT coalesce(max(version), 0) FROM projecthub.schema_version", conn, tx);
         var version = (int)(await read.ExecuteScalarAsync())!;
-        if (version > 20)
+        if (version > 21)
             throw new InvalidOperationException("数据库版本高于当前 Core 支持的版本。");
         if (version == 0)
         {
@@ -214,6 +214,12 @@ public sealed partial class CoreStore(NpgsqlDataSource db, IHttpContextAccessor?
                     ADD COLUMN IF NOT EXISTS similar_questions text[] NOT NULL DEFAULT '{}';
                 INSERT INTO projecthub.schema_version(version) VALUES (20);
                 """, conn, tx);
+            await migrate.ExecuteNonQueryAsync();
+        }
+        if (version < 21)
+        {
+            await using var migrate = new NpgsqlCommand(EmbeddingSettingsSchema +
+                "INSERT INTO projecthub.schema_version(version) VALUES (21);", conn, tx);
             await migrate.ExecuteNonQueryAsync();
         }
         // Preserve attribution for older imports without requiring any client tables on a fresh install.

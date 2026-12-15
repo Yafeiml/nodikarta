@@ -97,6 +97,16 @@
                         @if (project.ConnectorCount == 0) { <span class="boundary-sub">@T("暂无有效密钥", "No active keys")</span> }
                     </div>
                 </section>
+                @if (project.SemanticCoverage is { } coverage)
+                {
+                    var knowledge = $"{coverage.IndexedKnowledge}/{coverage.TotalKnowledge}";
+                    var publications = $"{coverage.IndexedPublications}/{coverage.TotalPublications}";
+                    var summary = T($"向量检索 · 内部记忆 {knowledge} · 公开资料 {publications}",
+                        $"Vector search · Knowledge {knowledge} · Public content {publications}");
+                    <a class="semantic-coverage" asp-page="/Settings" aria-label="@summary" title="@summary">
+                        @T("向量检索", "Vector search") <span class="mono">@knowledge · @publications</span>
+                    </a>
+                }
             </aside>
         </div>
     </div>

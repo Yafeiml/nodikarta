@@ -15,6 +15,12 @@
   });
   document.addEventListener("keydown",event=>{
     if(event.key!=="Escape" || document.querySelector("dialog[open]")) return;
+    const hint=document.querySelector(".release-hint:is(:hover,:focus-within):not([data-dismissed])");
+    if(hint) {
+      event.preventDefault();
+      hint.dataset.dismissed="";
+      return;
+    }
     const menu=event.target.closest(".filter-menu[open],[data-shell-menu][open]") ??
       document.querySelector(".mobile-menu[open]");
     if(menu) {
@@ -362,6 +368,61 @@
     sync();
   }
 
+  function bindEmbeddingSettings(form) {
+    const enabled=form.querySelector("#embedding-enabled");
+    if (enabled.disabled) return;
+    const config=form.querySelector("#embedding-config");
+    const test=document.getElementById("embedding-test");
+    const result=form.querySelector("#embedding-result");
+    const endpoint=form.elements.endpoint;
+    const key=form.elements.apiKey;
+    const placeholder=key.placeholder;
+    function sync() {
+      config.hidden=config.disabled=test.hidden=!enabled.checked;
+      enabled.setAttribute("aria-expanded",String(enabled.checked));
+      endpoint.required=form.elements.model.required=enabled.checked;
+    }
+    sync();
+    enabled.addEventListener("change",sync);
+    form.addEventListener("input",()=>{
+      result.hidden=true;
+      if (placeholder) key.placeholder=endpoint.value.trim()===endpoint.defaultValue
+        ? placeholder : t("更换地址后留空将清除密钥","Changing the endpoint clears the key if blank");
+    });
+    test.addEventListener("click",async()=>{
+      if (!form.reportValidity()) return;
+      test.disabled=true;
+      result.className="notice quiet";
+      result.textContent=t("正在测试连接…","Testing connection…");
+      result.hidden=false;
+      try {
+        const response=await fetch(new URL("?handler=Test",form.action),{
+          method:"POST",body:new FormData(form),mode:"same-origin",cache:"no-store",signal:AbortSignal.timeout(12000)
+        });
+        if (!form.isConnected || result.hidden || needsLogin(response)) return;
+        if (response.status===429) {
+          result.className="notice error";
+          result.textContent=t("请求过于频繁，请稍后重试。","Too many requests. Try again later.");
+          return;
+        }
+        const data=await response.json();
+        if (response.ok && data.ok) {
+          result.className="notice success";
+          result.textContent=t(`✓ 已连通 · ${data.dimensions} 维 · ${data.latencyMs} ms`,
+            `✓ Connected · ${data.dimensions} dimensions · ${data.latencyMs} ms`);
+        } else {
+          result.className="notice error";
+          result.textContent=data.error || t("请核对节点设置。","Check the endpoint settings.");
+        }
+      } catch {
+        result.className="notice error";
+        result.textContent=t("测试请求失败，请检查网络后重试。","Test request failed. Check the network and retry.");
+      } finally {
+        test.disabled=false;
+      }
+    });
+  }
+
   function showCurrentTab() {
     const rail=document.querySelector(".rule-tabs");
     const current=rail?.querySelector("[aria-current=page]");
@@ -379,6 +440,8 @@
     for (const list of root.querySelectorAll(".key-tabs,.guide-seg")) bindTabs(list);
     for (const search of root.querySelectorAll(".grants-dialog .grant-search")) bindGrantSearch(search);
     for (const form of root.querySelectorAll(".grant-form")) bindGrantForm(form);
+    const settings=root.querySelector("#embedding-settings-form");
+    if (settings) bindEmbeddingSettings(settings);
     const batch=root.querySelector(".batch-approve");
     if (batch) bindBatchApproval(root,batch);
     for (const dialog of root.querySelectorAll("dialog")) {
@@ -462,7 +525,7 @@
   function workspaceUrl(url) {
     if (url.origin!==base.origin || !url.pathname.startsWith(base.pathname)) return false;
     const route=url.pathname.slice(base.pathname.length);
-    if (!/^(projects(\/[\da-f-]+(\/brief)?)?|apis|feedback|publications|memory|access-preview|connectors|team(\/groups)?|member(\/feedback)?)\/?$/i.test(route)) return false;
+    if (!/^(projects(\/[\da-f-]+(\/brief)?)?|apis|feedback|publications|memory|access-preview|connectors|settings|team(\/groups)?|member(\/feedback)?)\/?$/i.test(route)) return false;
     for (const [key,value] of url.searchParams) {
       if (/^handler$/i.test(key) && /^(download|preview|launcher|skill|logout|password|copysecret)$/i.test(value)) return false;
     }
@@ -514,20 +577,34 @@
     if (next.hasAttribute("aria-current")) link.setAttribute("aria-current",next.getAttribute("aria-current"));
     else link.removeAttribute("aria-current");
   }
+  function bindReleaseHints(root) {
+    for (const hint of root.querySelectorAll(".release-hint")) {
+      // The native title is only a fallback. It cannot be dismissed with Escape.
+      hint.querySelector(".release-badge").removeAttribute("title");
+      const reset=()=>delete hint.dataset.dismissed;
+      hint.addEventListener("pointerenter",reset);
+      hint.addEventListener("focusin",reset);
+    }
+  }
   function syncRail(page) {
     const rail=document.querySelector(".side-rail");
     if (!rail) return;
+    bindReleaseHints(page);
     const next=page.querySelector(".side-rail");
     const links=next.querySelectorAll(".admin-nav a");
     rail.querySelectorAll(".admin-nav a").forEach((link,index)=>{
       syncCurrent(link,links[index]);
-      link.querySelector(".idx-n").textContent=links[index].querySelector(".idx-n").textContent;
+      const count=link.querySelector(".idx-n");
+      if (count) count.textContent=links[index].querySelector(".idx-n").textContent;
     });
     const recent=rail.querySelector(".recent-projects");
     const incoming=next.querySelector(".recent-projects");
+    const foot=rail.querySelector(".rail-foot");
+    const nextFoot=next.querySelector(".rail-foot");
     if (!incoming) recent?.remove();
-    else if (!recent) rail.querySelector(".rail-version").before(incoming);
+    else if (!recent) foot.before(incoming);
     else if (!recent.isEqualNode(incoming)) recent.replaceWith(incoming);
+    if (!foot.isEqualNode(nextFoot)) foot.replaceWith(nextFoot);
   }
   function updateProject(current,next) {
     current.className=next.className;
@@ -776,5 +853,6 @@
     if (field.matches("form[data-auto-submit] input[type=search]") && !event.isComposing && !field.value && field.defaultValue)
       field.form.requestSubmit();
   });
+  bindReleaseHints(document);
   enhance(document);
 })();

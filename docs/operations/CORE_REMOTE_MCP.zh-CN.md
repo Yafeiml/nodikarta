@@ -2,7 +2,7 @@
 
 [English](CORE_REMOTE_MCP.md) · [部署指南](../../deploy/public/README.zh-CN.md)
 
-Core 3.1.0 支持一把 API 密钥访问多个项目，同一个项目也可以授权给多把密钥。[每个项目可单独选择权限](WORKSPACE_3.md#逐项目选择权限)。接手的智能体无需持有项目源码。
+Core 3.2.1 支持一把 API 密钥访问多个项目，同一个项目也可以授权给多把密钥。[每个项目可单独选择权限](WORKSPACE_3.md#逐项目选择权限)。接手的智能体无需持有项目源码。
 
 侧栏有三个主入口。「项目」始终打开完整项目列表，「团队成员」管理人员和分组，「智能体接入」管理 API 密钥。从列表或「常用项目」打开项目后，可切换八个页签，包括接口清单、反馈中心和公开资料。
 
@@ -22,7 +22,7 @@ Core 3.1.0 支持一把 API 密钥访问多个项目，同一个项目也可以�
 1. **下载并安装启动器与 Skill**。在智能体所在的电脑上准备 Node.js 22 或更高版本，Windows 需使用 PowerShell 7。从「智能体接入 → 目录绑定」下载[启动器](../../launcher/README.zh-CN.md)，在下载目录运行以下命令。
 
    ```sh
-   npm install -g --ignore-scripts ./nodicarta-3.1.0.tgz && ndct setup
+   npm install -g --ignore-scripts ./nodicarta-3.2.1.tgz && ndct setup
    ```
 
    将终端输出的 stdio 配置合并到客户端一次，也可以让启动器写入配置。运行 `ndct setup --client list` 查看支持的客户端。以 Cursor 为例，先用 `ndct setup --client cursor --dry-run --json` 预览，再运行 `ndct setup --client cursor` 写入。修改已有文件前，启动器会先备份。脚本可加 `--json` 读取不含凭据的结果。
@@ -60,7 +60,7 @@ Core 3.1.0 支持一把 API 密钥访问多个项目，同一个项目也可以�
 
 1. 在「智能体接入 → 新建密钥」为各智能体分别创建密钥。例如，给编辑在甲项目选「内部资料 · 读写」，在乙项目选「内部资料 · 只读」。给公开机器人另建密钥，甲、乙都选「公开资料 · 只读」，仅在乙项目勾选权限框左侧的「含反馈」。这样乙项目显示为「公开资料 · 含反馈」，机器人只能向乙项目提交脱敏反馈。
 2. 点击「生成连接配置」。确认智能体所在的主机能访问弹窗中的地址。跨机器请用 HTTPS，路径为 `/mcp`。若主机名不适用，在 Compose 部署目录的 `.env` 中将 `NODICARTA_PUBLIC_URL` 设为 Core 的完整 HTTPS 根地址，运行 `sudo docker compose up -d --no-build core` 使其生效。该变量对应容器内的 `ProjectHub__PublicUrl`。
-3. 在客户端添加 Streamable HTTP 服务，填入服务地址。自定义请求头时，名称填 `Authorization`，值填 `Bearer <令牌>`。若客户端有专门的 Bearer 令牌输入框，只填令牌本身。Core 3.1.0 还支持[让智能体安装或复制配置](#接入-mcp-客户端)。
+3. 在客户端添加 Streamable HTTP 服务，填入服务地址。自定义请求头时，名称填 `Authorization`，值填 `Bearer <令牌>`。若客户端有专门的 Bearer 令牌输入框，只填令牌本身。Core 3.2.1 还支持[让智能体安装或复制配置](#接入-mcp-客户端)。
 4. 将不含令牌的项目指引加入智能体规则。在新会话中无参数调用 `list_projects`，逐项核对 `projectId`、`accessMode` 和可选的 `audience`。内部权限省略 `audience`，只读和读写的 `accessMode` 分别为 `readOnly` 和 `readWrite`。公开权限的 `accessMode` 均为 `readOnly`，关闭反馈时 `audience` 为 `published`，开启时为 `support`。项目或权限不符时停止操作。
 5. 把 API 密钥存入客户端密钥设置。所有者可在「智能体接入」对自己签发的有效密钥点击「复制密钥」，也可在「管理 → 密钥与权限」查看完整密钥。成员个人密钥仅由成员本人领取。
 
@@ -87,7 +87,7 @@ Core 在所有者创建或轮转密钥时，保存用于鉴权的摘要和经 AS
 - 权限混合时，工具列表中可能有写入工具。Core 按目标项目逐次核验，保存决定、发布原件和提交提议均需对应项目的「内部资料 · 读写」权限。具备「公开资料 · 含反馈」权限的智能体可调用 `submit_feedback`，无需内部权限或聊天平台用户映射。
 - 权限变更会影响这把密钥的所有使用者，对应项目的启动器目录凭据也会失效。项目仍获授权时，在受影响的目录运行 `ndct`，选「2 绑定或切换项目」重新确认，再选「3 核对当前权限」并重连 MCP。取消勾选可移除该项目，点「撤销密钥」则停止该密钥的全部访问。项目历史记录保留。
 
-## Core 3.1.0 的接入与交接检查
+## Core 3.2.1 的接入与交接检查
 
 ### 接入 MCP 客户端
 
@@ -158,7 +158,7 @@ Core 在所有者创建或轮转密钥时，保存用于鉴权的摘要和经 AS
 - **入口文件**。若客户端可跟随相对链接导入，请使用 `{origin}/skills/nodicarta/SKILL.md`，同时保留 `references/` 下的四个文件。若只能导入单个文件，建议使用压缩包。
 - **源码或命令行**。将完整的 `skills/nodicarta/` 放在客户端的项目技能目录，保留 `SKILL.md` 和 `references/`。也可在项目目录运行 `npx skills add Yafeiml/nodikarta --skill nodicarta`，按提示选择兼容的客户端和项目范围。[skills CLI 命令参考](https://github.com/vercel-labs/skills/blob/main/docs/commands.md)
 
-直连 Core 3.1.0 时，在连接器详情打开「官方 Skill」，将精简指引加入目标智能体的项目规则。使用 2.0.0 或未安装 Skill 时沿用完整项目指引。使用启动器时，项目规则中的服务名应与客户端配置的 stdio 服务名一致。客户端是否自动加载 Skill 取决于宿主和任务。可以用下列问题开新会话，再到 Core 活动记录核对工具调用。
+直连 Core 3.2.1 时，在连接器详情打开「官方 Skill」，将精简指引加入目标智能体的项目规则。使用 2.0.0 或未安装 Skill 时沿用完整项目指引。使用启动器时，项目规则中的服务名应与客户端配置的 stdio 服务名一致。客户端是否自动加载 Skill 取决于宿主和任务。可以用下列问题开新会话，再到 Core 活动记录核对工具调用。
 
 | 用途 | 可直接输入的示例 |
 | --- | --- |
@@ -193,16 +193,33 @@ Core 在所有者创建或轮转密钥时，保存用于鉴权的摘要和经 AS
 
 先用 `list_projects` 核对项目和权限，再把实际问题传给 `get_project_snapshot`。到「项目 → 活动记录」确认目标连接器确实读取了该项目。
 
-## 按项目选用模型
+## 可选模型服务
 
-默认使用 PostgreSQL 和词法检索。两个可选功能彼此独立，默认关闭。在 Core 容器的环境中传入下表设置。使用 Compose 时需在服务的 `environment` 中显式映射变量。不要把密钥写入可提交的配置。每项启用前确认模型服务可接收该项目的相应数据。
+Core 默认使用 PostgreSQL 和词法检索。向量检索与记忆复核互相独立，默认关闭。启用前，确认服务方获准处理范围内每个项目的相应数据。使用 Compose 时，在 Core 服务的 `environment` 中显式映射环境变量。不要把密钥写入可提交的文件。
 
-| 环境变量前缀 | 启用时的设置 | 发送范围和失败行为 |
-| --- | --- | --- |
-| `ProjectHub__MemoryReview__` | `Enabled=true`、`Endpoint`、`Model`、`ProjectIds`，按需加 `ApiKey` | 调用 `queue_memory_review` 后，仅发送授权摘要与证据。返回候选需负责人复核，模型失败最多尝试 3 次。提议结案后清空临时摘要。 |
-| `ProjectHub__Embeddings__` | 同上，另可设置 `Dimensions`、`MinSimilarity` 和 `IndexRevision` | 对现行条目的标题、范围、别名、正文前 1500 字及搜索词计算向量。证据字段及附件不加入向量请求。模型故障或索引未备好时用词法检索，纯向量命中提示核实。 |
+### 向量检索
 
-示例变量名为 `ProjectHub__MemoryReview__ProjectIds`。填写逗号分隔的项目 UUID。端点填兼容 OpenAI 的完整 HTTPS URL，分别以 `/v1/chat/completions` 和 `/v1/embeddings` 为例，本机回环测试可用 HTTP。更换模型或变更 `IndexRevision` 后按新配置重建派生索引。启用语义检索前，用本项目自己的保留问题对比正确依据命中、误采纳、延迟和费用。
+1. 用所有者账号打开「系统设置 → 向量检索」（`/settings`），打开「启用向量检索」。填写自备向量节点（BYOE）的 OpenAI 兼容接口地址、模型名称和所需的 API Key。「向量维度」留空自动识别，「最低相似度」默认 `0.6`。
+2. 点「测试连接」，此时仅用 `nodicarta-probe` 测试。再点「保存设置」，启用或关闭都无需重启 Core。「索引覆盖」显示所有项目的进度。更换模型会自动重建索引，若同名模型的实际内容已变，可点「高级选项 → 强制重建索引」。
+3. 分别用内部和公开密钥试查项目的典型问题，核对依据命中、误匹配、延迟和费用。建索引期间词法检索仍然可用。仅靠向量命中的结果需核实原文。
+
+**范围与数据。** 后台开关对**全部项目**的内部记忆和公开资料生效。节点会收到查询词、标题和正文前 1500 字，现行内部记忆还包括适用范围与别名，当前有效的已发布答复还包括相似问法。Core 跳过检测到凭据的文本，排除附件和证据字段。两类资料分开请求、分表存储向量，各自在调用方权限内通过倒数排名融合（RRF）合并词法和向量排名。
+
+**节点地址。** 公网使用完整 HTTPS 地址，如 `https://api.example.com/v1/embeddings`。网址中不要包含凭据、查询参数或片段。HTTP 仅限回环和私网地址。Core 与 Ollama 直接运行在同一台主机时，可用 `http://127.0.0.1:11434/v1/embeddings`。Docker 中的回环地址指向 Core 容器自身。共用 Docker 网络时可用 `http://ollama:11434/v1/embeddings`。若 `host.docker.internal` 可解析到容器能访问的宿主机私网地址，可用 `http://host.docker.internal:11434/v1/embeddings`。HTTP 主机名仅支持单段名称或 `host.docker.internal`。
+
+Core 先校验网址，再在建立连接时核验所有 DNS 解析结果，只连接通过检查的地址，拒绝链路本地地址和重定向。后台保存的 API Key 由 ASP.NET Core 数据保护机制加密，并与规范化后的完整接口地址绑定。换地址时按需重新填写密钥。
+
+**环境变量接管。** 设置 `ProjectHub__Embeddings__Enabled=true` 并提供有效的 `Endpoint` 和 `Model` 后，环境配置优先，后台页面只读。各字段统一使用 `ProjectHub__Embeddings__` 前缀。`ProjectIds` 填逗号分隔的项目 UUID 可限定范围，省略或填 `*` 表示全部项目。可选项有 `ApiKey`、`Dimensions`、`MinSimilarity` 和 `IndexRevision`。修改 `IndexRevision` 可重建索引。移除接管配置并重启后，恢复使用后台已保存的设置。
+
+**熔断与恢复。** 节点连续两次出错或超时后，内部和公开查询都跳过节点，直接使用词法检索。内部结果的 `retrieval.fallback` 从 `vector_error` 或 `vector_timeout` 变为 `vector_backoff`，后台在冷却期显示告警。
+
+默认冷却 30 秒后，仅放行一次查询探测节点，其他并发查询继续走词法。探测成功即恢复混合检索，继续失败则依次等待 60、120、300 秒，之后保持 300 秒。`ProjectHub__Embeddings__BackoffMs` 设置基础时长（默认 `30000`，限制在 `50` 至 `300000` 毫秒），四档依次为基础时长的 1、2、4、10 倍。单独设置此项时，后台仍可编辑。
+
+后台索引独立重试，依次等待 1、2、5 分钟，最长 5 分钟。保存设置、重建索引或成功测试当前接口地址、模型和维度的组合，都会立即解除冷却并唤醒索引线程。
+
+### 记忆复核
+
+设置 `ProjectHub__MemoryReview__Enabled=true`、`Endpoint`（OpenAI 兼容 HTTPS 完整地址，如 `https://api.example.com/v1/chat/completions`，本机回环也可使用 HTTP）、`Model` 和 `ProjectIds`（逗号分隔的项目 UUID）。各字段使用同一前缀，按需加 `ApiKey`。`queue_memory_review` 仅发送授权摘要和证据，模型调用最多尝试 3 次。负责人复核草稿，批准或拒绝后 Core 清空临时摘要。
 
 ## MCP 工具清单总表
 
