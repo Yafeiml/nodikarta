@@ -6,6 +6,8 @@
 </p>
 
 <h1 align="center">脉络 · Nodicarta</h1>
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-yafeiml-nodikarta-321969cc/badge.svg)](https://www.tensorblock.co/mcp/servers/github-yafeiml-nodikarta-321969cc)
+
 
 <p align="center">
   <strong>给项目建立一份始终在线的共同记忆，让不同电脑上的 AI 助手自动保持同频。</strong><br>

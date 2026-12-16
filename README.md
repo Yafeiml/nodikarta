@@ -6,6 +6,8 @@
 </p>
 
 <h1 align="center">Nodicarta</h1>
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-yafeiml-nodikarta-321969cc/badge.svg)](https://www.tensorblock.co/mcp/servers/github-yafeiml-nodikarta-321969cc)
+
 
 <p align="center">
   <strong>Always-on shared project memory for AI agents across different computers.</strong><br>
