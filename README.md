@@ -15,7 +15,7 @@
 <p align="center">
   <a href="https://github.com/Yafeiml/nodikarta/releases/tag/v3.2.1"><img src="https://img.shields.io/badge/release-v3.2.1-133E35?style=flat-square" alt="Release v3.2.1"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2A7A62?style=flat-square" alt="MIT License"></a>
-  <img src="https://img.shields.io/badge/protocol-MCP-1E4D6B?style=flat-square" alt="MCP">
+  <a href="https://glama.ai/mcp/servers/Yafeiml/nodikarta"><img src="https://img.shields.io/badge/protocol-MCP-1E4D6B?style=flat-square" alt="MCP"></a>
   <img src="https://img.shields.io/badge/deploy-Docker%20%2B%20PostgreSQL-4A6058?style=flat-square" alt="Self-Hosted Docker">
   <a href="SECURITY.md"><img src="https://img.shields.io/badge/privacy-Self--Hosted%20%C2%B7%20Zero%20Telemetry-5A5247?style=flat-square" alt="Self-Hosted Zero Telemetry"></a>
 </p>
@@ -198,3 +198,4 @@ Nodicarta speaks standard **MCP** (Streamable HTTP + local `ndct` stdio) and shi
 - **Team & Support Workflows**: [Team members, groups, Public content approval, customer feedback & API catalog](docs/operations/WORKSPACE_3.md)
 - **Launcher (`ndct`)**: [Commands, client setup & directory isolation](launcher/README.md)
 - **Security & Legal**: [Security Policy](SECURITY.md) · [MIT License](LICENSE) · [Third-party notices](THIRD-PARTY-NOTICES.md)
+- **MCP Directory**: [Nodicarta on Glama](https://glama.ai/mcp/servers/Yafeiml/nodikarta) (browse tools, check quality score, or test with [MCP Inspector](https://glama.ai/mcp/inspector)) [![Nodicarta MCP server](https://glama.ai/mcp/servers/Yafeiml/nodikarta/badges/score.svg)](https://glama.ai/mcp/servers/Yafeiml/nodikarta)

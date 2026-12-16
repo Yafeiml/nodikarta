@@ -1,11 +1,20 @@
 {
   "name": "nodicarta",
   "version": "3.2.1",
-  "description": "Workspace-scoped stdio launcher for Nodicarta remote MCP",
+  "description": "Workspace-scoped stdio launcher for Nodicarta shared project memory MCP server",
   "license": "MIT",
-  "private": true,
-  "repository": "github:Yafeiml/nodikarta",
+  "mcpName": "io.github.yafeiml/nodikarta",
+  "homepage": "https://github.com/Yafeiml/nodikarta#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Yafeiml/nodikarta.git",
+    "directory": "launcher"
+  },
+  "bugs": {
+    "url": "https://github.com/Yafeiml/nodikarta/issues"
+  },
+  "keywords": ["mcp", "model-context-protocol", "ai-agent", "project-memory", "knowledge-base", "nodicarta", "ndct"],
   "engines": { "node": ">=22" },
   "bin": { "nodicarta": "cli.cjs", "ndct": "cli.cjs" },
-  "files": ["cli.cjs", "clients.cjs", "guide.cjs", "terminal.cjs", "locale.cjs", "connection.cjs", "logins.cjs", "state.cjs", "mcp.cjs", "skills.cjs", "update.cjs", "skill", "README.zh-CN.md", "LICENSE"]
+  "files": ["cli.cjs", "clients.cjs", "guide.cjs", "terminal.cjs", "locale.cjs", "connection.cjs", "logins.cjs", "state.cjs", "mcp.cjs", "skills.cjs", "update.cjs", "skill", "README.md", "README.zh-CN.md", "LICENSE"]
 }

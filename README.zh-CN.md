@@ -15,7 +15,7 @@
 <p align="center">
   <a href="https://github.com/Yafeiml/nodikarta/releases/tag/v3.2.1"><img src="https://img.shields.io/badge/版本-v3.2.1-133E35?style=flat-square" alt="版本 v3.2.1"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/协议-MIT-2A7A62?style=flat-square" alt="MIT 许可证"></a>
-  <img src="https://img.shields.io/badge/接入-MCP%20标准协议-1E4D6B?style=flat-square" alt="MCP">
+  <a href="https://glama.ai/mcp/servers/Yafeiml/nodikarta"><img src="https://img.shields.io/badge/接入-MCP%20标准协议-1E4D6B?style=flat-square" alt="MCP"></a>
   <img src="https://img.shields.io/badge/部署-Docker%20%2B%20PostgreSQL-4A6058?style=flat-square" alt="Docker 自托管">
   <a href="SECURITY.md"><img src="https://img.shields.io/badge/隐私-全自托管%20%C2%B7%20零遥测-5A5247?style=flat-square" alt="全自托管 零遥测"></a>
 </p>
@@ -198,3 +198,4 @@ ndct setup --client cursor   # 可选：vscode, claude-desktop, windsurf, cline,
 - **团队与客服闭环**：[团队成员、分组权限、公开资料审批、用户反馈与接口清单](docs/operations/WORKSPACE_3.md#简体中文)
 - **轻量启动器**：[ndct 命令说明、一键配置与目录隔离](launcher/README.zh-CN.md)
 - **安全与合规**：[安全说明（SECURITY.md）](SECURITY.md) · [MIT 许可证](LICENSE) · [第三方开源声明](THIRD-PARTY-NOTICES.md)
+- **MCP 目录索引**：[在 Glama 查看脉络（Nodicarta）](https://glama.ai/mcp/servers/Yafeiml/nodikarta) [![Nodicarta MCP server](https://glama.ai/mcp/servers/Yafeiml/nodikarta/badges/score.svg)](https://glama.ai/mcp/servers/Yafeiml/nodikarta)
