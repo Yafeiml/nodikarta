@@ -1,7 +1,7 @@
 {
   "name": "nodicarta",
   "displayName": "Nodicarta · 脉络",
-  "version": "3.2.1",
+  "version": "3.2.2",
   "description": "Resume a project, check the original evidence and record confirmed changes with Nodicarta Core.",
   "author": { "name": "Yafeiml" },
   "repository": "https://github.com/Yafeiml/nodikarta",

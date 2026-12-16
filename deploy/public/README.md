@@ -2,14 +2,14 @@
 
 [简体中文](README.zh-CN.md)
 
-This guide covers Core 3.2.1. To update an existing installation, go to [Backup, upgrade and restore](#backup-upgrade-and-restore).
+This guide covers Core 3.2.2. To update an existing installation, go to [Backup, upgrade and restore](#backup-upgrade-and-restore).
 
 ## First installation
 
-On an always-on Linux x86-64 host with Docker Engine, the Docker Compose plugin and curl installed, run the following command to install Core 3.2.1. Minimal distributions also need iproute2 and util-linux. The installer requests sudo access when you run it as a regular user.
+On an always-on Linux x86-64 host with Docker Engine, the Docker Compose plugin and curl installed, run the following command to install Core 3.2.2. Minimal distributions also need iproute2 and util-linux. The installer requests sudo access when you run it as a regular user.
 
 ```sh
-(installer=$(mktemp) && trap 'rm -f "$installer"' EXIT && curl -fsSL https://raw.githubusercontent.com/Yafeiml/nodikarta/v3.2.1/deploy/public/install.sh -o "$installer" && sh "$installer")
+(installer=$(mktemp) && trap 'rm -f "$installer"' EXIT && curl -fsSL https://raw.githubusercontent.com/Yafeiml/nodikarta/v3.2.2/deploy/public/install.sh -o "$installer" && sh "$installer")
 ```
 
 The installer starts Core and PostgreSQL 18 under `/home/docker/nodicarta`. It creates the database, generates separate passwords for the application and database administrator, and writes Core's connection string to the private `.env` file. Only Core publishes a host port. If you want to supply your own PostgreSQL, follow [Use an existing database](#use-an-existing-database) before running the installer.
@@ -37,7 +37,7 @@ For Core on a NAS, run `nodicarta login` from the project folder on the other co
 
 ## Use an existing database
 
-For a new Core backed by a PostgreSQL server you already operate, copy the contents of [`deploy/public/` from v3.2.1](./) into a fresh permanent deployment directory. Run the commands below from that copy.
+For a new Core backed by a PostgreSQL server you already operate, copy the contents of [`deploy/public/` from v3.2.2](./) into a fresh permanent deployment directory. Run the commands below from that copy.
 
 1. In PostgreSQL, create a dedicated login and database owned by that login. The following example runs in an administrator's interactive `psql` shell. `\password` prompts without putting the secret in SQL history.
 
@@ -82,13 +82,13 @@ docker compose -p nodicarta-restore up -d --no-build
 
 On the restore host, open `http://127.0.0.1:18080/`. Sign in and verify a project, its revision history and an original attachment. Check the permissions for any connectors that existed at backup time.
 
-**Upgrade to 3.2.1**
+**Upgrade to 3.2.2**
 
-Core 3.2.1 keeps schema 21. Databases already on schema 21 need no schema changes.
+Core 3.2.2 keeps schema 21. Databases already on schema 21 need no schema changes.
 
 Complete the backup and restore drill and record the current image digest. Existing API keys retain their original permissions and revocations. Read-only keys from 2.x still have internal access. Pause any public bots that use internal keys before upgrading and give each one a restricted key before reconnecting it.
 
-The first startup migrates older databases to schema 21, adding embedding settings and a separate table for public vectors. Core preserves existing alternative questions and initializes `similarQuestions` to an empty list where the field was absent. Pause writes during the maintenance window and keep the previous image and a final consistent backup. Running the installer again keeps your existing image. In the deployment's `.env`, set `NODICARTA_CORE_IMAGE` to `ghcr.io/yafeiml/nodikarta-core:3.2.1`, then run these commands.
+The first startup migrates older databases to schema 21, adding embedding settings and a separate table for public vectors. Core preserves existing alternative questions and initializes `similarQuestions` to an empty list where the field was absent. Pause writes during the maintenance window and keep the previous image and a final consistent backup. Running the installer again keeps your existing image. In the deployment's `.env`, set `NODICARTA_CORE_IMAGE` to `ghcr.io/yafeiml/nodikarta-core:3.2.2`, then run these commands.
 
 ```sh
 sudo docker compose pull core

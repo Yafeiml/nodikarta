@@ -2,7 +2,7 @@
 
 [简体中文](CORE_REMOTE_MCP.zh-CN.md) · [Deployment guide](../../deploy/public/README.md)
 
-Core 3.2.1 lets one API key access multiple projects and one project accept multiple keys. An agent can work without a copy of the source. Each project has [its own access level](WORKSPACE_3.md#choose-access-for-each-project).
+Core 3.2.2 lets one API key access multiple projects and one project accept multiple keys. An agent can work without a copy of the source. Each project has [its own access level](WORKSPACE_3.md#choose-access-for-each-project).
 
 Use the three sidebar links to navigate. **Projects** opens the full list, **Team members** manages people and groups, and **Connectors** manages API keys. Open a project from the list or a recent shortcut to see all eight tabs, including the API catalog, feedback and public content.
 
@@ -22,7 +22,7 @@ In **Connectors → New key**, select projects and permissions for this agent an
 1. **Install the launcher and Skill.** On the agent's computer, use Node.js 22 or later and PowerShell 7 on Windows. Download the [launcher](../../launcher/README.md) from **Connectors → Workspace binding** and run this command in the download folder.
 
    ```sh
-   npm install -g --ignore-scripts ./nodicarta-3.2.1.tgz && ndct setup
+   npm install -g --ignore-scripts ./nodicarta-3.2.2.tgz && ndct setup
    ```
 
    Merge the printed stdio configuration into your client once, or let the launcher add it. Run `ndct setup --client list` to find the client ID. For Cursor, preview the change with `ndct setup --client cursor --dry-run --json`, then run `ndct setup --client cursor` to apply it. Setup backs up an existing file before changing it. Scripts can add `--json` to read the result without credentials.
@@ -60,7 +60,7 @@ The launcher uses the single workspace root reported by the client, or the proce
 
 1. Under **Connectors → New key**, create a separate key for each agent. Give an editor **Internal · Edit** for Alpha and **Internal · Read** for Beta. For a public bot, choose **Public · Read** for both projects. Check **Feedback** to the left of the access selector for Beta only. Beta then shows **Public · Feedback**, so the bot can submit redacted feedback only to Beta.
 2. Select **Generate configuration**. Check that the agent's host can reach the displayed URL. Use HTTPS for remote connections and keep the `/mcp` path. If the host is incorrect, set `NODICARTA_PUBLIC_URL` in the Compose deployment's `.env` to the HTTPS origin, then run `sudo docker compose up -d --no-build core`. This variable maps to `ProjectHub__PublicUrl` in the container.
-3. Add a Streamable HTTP server in the client and enter its URL. For a custom header, use `Authorization` as the name and `Bearer <token>` as the value. If the client provides a dedicated bearer token field, enter just the token. In Core 3.2.1, you can also [ask an agent to set up the connection or copy a configuration](#connect-an-mcp-client).
+3. Add a Streamable HTTP server in the client and enter its URL. For a custom header, use `Authorization` as the name and `Bearer <token>` as the value. If the client provides a dedicated bearer token field, enter just the token. In Core 3.2.2, you can also [ask an agent to set up the connection or copy a configuration](#connect-an-mcp-client).
 4. Add the token-free project instructions to the agent rules. In a fresh conversation, call `list_projects` without arguments. Verify each `projectId`, `accessMode` and optional `audience`. Stop on a mismatch. Internal grants omit `audience` and use `readOnly` for reading or `readWrite` for editing. Both public grants use `readOnly`. Their `audience` is `published` with feedback off and `support` with feedback on.
 5. Save the API key in your client's secret settings. In **Connectors**, the owner can use **Copy key** for an active owner-issued key or view the full key under **Manage → Key and permissions**. Member keys stay personal.
 
@@ -87,7 +87,7 @@ For a multi-project key, pass the chosen `projectId` on **every project tool**, 
 - A mixed key may advertise write tools, but Core checks the target project on every call. Saving knowledge, publishing originals and submitting proposals require **Internal · Edit**. Agents with **Public · Feedback** can use `submit_feedback` without internal access or a messaging platform account mapping.
 - Editing permissions affects everyone using the key. Changes invalidate the affected project’s launcher bindings. If access remains, run `ndct` in each affected folder, choose **2 Bind or switch project**, then **3 Verify access** and reconnect MCP. Uncheck a project to remove it, or choose **Revoke key** to disable all access through that key. The project’s history remains available.
 
-## Setup and handoff checks in Core 3.2.1
+## Setup and handoff checks in Core 3.2.2
 
 ### Connect an MCP client
 
@@ -158,7 +158,7 @@ The [Nodicarta Skill](../../skills/nodicarta/SKILL.md) helps agents check eviden
 - **Entry file**. Use `{origin}/skills/nodicarta/SKILL.md` for clients that follow the four relative links under `references/`. Keep the files together. Use the ZIP if the client only imports one file.
 - **Source or command line**. Copy the entire `skills/nodicarta/` directory into the client's project skill directory, keeping `SKILL.md` and `references/`. Alternatively, run `npx skills add Yafeiml/nodikarta --skill nodicarta` from the project directory and select a compatible client and project scope. [skills CLI reference](https://github.com/vercel-labs/skills/blob/main/docs/commands.md)
 
-For a direct connection in 3.2.1, open **Official Skill** from the connector's details and add its short instructions to the agent's project rules. Use the full project instructions with 2.0.0 or when working without the Skill. If you use the launcher, refer to the stdio server by the name configured in your client. Automatic loading depends on the host and task. Try these prompts in a new conversation and check Core's activity log for the resulting calls.
+For a direct connection in 3.2.2, open **Official Skill** from the connector's details and add its short instructions to the agent's project rules. Use the full project instructions with 2.0.0 or when working without the Skill. If you use the launcher, refer to the stdio server by the name configured in your client. Automatic loading depends on the host and task. Try these prompts in a new conversation and check Core's activity log for the resulting calls.
 
 | Task | Example prompt |
 | --- | --- |

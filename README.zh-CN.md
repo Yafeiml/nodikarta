@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Yafeiml/nodikarta/releases/tag/v3.2.1"><img src="https://img.shields.io/badge/版本-v3.2.1-133E35?style=flat-square" alt="版本 v3.2.1"></a>
+  <a href="https://github.com/Yafeiml/nodikarta/releases/tag/v3.2.2"><img src="https://img.shields.io/badge/版本-v3.2.2-133E35?style=flat-square" alt="版本 v3.2.2"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/协议-MIT-2A7A62?style=flat-square" alt="MIT 许可证"></a>
   <a href="https://glama.ai/mcp/servers/Yafeiml/nodikarta"><img src="https://img.shields.io/badge/接入-MCP%20标准协议-1E4D6B?style=flat-square" alt="MCP"></a>
   <img src="https://img.shields.io/badge/部署-Docker%20%2B%20PostgreSQL-4A6058?style=flat-square" alt="Docker 自托管">
@@ -126,7 +126,7 @@
 准备一台已安装 Docker Engine、Docker Compose 插件和 `curl` 的 Linux x86-64 主机，运行一条命令即可自动拉起 Core 与 PostgreSQL：
 
 ```sh
-(installer=$(mktemp) && trap 'rm -f "$installer"' EXIT && curl -fsSL https://raw.githubusercontent.com/Yafeiml/nodikarta/v3.2.1/deploy/public/install.sh -o "$installer" && sh "$installer")
+(installer=$(mktemp) && trap 'rm -f "$installer"' EXIT && curl -fsSL https://raw.githubusercontent.com/Yafeiml/nodikarta/v3.2.2/deploy/public/install.sh -o "$installer" && sh "$installer")
 ```
 
 安装完成后，终端会打印后台访问地址和一次性安装码。
@@ -153,7 +153,7 @@
 如果你的开发机上有好几个项目文件夹，推荐安装轻量启动器 `ndct`（需 Node.js 22+），让每个目录拥有独立凭据、互不串项目：
 
 ```sh
-npm install -g --ignore-scripts --allow-remote=root https://github.com/Yafeiml/nodikarta/releases/download/v3.2.1/nodicarta-3.2.1.tgz && nodicarta setup
+npm install -g --ignore-scripts --allow-remote=root https://github.com/Yafeiml/nodikarta/releases/download/v3.2.2/nodicarta-3.2.2.tgz && nodicarta setup
 ```
 
 一行命令自动为常用编辑器写入 MCP 配置（支持 8 款客户端，自动备份原配置、绝不往编辑器里写明文密钥）：

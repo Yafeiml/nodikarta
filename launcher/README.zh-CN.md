@@ -4,9 +4,9 @@
 
 一台电脑上有多个项目时，给客户端配置一次 stdio，启动器会按工作目录选择对应授权。进程由客户端按需启动，不常驻、不提供托盘或离线重放。云端机器人或固定服务于单个项目的智能体可以继续直连 Core。
 
-3.2.1 支持用 `ndct setup --client cursor` 一键配置 Cursor，加上 `--dry-run --json` 可先预览。仓库还提供 MCP Registry 的 [server.json](../server.json) 和 Claude Code、Cursor、Antigravity、Gemini CLI 的 Skill 插件清单。直连时请在客户端的私有设置中填写自己的 Core 地址和凭据。
+3.2.2 支持用 `ndct setup --client cursor` 一键配置 Cursor，加上 `--dry-run --json` 可先预览。仓库还提供 MCP Registry 的 [server.json](../server.json) 和 Claude Code、Cursor、Antigravity、Gemini CLI 的 Skill 插件清单。直连时请在客户端的私有设置中填写自己的 Core 地址和凭据。
 
-配合 Core 3.2.1，智能体可用不加空格的中文整句检索公开资料。内部读写智能体可在 `similarQuestions` 中附上最多 8 条脱敏的相似问法。MCP 调用失败时，重试前先查看[结构化错误提示](../docs/operations/CORE_REMOTE_MCP.zh-CN.md)。
+配合 Core 3.2.2，智能体可用不加空格的中文整句检索公开资料。内部读写智能体可在 `similarQuestions` 中附上最多 8 条脱敏的相似问法。MCP 调用失败时，重试前先查看[结构化错误提示](../docs/operations/CORE_REMOTE_MCP.zh-CN.md)。
 
 ## 安装和更新
 
@@ -15,12 +15,12 @@
 从 Core 后台「智能体接入 → 目录绑定」下载启动器。在下载目录中执行下面的命令。
 
 ```sh
-npm install -g --ignore-scripts ./nodicarta-3.2.1.tgz && nodicarta setup
+npm install -g --ignore-scripts ./nodicarta-3.2.2.tgz && nodicarta setup
 ```
 
 从 2.x 升级时，先升级 Core，再安装配套启动器。依次运行 `ndct v`、`ndct k s`、`ndct p`，核对版本、Skill 和授权项目。在已绑定目录运行 `ndct s` 并重连 MCP。未改权的目录沿用原绑定。使用 2.1.2 的旧密钥时，请在增加项目前先[迁移旧版授权](#迁移旧登录)。
 
-启动器 3.2.1 的帮助、提示和错误信息跟随操作系统的显示语言。中文环境使用简体中文，其他语言使用英语。Linux 按 `LC_ALL`、`LC_MESSAGES`、`LANG` 的顺序确定语言。命令名、项目名称和 MCP 数据保持原样。
+启动器 3.2.2 的帮助、提示和错误信息跟随操作系统的显示语言。中文环境使用简体中文，其他语言使用英语。Linux 按 `LC_ALL`、`LC_MESSAGES`、`LANG` 的顺序确定语言。命令名、项目名称和 MCP 数据保持原样。
 
 运行 `ndct up --check` 仅检查版本。要安装更新，运行 `ndct up`，核对来源和版本后确认。可用 `ndct up https://core.example.org` 指定可信的自托管或商业版 Core 地址。省略地址时优先使用 `NODICARTA_UPDATE_URL`，其次使用本机已保存的 Core 地址。若 Core 未提供自动更新接口，请从后台「智能体接入」手动下载安装包。
 

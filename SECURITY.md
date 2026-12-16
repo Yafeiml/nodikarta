@@ -16,7 +16,7 @@ Nodicarta is designed as a self-hosted shared memory service for teams and multi
 If you discover a security vulnerability in Nodicarta Core, the `ndct` launcher, or the official Skill, please **do not** open a public issue with exploit details.
 
 1. Use **GitHub Private Vulnerability Reporting** under the repository's **Security → Advisories** tab, or open a minimal contact notice asking for a private channel.
-2. Include the affected version (e.g., `Core 3.2.1` or `ndct 3.2.1`), reproduction steps, and potential impact.
+2. Include the affected version (e.g., `Core 3.2.2` or `ndct 3.2.2`), reproduction steps, and potential impact.
 3. We prioritize fixes for authentication, permission boundary bypasses, SSRF, and secret exposure, and will coordinate disclosure once a verified patch is ready.
 
 ---

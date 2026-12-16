@@ -1,4 +1,4 @@
-// Run against the current public stable release: node tools/release/verify_public.mjs 3.2.1 [sha256:IMAGE_CONFIG_HASH]
+// Run against the current public stable release: node tools/release/verify_public.mjs 3.2.2 [sha256:IMAGE_CONFIG_HASH]
 // Run local checks before publishing. launcher-clients covers setup --client and --json,
 // core-sharing covers similarQuestions, Chinese search and structured MCP errors,
 // and core-tool-parity checks server.json and all four hosts' plugin manifests.

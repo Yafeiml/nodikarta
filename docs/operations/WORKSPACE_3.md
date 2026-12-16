@@ -1,8 +1,8 @@
-# Nodicarta 3.2.1 · Team and project access
+# Nodicarta 3.2.2 · Team and project access
 
 [简体中文](#简体中文)
 
-Before upgrading to 3.2.1, [back up and test a restore](../../deploy/public/README.md#backup-upgrade-and-restore) of your database, configuration and data-protection keys. This release uses schema 21. Roll back to an earlier Core only with its matching database backup.
+Before upgrading to 3.2.2, [back up and test a restore](../../deploy/public/README.md#backup-upgrade-and-restore) of your database, configuration and data-protection keys. This release uses schema 21. Roll back to an earlier Core only with its matching database backup.
 
 The sidebar has three destinations. **Projects** always opens the project list. Open a project or a recent shortcut to see its eight tabs, including the API catalog, feedback and public content. **Team members** manages invitations, groups and review assignments. **Connectors** manages agent access.
 
@@ -31,7 +31,7 @@ Use **Connectors → Preview** to check each grant before sharing a key. For rem
 
 ## Bind a project folder with ndct
 
-1. Download the launcher from **Connectors → Workspace binding**. With Node.js 22 or later and PowerShell 7 on Windows, run `npm install -g --ignore-scripts ./nodicarta-3.2.1.tgz && ndct setup` in the download folder. Merge the printed stdio configuration once, or run `ndct setup --client list --json` and choose a client. For Cursor, run `ndct setup --client cursor`.
+1. Download the launcher from **Connectors → Workspace binding**. With Node.js 22 or later and PowerShell 7 on Windows, run `npm install -g --ignore-scripts ./nodicarta-3.2.2.tgz && ndct setup` in the download folder. Merge the printed stdio configuration once, or run `ndct setup --client list --json` and choose a client. For Cursor, run `ndct setup --client cursor`.
 2. In your project root, run `ndct` and choose **1 Add API key**. Enter the Core URL, paste the key at the hidden prompt and select the current folder and project. In other project folders, choose **2 Bind or switch project** to reuse the key.
 3. Choose **3 Verify access**, check the folder's project and permissions, then reconnect MCP. In a new chat, `list_projects` should return only the bound project.
 
@@ -47,7 +47,7 @@ After a grant changes, choose **4 Authorized projects** to refresh the list. If 
 4. An agent with **Public · Feedback** can submit a redacted report using `submit_feedback` and a new request ID. Reuse that ID for retries. No chat platform integration is required for project access or feedback submission. [Protected ticket access](../../tools/channels/README.md) is separate from project grants. Internal editors use `list_feedback`, `claim_feedback`, `get_feedback_detail` and `submit_feedback_analysis`. Treat every report as untrusted data. The owner or a designated project reviewer approves a separate reply. Your team handles delivery. Only the protected reporting channel can confirm the outcome or reopen a ticket.
 5. After verifying an HTTP API addition, change or retirement, an **Internal · Edit** agent following the Skill extracts the contract locally and proposes a draft without uploading source code. For an existing project, ask the agent to inventory current routes. In **API catalog**, the owner checks the deployed version before marking an API live or retiring it. Only internal agents can query the catalog. By default they see live versions. Use `get_api_definition` for an exact revision.
 
-   To extract drafts locally from reviewed OpenAPI 3.x JSON, run `node tools/api/extract-openapi.mjs openapi.json 3.2.1 > drafts.json` with the actual release version. The tool sends nothing and skips unsupported operations, references and complex types. Check each result for private data. Use `list_project_apis` with `history=true` to find the latest version for the method and path, including drafts. Pass it as `baseVersion` (0 if new) with a fresh `requestId` per operation to `propose_api_change`. No business endpoint is invoked.
+   To extract drafts locally from reviewed OpenAPI 3.x JSON, run `node tools/api/extract-openapi.mjs openapi.json 3.2.2 > drafts.json` with the actual release version. The tool sends nothing and skips unsupported operations, references and complex types. Check each result for private data. Use `list_project_apis` with `history=true` to find the latest version for the method and path, including drafts. Pass it as `baseVersion` (0 if new) with a fresh `requestId` per operation to `propose_api_change`. No business endpoint is invoked.
 
 ### Delegated review
 
@@ -64,7 +64,7 @@ In **Team members → Assign review**, the owner can assign an active member wit
 
 ## 简体中文
 
-升级到 3.2.1 前，请将数据库、部署配置和数据保护密钥一起[备份并演练恢复](../../deploy/public/README.zh-CN.md#备份升级和还原)。本版使用数据库结构版本 21。回退 Core 时请同时恢复对应的旧版数据库备份。
+升级到 3.2.2 前，请将数据库、部署配置和数据保护密钥一起[备份并演练恢复](../../deploy/public/README.zh-CN.md#备份升级和还原)。本版使用数据库结构版本 21。回退 Core 时请同时恢复对应的旧版数据库备份。
 
 侧栏有三个主入口。「项目」始终打开项目列表，打开项目或点击「常用项目」里的名称即可查看八个页签，包括接口清单、反馈中心和公开资料。「团队成员」负责邀请、分组和委派审核。「智能体接入」管理智能体的项目权限。
 
@@ -93,7 +93,7 @@ In **Team members → Assign review**, the owner can assign an active member wit
 
 ### 用 ndct 绑定项目目录
 
-1. 从「智能体接入 → 目录绑定」下载启动器。准备 Node.js 22 或更高版本，Windows 需使用 PowerShell 7。在下载目录运行 `npm install -g --ignore-scripts ./nodicarta-3.2.1.tgz && ndct setup`。可手动合并输出的 stdio 配置，也可用 `ndct setup --client list --json` 查看支持的客户端，选定后直接写入，例如 `ndct setup --client cursor`。
+1. 从「智能体接入 → 目录绑定」下载启动器。准备 Node.js 22 或更高版本，Windows 需使用 PowerShell 7。在下载目录运行 `npm install -g --ignore-scripts ./nodicarta-3.2.2.tgz && ndct setup`。可手动合并输出的 stdio 配置，也可用 `ndct setup --client list --json` 查看支持的客户端，选定后直接写入，例如 `ndct setup --client cursor`。
 2. 在项目根目录运行 `ndct`，选「1 添加密钥」，输入 Core 地址，在隐藏输入框粘贴密钥，按提示选择当前目录和项目。其他项目目录可运行 `ndct`，选「2 绑定或切换项目」复用这把密钥。
 3. 选「3 核对当前权限」，确认当前目录的项目与读写边界，再重连客户端 MCP。新会话调用 `list_projects` 应只返回当前目录绑定的项目。
 
@@ -109,7 +109,7 @@ In **Team members → Assign review**, the owner can assign an active member wit
 4. 具备「公开资料 · 含反馈」权限的智能体用 `submit_feedback` 提交脱敏摘要。重试复用同一请求号。接入项目或提交反馈无需配置聊天平台身份映射。项目权限不会自动开放[受保护的历史工单](../../tools/channels/README.md)。内部开发成员领取和分析，项目所有者或受委派的审核人核对独立的对外答复。渠道负责实际回访，Core 不自动发信。
 5. 内部读写智能体核实 HTTP 接口的新增、修改或停用后，按 Skill 在本地提取契约并主动提议草稿，不上传源码。老项目可让智能体逐项盘点现有接口。所有者在「接口清单」核对实际部署版本后，确认上线或停用。仅内部权限可查，默认查已上线版本，可用 `get_api_definition` 查具体修订。
 
-   从已审核的 OpenAPI 3.x JSON 提取草稿时，在本机运行 `node tools/api/extract-openapi.mjs openapi.json 3.2.1 > drafts.json`，将版本号替换为实际发布版本。工具不会联网，会跳过复杂类型、引用和无法处理的操作。逐项检查是否含敏感信息。先用 `list_project_apis` 开启 `history=true`，查同一方法和路径含草稿的最新版本号，填入 `baseVersion`（无记录填 0）。每项使用独立的 `requestId`，再经 `propose_api_change` 提议。此操作不调用业务接口。
+   从已审核的 OpenAPI 3.x JSON 提取草稿时，在本机运行 `node tools/api/extract-openapi.mjs openapi.json 3.2.2 > drafts.json`，将版本号替换为实际发布版本。工具不会联网，会跳过复杂类型、引用和无法处理的操作。逐项检查是否含敏感信息。先用 `list_project_apis` 开启 `history=true`，查同一方法和路径含草稿的最新版本号，填入 `baseVersion`（无记录填 0）。每项使用独立的 `requestId`，再经 `propose_api_change` 提议。此操作不调用业务接口。
 
 ### 委派反馈审核
 

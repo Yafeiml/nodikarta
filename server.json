@@ -3,7 +3,7 @@
   "name": "io.github.Yafeiml/nodikarta",
   "title": "Nodicarta · 脉络",
   "description": "Share project decisions, verify sources and find approved answers on your own Nodicarta Core.",
-  "version": "3.2.1",
+  "version": "3.2.2",
   "repository": {
     "url": "https://github.com/Yafeiml/nodikarta",
     "source": "github"
@@ -13,7 +13,7 @@
     {
       "registryType": "npm",
       "identifier": "nodicarta",
-      "version": "3.2.1",
+      "version": "3.2.2",
       "transport": { "type": "stdio" },
       "packageArguments": [
         { "type": "positional", "value": "mcp" }

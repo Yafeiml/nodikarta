@@ -1,6 +1,6 @@
 {
   "name": "nodicarta",
-  "version": "3.2.1",
+  "version": "3.2.2",
   "description": "Workspace-scoped stdio launcher for Nodicarta shared project memory MCP server",
   "license": "MIT",
   "mcpName": "io.github.Yafeiml/nodikarta",

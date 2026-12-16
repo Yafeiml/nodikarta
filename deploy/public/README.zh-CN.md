@@ -2,14 +2,14 @@
 
 [English](README.md)
 
-本指南适用于 Core 3.2.1。已有安装请先看[备份、升级和还原](#备份升级和还原)。
+本指南适用于 Core 3.2.2。已有安装请先看[备份、升级和还原](#备份升级和还原)。
 
 ## 首次安装
 
-在持续在线的 Linux x86-64 主机上装好 Docker Engine、Docker Compose 插件和 curl 后，运行下面这一条命令安装 Core 3.2.1。精简系统还需安装 iproute2 和 util-linux。以普通账号执行时，安装器会通过 sudo 请求管理员权限。
+在持续在线的 Linux x86-64 主机上装好 Docker Engine、Docker Compose 插件和 curl 后，运行下面这一条命令安装 Core 3.2.2。精简系统还需安装 iproute2 和 util-linux。以普通账号执行时，安装器会通过 sudo 请求管理员权限。
 
 ```sh
-(installer=$(mktemp) && trap 'rm -f "$installer"' EXIT && curl -fsSL https://raw.githubusercontent.com/Yafeiml/nodikarta/v3.2.1/deploy/public/install.sh -o "$installer" && sh "$installer")
+(installer=$(mktemp) && trap 'rm -f "$installer"' EXIT && curl -fsSL https://raw.githubusercontent.com/Yafeiml/nodikarta/v3.2.2/deploy/public/install.sh -o "$installer" && sh "$installer")
 ```
 
 安装器在 `/home/docker/nodicarta` 部署 Core 和 PostgreSQL 18，自动建库，分别生成应用账号和数据库管理员的密码，并把 Core 的连接串写入私有的 `.env` 文件。只有 Core 对宿主机开放端口。如果你想沿用自己的 PostgreSQL，可以直接按[复用已有 PostgreSQL](#复用已有-postgresql) 一节安装。
@@ -37,7 +37,7 @@ Core 默认每 6 小时向 GitHub 查询是否有更新的稳定版。请求会�
 
 ## 复用已有 PostgreSQL
 
-如果已有 PostgreSQL，要让新安装的 Core 使用它，先将 [v3.2.1 源码中 `deploy/public/`](./) 的内容复制到一个新的长期部署目录。以下命令在这个新目录执行。
+如果已有 PostgreSQL，要让新安装的 Core 使用它，先将 [v3.2.2 源码中 `deploy/public/`](./) 的内容复制到一个新的长期部署目录。以下命令在这个新目录执行。
 
 1. 在已有 PostgreSQL 的管理员 `psql` 交互终端创建专用角色和数据库。`\password` 会提示输入密码，密码不会进入 SQL 命令历史。
 
@@ -82,13 +82,13 @@ docker compose -p nodicarta-restore up -d --no-build
 
 在演练主机上打开 `http://127.0.0.1:18080/`，登录并检查项目、知识历史和一份附件原件。备份时已有连接器的项目还应核对连接器的授权范围。
 
-**升级到 3.2.1**
+**升级到 3.2.2**
 
-Core 3.2.1 沿用数据库结构版本 21。已使用版本 21 的数据库无需迁移结构。
+Core 3.2.2 沿用数据库结构版本 21。已使用版本 21 的数据库无需迁移结构。
 
 先完成备份与恢复演练，记录原镜像摘要。已有 API 密钥会保留原授权和撤销状态。2.x 的只读密钥仍能读取内部资料。请先暂停仍在使用内部密钥的对客机器人，升级后为它们配置受限的专用密钥，再恢复服务。
 
-首次启动会将旧版数据库结构自动迁移到版本 21，新增向量检索配置表和独立的公开资料向量表。已有的相似问法会保留，旧版缺少 `similarQuestions` 时默认为空列表。请在维护窗口内暂停写入，保留旧镜像和最后一份一致的备份。重复运行安装脚本会沿用现有镜像。将部署目录 `.env` 中的 `NODICARTA_CORE_IMAGE` 改为 `ghcr.io/yafeiml/nodikarta-core:3.2.1`，然后执行以下命令。
+首次启动会将旧版数据库结构自动迁移到版本 21，新增向量检索配置表和独立的公开资料向量表。已有的相似问法会保留，旧版缺少 `similarQuestions` 时默认为空列表。请在维护窗口内暂停写入，保留旧镜像和最后一份一致的备份。重复运行安装脚本会沿用现有镜像。将部署目录 `.env` 中的 `NODICARTA_CORE_IMAGE` 改为 `ghcr.io/yafeiml/nodikarta-core:3.2.2`，然后执行以下命令。
 
 ```sh
 sudo docker compose pull core

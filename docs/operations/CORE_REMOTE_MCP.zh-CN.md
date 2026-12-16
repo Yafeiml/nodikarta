@@ -2,7 +2,7 @@
 
 [English](CORE_REMOTE_MCP.md) · [部署指南](../../deploy/public/README.zh-CN.md)
 
-Core 3.2.1 支持一把 API 密钥访问多个项目，同一个项目也可以授权给多把密钥。[每个项目可单独选择权限](WORKSPACE_3.md#逐项目选择权限)。接手的智能体无需持有项目源码。
+Core 3.2.2 支持一把 API 密钥访问多个项目，同一个项目也可以授权给多把密钥。[每个项目可单独选择权限](WORKSPACE_3.md#逐项目选择权限)。接手的智能体无需持有项目源码。
 
 侧栏有三个主入口。「项目」始终打开完整项目列表，「团队成员」管理人员和分组，「智能体接入」管理 API 密钥。从列表或「常用项目」打开项目后，可切换八个页签，包括接口清单、反馈中心和公开资料。
 
@@ -22,7 +22,7 @@ Core 3.2.1 支持一把 API 密钥访问多个项目，同一个项目也可以�
 1. **下载并安装启动器与 Skill**。在智能体所在的电脑上准备 Node.js 22 或更高版本，Windows 需使用 PowerShell 7。从「智能体接入 → 目录绑定」下载[启动器](../../launcher/README.zh-CN.md)，在下载目录运行以下命令。
 
    ```sh
-   npm install -g --ignore-scripts ./nodicarta-3.2.1.tgz && ndct setup
+   npm install -g --ignore-scripts ./nodicarta-3.2.2.tgz && ndct setup
    ```
 
    将终端输出的 stdio 配置合并到客户端一次，也可以让启动器写入配置。运行 `ndct setup --client list` 查看支持的客户端。以 Cursor 为例，先用 `ndct setup --client cursor --dry-run --json` 预览，再运行 `ndct setup --client cursor` 写入。修改已有文件前，启动器会先备份。脚本可加 `--json` 读取不含凭据的结果。
@@ -60,7 +60,7 @@ Core 3.2.1 支持一把 API 密钥访问多个项目，同一个项目也可以�
 
 1. 在「智能体接入 → 新建密钥」为各智能体分别创建密钥。例如，给编辑在甲项目选「内部资料 · 读写」，在乙项目选「内部资料 · 只读」。给公开机器人另建密钥，甲、乙都选「公开资料 · 只读」，仅在乙项目勾选权限框左侧的「含反馈」。这样乙项目显示为「公开资料 · 含反馈」，机器人只能向乙项目提交脱敏反馈。
 2. 点击「生成连接配置」。确认智能体所在的主机能访问弹窗中的地址。跨机器请用 HTTPS，路径为 `/mcp`。若主机名不适用，在 Compose 部署目录的 `.env` 中将 `NODICARTA_PUBLIC_URL` 设为 Core 的完整 HTTPS 根地址，运行 `sudo docker compose up -d --no-build core` 使其生效。该变量对应容器内的 `ProjectHub__PublicUrl`。
-3. 在客户端添加 Streamable HTTP 服务，填入服务地址。自定义请求头时，名称填 `Authorization`，值填 `Bearer <令牌>`。若客户端有专门的 Bearer 令牌输入框，只填令牌本身。Core 3.2.1 还支持[让智能体安装或复制配置](#接入-mcp-客户端)。
+3. 在客户端添加 Streamable HTTP 服务，填入服务地址。自定义请求头时，名称填 `Authorization`，值填 `Bearer <令牌>`。若客户端有专门的 Bearer 令牌输入框，只填令牌本身。Core 3.2.2 还支持[让智能体安装或复制配置](#接入-mcp-客户端)。
 4. 将不含令牌的项目指引加入智能体规则。在新会话中无参数调用 `list_projects`，逐项核对 `projectId`、`accessMode` 和可选的 `audience`。内部权限省略 `audience`，只读和读写的 `accessMode` 分别为 `readOnly` 和 `readWrite`。公开权限的 `accessMode` 均为 `readOnly`，关闭反馈时 `audience` 为 `published`，开启时为 `support`。项目或权限不符时停止操作。
 5. 把 API 密钥存入客户端密钥设置。所有者可在「智能体接入」对自己签发的有效密钥点击「复制密钥」，也可在「管理 → 密钥与权限」查看完整密钥。成员个人密钥仅由成员本人领取。
 
@@ -87,7 +87,7 @@ Core 在所有者创建或轮转密钥时，保存用于鉴权的摘要和经 AS
 - 权限混合时，工具列表中可能有写入工具。Core 按目标项目逐次核验，保存决定、发布原件和提交提议均需对应项目的「内部资料 · 读写」权限。具备「公开资料 · 含反馈」权限的智能体可调用 `submit_feedback`，无需内部权限或聊天平台用户映射。
 - 权限变更会影响这把密钥的所有使用者，对应项目的启动器目录凭据也会失效。项目仍获授权时，在受影响的目录运行 `ndct`，选「2 绑定或切换项目」重新确认，再选「3 核对当前权限」并重连 MCP。取消勾选可移除该项目，点「撤销密钥」则停止该密钥的全部访问。项目历史记录保留。
 
-## Core 3.2.1 的接入与交接检查
+## Core 3.2.2 的接入与交接检查
 
 ### 接入 MCP 客户端
 
@@ -158,7 +158,7 @@ Core 在所有者创建或轮转密钥时，保存用于鉴权的摘要和经 AS
 - **入口文件**。若客户端可跟随相对链接导入，请使用 `{origin}/skills/nodicarta/SKILL.md`，同时保留 `references/` 下的四个文件。若只能导入单个文件，建议使用压缩包。
 - **源码或命令行**。将完整的 `skills/nodicarta/` 放在客户端的项目技能目录，保留 `SKILL.md` 和 `references/`。也可在项目目录运行 `npx skills add Yafeiml/nodikarta --skill nodicarta`，按提示选择兼容的客户端和项目范围。[skills CLI 命令参考](https://github.com/vercel-labs/skills/blob/main/docs/commands.md)
 
-直连 Core 3.2.1 时，在连接器详情打开「官方 Skill」，将精简指引加入目标智能体的项目规则。使用 2.0.0 或未安装 Skill 时沿用完整项目指引。使用启动器时，项目规则中的服务名应与客户端配置的 stdio 服务名一致。客户端是否自动加载 Skill 取决于宿主和任务。可以用下列问题开新会话，再到 Core 活动记录核对工具调用。
+直连 Core 3.2.2 时，在连接器详情打开「官方 Skill」，将精简指引加入目标智能体的项目规则。使用 2.0.0 或未安装 Skill 时沿用完整项目指引。使用启动器时，项目规则中的服务名应与客户端配置的 stdio 服务名一致。客户端是否自动加载 Skill 取决于宿主和任务。可以用下列问题开新会话，再到 Core 活动记录核对工具调用。
 
 | 用途 | 可直接输入的示例 |
 | --- | --- |

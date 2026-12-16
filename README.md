@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Yafeiml/nodikarta/releases/tag/v3.2.1"><img src="https://img.shields.io/badge/release-v3.2.1-133E35?style=flat-square" alt="Release v3.2.1"></a>
+  <a href="https://github.com/Yafeiml/nodikarta/releases/tag/v3.2.2"><img src="https://img.shields.io/badge/release-v3.2.2-133E35?style=flat-square" alt="Release v3.2.2"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2A7A62?style=flat-square" alt="MIT License"></a>
   <a href="https://glama.ai/mcp/servers/Yafeiml/nodikarta"><img src="https://img.shields.io/badge/protocol-MCP-1E4D6B?style=flat-square" alt="MCP"></a>
   <img src="https://img.shields.io/badge/deploy-Docker%20%2B%20PostgreSQL-4A6058?style=flat-square" alt="Self-Hosted Docker">
@@ -126,7 +126,7 @@ You don't need an ops team or expensive GPU servers to run Nodicarta — yet the
 On any Linux x86-64 host with Docker Engine, Docker Compose, and `curl`:
 
 ```sh
-(installer=$(mktemp) && trap 'rm -f "$installer"' EXIT && curl -fsSL https://raw.githubusercontent.com/Yafeiml/nodikarta/v3.2.1/deploy/public/install.sh -o "$installer" && sh "$installer")
+(installer=$(mktemp) && trap 'rm -f "$installer"' EXIT && curl -fsSL https://raw.githubusercontent.com/Yafeiml/nodikarta/v3.2.2/deploy/public/install.sh -o "$installer" && sh "$installer")
 ```
 
 The installer starts Nodicarta Core and PostgreSQL, generates database credentials automatically, and prints your web URL plus a one-time setup code.
@@ -153,7 +153,7 @@ Paste your Core MCP endpoint (`https://your-core-host/mcp`) and `Authorization: 
 With Node.js 22+, install the lightweight `ndct` launcher so each project folder gets its own isolated credential automatically:
 
 ```sh
-npm install -g --ignore-scripts --allow-remote=root https://github.com/Yafeiml/nodikarta/releases/download/v3.2.1/nodicarta-3.2.1.tgz && nodicarta setup
+npm install -g --ignore-scripts --allow-remote=root https://github.com/Yafeiml/nodikarta/releases/download/v3.2.2/nodicarta-3.2.2.tgz && nodicarta setup
 ```
 
 Then auto-configure your favorite editor in one command (supports 8 clients with automatic backup and zero tokens written to editor config):
