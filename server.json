@@ -1,6 +1,6 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
-  "name": "io.github.yafeiml/nodikarta",
+  "name": "io.github.Yafeiml/nodikarta",
   "title": "Nodicarta · 脉络",
   "description": "Share project decisions, verify sources and find approved answers on your own Nodicarta Core.",
   "version": "3.2.1",
