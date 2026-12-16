@@ -198,4 +198,6 @@ ndct setup --client cursor   # 可选：vscode, claude-desktop, windsurf, cline,
 - **团队与客服闭环**：[团队成员、分组权限、公开资料审批、用户反馈与接口清单](docs/operations/WORKSPACE_3.md#简体中文)
 - **轻量启动器**：[ndct 命令说明、一键配置与目录隔离](launcher/README.zh-CN.md)
 - **安全与合规**：[安全说明（SECURITY.md）](SECURITY.md) · [MIT 许可证](LICENSE) · [第三方开源声明](THIRD-PARTY-NOTICES.md)
-- **MCP 目录索引**：[在 Glama 查看脉络（Nodicarta）](https://glama.ai/mcp/servers/Yafeiml/nodikarta) [![Nodicarta MCP server](https://glama.ai/mcp/servers/Yafeiml/nodikarta/badges/score.svg)](https://glama.ai/mcp/servers/Yafeiml/nodikarta)
+- **MCP 目录索引**：[Glama](https://glama.ai/mcp/servers/Yafeiml/nodikarta) · [TensorBlock MCP Index](https://www.tensorblock.co/mcp/servers/github-yafeiml-nodikarta-321969cc) · [Official MCP Registry](https://registry.modelcontextprotocol.io/)（`io.github.Yafeiml/nodikarta`） · [npm（`nodicarta`）](https://www.npmjs.com/package/nodicarta)
+
+[![Nodicarta MCP server](https://glama.ai/mcp/servers/Yafeiml/nodikarta/badges/score.svg)](https://glama.ai/mcp/servers/Yafeiml/nodikarta) [![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-yafeiml-nodikarta-321969cc/badge.svg)](https://www.tensorblock.co/mcp/servers/github-yafeiml-nodikarta-321969cc)

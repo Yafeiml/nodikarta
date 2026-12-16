@@ -198,4 +198,6 @@ Nodicarta speaks standard **MCP** (Streamable HTTP + local `ndct` stdio) and shi
 - **Team & Support Workflows**: [Team members, groups, Public content approval, customer feedback & API catalog](docs/operations/WORKSPACE_3.md)
 - **Launcher (`ndct`)**: [Commands, client setup & directory isolation](launcher/README.md)
 - **Security & Legal**: [Security Policy](SECURITY.md) · [MIT License](LICENSE) · [Third-party notices](THIRD-PARTY-NOTICES.md)
-- **MCP Directory**: [Nodicarta on Glama](https://glama.ai/mcp/servers/Yafeiml/nodikarta) (browse tools, check quality score, or test with [MCP Inspector](https://glama.ai/mcp/inspector)) [![Nodicarta MCP server](https://glama.ai/mcp/servers/Yafeiml/nodikarta/badges/score.svg)](https://glama.ai/mcp/servers/Yafeiml/nodikarta)
+- **MCP Directories**: [Glama](https://glama.ai/mcp/servers/Yafeiml/nodikarta) (tools, quality score & [MCP Inspector](https://glama.ai/mcp/inspector)) · [TensorBlock MCP Index](https://www.tensorblock.co/mcp/servers/github-yafeiml-nodikarta-321969cc) · [Official MCP Registry](https://registry.modelcontextprotocol.io/) (`io.github.Yafeiml/nodikarta`) · [npm (`nodicarta`)](https://www.npmjs.com/package/nodicarta)
+
+[![Nodicarta MCP server](https://glama.ai/mcp/servers/Yafeiml/nodikarta/badges/score.svg)](https://glama.ai/mcp/servers/Yafeiml/nodikarta) [![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-yafeiml-nodikarta-321969cc/badge.svg)](https://www.tensorblock.co/mcp/servers/github-yafeiml-nodikarta-321969cc)
